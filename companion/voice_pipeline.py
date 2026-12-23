@@ -183,6 +183,16 @@ def register_fx_layer(layer_id: str, fn: Callable[[Any, Dict[str, Any]], Any]) -
     FX_LAYERS[clean] = fn
 
 
+def ensure_builtin_voice_layers() -> Dict[str, List[str]]:
+    """Lazily import optional built-in voice layer modules so they register cleanly."""
+    for mod_name in ("dandy_voice", "music_snippets"):
+        try:
+            __import__(f"{__package__}.{mod_name}", fromlist=["*"])
+        except Exception:
+            pass
+    return list_voice_pipeline_layers()
+
+
 def list_voice_pipeline_layers() -> Dict[str, List[str]]:
     return {
         "phoneme": list(PHONEME_LAYERS.keys()),

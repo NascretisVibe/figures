@@ -51,6 +51,7 @@ MOTION_STYLES = {
     "paper_doll": "Paper-Doll Cutout (Brass Brads)",
     "mechanical": "Mechanical Cutout (Clockwork Gears)",
     "wasu_puppet": "Wasu-Art Paper Puppet (Linkage)",
+    "wasu_physics": "Wasu-Art Physics Paper Doll (Pull-Tab & Stops)",
     "souptoys_physics": "Souptoys Spring-Gravity Toy",
     "puppet_25d": "2.5D Parallax & Multi-Pose Physics",
     "pose_puppet": "Pose Puppet (Animation-Driven Moods)",
@@ -1463,6 +1464,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             return False
 
         def set_look_target(self, nx, ny):
+            self._look_target = (float(nx or 0.0), float(ny or 0.0))
             if getattr(self, "_sprite_engine", None) is not None and hasattr(self._sprite_engine, "set_look_target"):
                 self._sprite_engine.set_look_target(nx, ny)
 

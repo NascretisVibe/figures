@@ -322,6 +322,313 @@ class WasuLinkagePuppetEngine(SpriteEngineBase):
         return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
 
 
+class WasuPhysicsPaperDollEngine(SpriteEngineBase):
+    """True physics Wasu-Art paper doll with pull-tab slider, crank-rocker linkage, stop-pins, and secondary dangles."""
+
+    engine_id = "wasu_physics"
+    label = "Wasu-Art Physics Paper Doll (Pull-Tab & Stops)"
+    uses_rig = True
+    paper_shadow = True
+    stop_min = -0.18
+    stop_max = 1.08
+
+    def __init__(self) -> None:
+        self.pull_y: float = 0.0
+        self.pull_vel: float = 0.0
+        self.stop_hits: int = 0
+        self._dangles: Dict[str, Dict[str, float]] = {}
+        self._look_x: float = 0.0
+        self._look_y: float = 0.0
+        self._smooth_look_x: float = 0.0
+        self._smooth_look_y: float = 0.0
+        self._last_mood: str = "idle"
+        self._prev_pull_vel: float = 0.0
+
+    def reset(self) -> None:
+        self.pull_y = 0.0
+        self.pull_vel = 0.0
+        self.stop_hits = 0
+        self._dangles.clear()
+        self._look_x = 0.0
+        self._look_y = 0.0
+        self._smooth_look_x = 0.0
+        self._smooth_look_y = 0.0
+        self._last_mood = "idle"
+        self._prev_pull_vel = 0.0
+
+    def set_look_target(self, nx: float, ny: float) -> None:
+        self._look_x = _clamp(float(nx or 0.0), -1.0, 1.0)
+        self._look_y = _clamp(float(ny or 0.0), -1.0, 1.0)
+
+    def _dangle_for(self, pid: str) -> Dict[str, float]:
+        st = self._dangles.get(pid)
+        if st is None:
+            st = {"theta": 0.0, "omega": 0.0}
+            self._dangles[pid] = st
+        return st
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        impulse = _clamp(abs(fy) / 110.0 + abs(fx) / 220.0, 0.45, 2.2)
+        direction = 1.0 if fy <= 0.0 else -1.0
+        self.pull_vel += direction * 7.8 * impulse
+        spin = 1.0 if fx >= 0.0 else -1.0
+        for pid in ("__default__", *list(self._dangles.keys())):
+            st = self._dangle_for(pid)
+            st["omega"] += spin * 4.5 * impulse
+
+    def inject_motion(self, dx: float, dy: float, dt: float = 0.033) -> None:
+        eff_dt = max(0.008, float(dt))
+        vx = float(dx) / eff_dt
+        vy = float(dy) / eff_dt
+        speed = math.hypot(vx, vy)
+        if speed > 30.0:
+            self.pull_vel += _clamp(-vy * 0.006, -4.5, 4.5)
+            kick = _clamp(-vx * 0.008, -5.5, 5.5)
+            for pid in ("__default__", *list(self._dangles.keys())):
+                st = self._dangle_for(pid)
+                st["omega"] += kick
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        total_dt = _clamp(float(dt or 0.0), 0.0, 0.1)
+        if total_dt <= 0.0:
+            return
+        mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
+        elapsed = float(getattr(state_machine, "elapsed_s", 0.0))
+
+        if mood != self._last_mood:
+            if mood in ("happy", "alert"):
+                self.pull_vel += 5.2
+            elif mood == "thinking":
+                self.pull_vel += 2.2
+            elif mood == "sleepy":
+                self.pull_vel -= 2.4
+            self._last_mood = mood
+
+        if speaking:
+            target = 0.96 if mouth_open else 0.24
+            stiffness = 120.0
+            damping = 11.0
+        elif mood == "happy":
+            target = 0.56 + 0.24 * math.sin(elapsed * 5.8)
+            stiffness = 78.0
+            damping = 9.5
+        elif mood == "alert":
+            target = 0.95
+            stiffness = 135.0
+            damping = 10.5
+        elif mood == "thinking":
+            target = 0.44 + 0.06 * math.sin(elapsed * 2.1)
+            stiffness = 62.0
+            damping = 12.0
+        elif mood == "sleepy":
+            target = 0.02
+            stiffness = 42.0
+            damping = 13.0
+        else:
+            target = 0.12 + 0.09 * math.sin(elapsed * 2.0)
+            stiffness = 58.0
+            damping = 10.5
+
+        # Ensure dangling state entries exist for rig parts.
+        dangle_ids = ["__default__"]
+        if isinstance(rig, dict):
+            for p in rig.get("parts") or ():
+                pid = str(p.get("id") or "")
+                mot = str(p.get("motion") or "")
+                if pid and (
+                    mot in ("tail_wag", "pendulum", "arm_wave")
+                    or pid.startswith(("ear", "hair", "tail"))
+                ):
+                    self._dangle_for(pid)
+                    dangle_ids.append(pid)
+        for pid in list(self._dangles.keys()):
+            if pid not in dangle_ids:
+                dangle_ids.append(pid)
+
+        n_steps = max(1, int(math.ceil(total_dt / 0.016)))
+        sub_dt = total_dt / n_steps
+        for _ in range(n_steps):
+            acc = stiffness * (target - self.pull_y) - damping * self.pull_vel
+            self.pull_vel += acc * sub_dt
+            self.pull_y += self.pull_vel * sub_dt
+
+            # Hard mechanical stop-pins with crisp cardstock bounce.
+            if self.pull_y > self.stop_max:
+                self.pull_y = self.stop_max
+                if self.pull_vel > 0.25:
+                    self.stop_hits += 1
+                    self.pull_vel = -abs(self.pull_vel) * 0.32
+                else:
+                    self.pull_vel = 0.0
+            elif self.pull_y < self.stop_min:
+                self.pull_y = self.stop_min
+                if self.pull_vel < -0.25:
+                    self.stop_hits += 1
+                    self.pull_vel = abs(self.pull_vel) * 0.32
+                else:
+                    self.pull_vel = 0.0
+
+            tab_accel = (self.pull_vel - self._prev_pull_vel) / max(0.004, sub_dt)
+            self._prev_pull_vel = self.pull_vel
+
+            # Secondary spring-pendulum settle for dangling cardstock parts.
+            torque_drive = _clamp(tab_accel * 0.045, -18.0, 18.0)
+            for pid in dangle_ids:
+                st = self._dangle_for(pid)
+                max_stop = 0.58
+                ang_acc = -46.0 * st["theta"] - 6.8 * st["omega"] + torque_drive
+                st["omega"] += ang_acc * sub_dt
+                st["theta"] += st["omega"] * sub_dt
+                if st["theta"] > max_stop:
+                    st["theta"] = max_stop
+                    st["omega"] = -abs(st["omega"]) * 0.28
+                elif st["theta"] < -max_stop:
+                    st["theta"] = -max_stop
+                    st["omega"] = abs(st["omega"]) * 0.28
+
+            blend = min(1.0, sub_dt * 9.0)
+            self._smooth_look_x += (self._look_x - self._smooth_look_x) * blend
+            self._smooth_look_y += (self._look_y - self._smooth_look_y) * blend
+
+    def solve_rig(
+        self,
+        rig: Dict[str, Any],
+        state_machine: Any,
+        target_w: Optional[float] = None,
+        target_h: Optional[float] = None,
+        anchor_x: float = 0.0,
+        anchor_y: float = 0.0,
+    ) -> List[Dict[str, Any]]:
+        if not isinstance(rig, dict) or not rig.get("parts"):
+            return []
+        fit_scale = _fit_scale(rig, target_w, target_h)
+        mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        state_key = (
+            state_machine.current_frame_key()
+            if hasattr(state_machine, "current_frame_key")
+            else mood
+        )
+        tab = _clamp(self.pull_y, self.stop_min, self.stop_max)
+        # True crank-rocker angular coupling from vertical slider position.
+        crank_ang = math.asin(_clamp(tab * 0.72, -0.92, 0.92))
+
+        parts_by_id = {p["id"]: p for p in rig["parts"]}
+        solved: Dict[str, Dict[str, Any]] = {}
+        visiting = set()
+
+        def _solve(pid: str) -> Optional[Dict[str, Any]]:
+            if pid in solved:
+                return solved[pid]
+            if pid in visiting or pid not in parts_by_id:
+                return None
+            visiting.add(pid)
+            part = parts_by_id[pid]
+            w_px = float(part["base_w"]) * fit_scale * float(part.get("scale", 1.0) or 1.0)
+            h_px = float(part["base_h"]) * fit_scale * float(part.get("scale", 1.0) or 1.0)
+            piv_x = float(part["pivot"][0]) * w_px
+            piv_y = float(part["pivot"][1]) * h_px
+
+            mot = str(part.get("motion", "breathe"))
+            amp = float(part.get("amp", 0.08))
+            phase = float(part.get("phase", 0.0))
+            sign = -1.0 if phase < 0.0 else 1.0
+            dangle_st = self._dangles.get(pid) or self._dangles.get("__default__") or {"theta": 0.0}
+            dangle_ang = float(dangle_st["theta"])
+
+            dy = 0.0
+            l_ang = 0.0
+            if mot == "stand":
+                dy = 0.0
+                l_ang = 0.0
+            elif mot == "torso_slide":
+                dy = -tab * 11.5 * fit_scale
+                l_ang = crank_ang * 0.06 * sign
+            elif mot == "breathe":
+                dy = -tab * 5.5 * fit_scale
+                l_ang = crank_ang * 0.05 * sign
+            elif mot == "head_bob":
+                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14
+                if mood == "thinking":
+                    l_ang += 0.09
+                elif mood == "sleepy":
+                    l_ang -= 0.14
+                dy = (-tab * 6.5 + self._smooth_look_y * 2.5) * fit_scale
+            elif mot == "jaw_flap":
+                dy = tab * 9.5 * fit_scale
+                l_ang = crank_ang * max(0.18, amp * 1.5) * sign
+            elif mot in ("arm_wave", "pendulum"):
+                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55
+            elif mot == "tail_wag":
+                l_ang = (crank_ang - 0.12) * max(0.30, amp * 2.6) * sign + dangle_ang * 0.85
+            elif mot == "gear_spin":
+                l_ang = tab * math.pi * 0.9 * sign
+            elif pid.startswith(("ear", "hair")):
+                l_ang = dangle_ang * 0.65 * sign
+
+            parent_id = part.get("parent")
+            parent_tr = _solve(parent_id) if parent_id else None
+            if parent_tr is None:
+                wx = float(anchor_x) + float(getattr(state_machine, "shake_x", 0.0))
+                wy = (
+                    float(anchor_y)
+                    + (0.0 if mot == "stand" else float(getattr(state_machine, "bounce_y", 0.0)) * 0.4)
+                    + dy
+                )
+                w_ang = l_ang
+                linkage_bar = None
+            else:
+                ax_local = float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]
+                ay_local = float(part["attach"][1]) * parent_tr["h"] - parent_tr["pivot_y"]
+                ca = math.cos(parent_tr["angle_rad"])
+                sa = math.sin(parent_tr["angle_rad"])
+                wx = parent_tr["x"] + ax_local * ca - ay_local * sa
+                wy = parent_tr["y"] + ax_local * sa + ay_local * ca + dy
+                w_ang = parent_tr["angle_rad"] + l_ang
+                linkage_bar = (
+                    (parent_tr["pin_x"], parent_tr["pin_y"], wx, wy)
+                    if mot in ("arm_wave", "tail_wag", "pendulum")
+                    else None
+                )
+
+            raw_pin = str(part.get("joint_pin", "paper_tab"))
+            if parent_id is None or raw_pin == "none":
+                eff_pin = "none"
+            elif raw_pin in ("brass_brad", "paper_tab"):
+                eff_pin = raw_pin
+            else:
+                eff_pin = "paper_tab"
+
+            res = {
+                "id": pid,
+                "x": wx,
+                "y": wy,
+                "angle_rad": w_ang,
+                "scale_x": 1.0,
+                "scale_y": 1.0,
+                "w": w_px,
+                "h": h_px,
+                "pivot_x": piv_x,
+                "pivot_y": piv_y,
+                "pin_x": wx,
+                "pin_y": wy,
+                "joint_pin": eff_pin,
+                "z": int(part.get("z", 0)),
+                "active_file": _resolve_active_file(part, state_key, mood),
+                "state_key": state_key,
+                "paper_shadow": True,
+                "linkage_bar": linkage_bar,
+            }
+            visiting.discard(pid)
+            solved[pid] = res
+            return res
+
+        for p in rig["parts"]:
+            _solve(p["id"])
+        return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
+
+
 class SouptoysPhysicsPuppetEngine(SpriteEngineBase):
     """Stateful 2D damped spring-pendulum & gravity physics toy inspired by Souptoys."""
 
@@ -543,6 +850,313 @@ class SouptoysPhysicsPuppetEngine(SpriteEngineBase):
                 "state_key": state_key,
                 "paper_shadow": False,
                 "linkage_bar": None,
+            }
+            visiting.discard(pid)
+            solved[pid] = res
+            return res
+
+        for p in rig["parts"]:
+            _solve(p["id"])
+        return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
+
+
+class WasuPhysicsPaperDollEngine(SpriteEngineBase):
+    """True physics Wasu-Art paper doll with pull-tab slider, crank-rocker linkage, stop-pins, and secondary dangles."""
+
+    engine_id = "wasu_physics"
+    label = "Wasu-Art Physics Paper Doll (Pull-Tab & Stops)"
+    uses_rig = True
+    paper_shadow = True
+    stop_min = -0.18
+    stop_max = 1.08
+
+    def __init__(self) -> None:
+        self.pull_y: float = 0.0
+        self.pull_vel: float = 0.0
+        self.stop_hits: int = 0
+        self._dangles: Dict[str, Dict[str, float]] = {}
+        self._look_x: float = 0.0
+        self._look_y: float = 0.0
+        self._smooth_look_x: float = 0.0
+        self._smooth_look_y: float = 0.0
+        self._last_mood: str = "idle"
+        self._prev_pull_vel: float = 0.0
+
+    def reset(self) -> None:
+        self.pull_y = 0.0
+        self.pull_vel = 0.0
+        self.stop_hits = 0
+        self._dangles.clear()
+        self._look_x = 0.0
+        self._look_y = 0.0
+        self._smooth_look_x = 0.0
+        self._smooth_look_y = 0.0
+        self._last_mood = "idle"
+        self._prev_pull_vel = 0.0
+
+    def set_look_target(self, nx: float, ny: float) -> None:
+        self._look_x = _clamp(float(nx or 0.0), -1.0, 1.0)
+        self._look_y = _clamp(float(ny or 0.0), -1.0, 1.0)
+
+    def _dangle_for(self, pid: str) -> Dict[str, float]:
+        st = self._dangles.get(pid)
+        if st is None:
+            st = {"theta": 0.0, "omega": 0.0}
+            self._dangles[pid] = st
+        return st
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        impulse = _clamp(abs(fy) / 110.0 + abs(fx) / 220.0, 0.45, 2.2)
+        direction = 1.0 if fy <= 0.0 else -1.0
+        self.pull_vel += direction * 7.8 * impulse
+        spin = 1.0 if fx >= 0.0 else -1.0
+        for pid in ("__default__", *list(self._dangles.keys())):
+            st = self._dangle_for(pid)
+            st["omega"] += spin * 4.5 * impulse
+
+    def inject_motion(self, dx: float, dy: float, dt: float = 0.033) -> None:
+        eff_dt = max(0.008, float(dt))
+        vx = float(dx) / eff_dt
+        vy = float(dy) / eff_dt
+        speed = math.hypot(vx, vy)
+        if speed > 30.0:
+            self.pull_vel += _clamp(-vy * 0.006, -4.5, 4.5)
+            kick = _clamp(-vx * 0.008, -5.5, 5.5)
+            for pid in ("__default__", *list(self._dangles.keys())):
+                st = self._dangle_for(pid)
+                st["omega"] += kick
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        total_dt = _clamp(float(dt or 0.0), 0.0, 0.1)
+        if total_dt <= 0.0:
+            return
+        mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
+        elapsed = float(getattr(state_machine, "elapsed_s", 0.0))
+
+        if mood != self._last_mood:
+            if mood in ("happy", "alert"):
+                self.pull_vel += 5.2
+            elif mood == "thinking":
+                self.pull_vel += 2.2
+            elif mood == "sleepy":
+                self.pull_vel -= 2.4
+            self._last_mood = mood
+
+        if speaking:
+            target = 0.96 if mouth_open else 0.24
+            stiffness = 120.0
+            damping = 11.0
+        elif mood == "happy":
+            target = 0.56 + 0.24 * math.sin(elapsed * 5.8)
+            stiffness = 78.0
+            damping = 9.5
+        elif mood == "alert":
+            target = 0.95
+            stiffness = 135.0
+            damping = 10.5
+        elif mood == "thinking":
+            target = 0.44 + 0.06 * math.sin(elapsed * 2.1)
+            stiffness = 62.0
+            damping = 12.0
+        elif mood == "sleepy":
+            target = 0.02
+            stiffness = 42.0
+            damping = 13.0
+        else:
+            target = 0.12 + 0.09 * math.sin(elapsed * 2.0)
+            stiffness = 58.0
+            damping = 10.5
+
+        # Ensure dangling state entries exist for rig parts.
+        dangle_ids = ["__default__"]
+        if isinstance(rig, dict):
+            for p in rig.get("parts") or ():
+                pid = str(p.get("id") or "")
+                mot = str(p.get("motion") or "")
+                if pid and (
+                    mot in ("tail_wag", "pendulum", "arm_wave")
+                    or pid.startswith(("ear", "hair", "tail"))
+                ):
+                    self._dangle_for(pid)
+                    dangle_ids.append(pid)
+        for pid in list(self._dangles.keys()):
+            if pid not in dangle_ids:
+                dangle_ids.append(pid)
+
+        n_steps = max(1, int(math.ceil(total_dt / 0.016)))
+        sub_dt = total_dt / n_steps
+        for _ in range(n_steps):
+            acc = stiffness * (target - self.pull_y) - damping * self.pull_vel
+            self.pull_vel += acc * sub_dt
+            self.pull_y += self.pull_vel * sub_dt
+
+            # Hard mechanical stop-pins with crisp cardstock bounce.
+            if self.pull_y > self.stop_max:
+                self.pull_y = self.stop_max
+                if self.pull_vel > 0.25:
+                    self.stop_hits += 1
+                    self.pull_vel = -abs(self.pull_vel) * 0.32
+                else:
+                    self.pull_vel = 0.0
+            elif self.pull_y < self.stop_min:
+                self.pull_y = self.stop_min
+                if self.pull_vel < -0.25:
+                    self.stop_hits += 1
+                    self.pull_vel = abs(self.pull_vel) * 0.32
+                else:
+                    self.pull_vel = 0.0
+
+            tab_accel = (self.pull_vel - self._prev_pull_vel) / max(0.004, sub_dt)
+            self._prev_pull_vel = self.pull_vel
+
+            # Secondary spring-pendulum settle for dangling cardstock parts.
+            torque_drive = _clamp(tab_accel * 0.045, -18.0, 18.0)
+            for pid in dangle_ids:
+                st = self._dangle_for(pid)
+                max_stop = 0.58
+                ang_acc = -46.0 * st["theta"] - 6.8 * st["omega"] + torque_drive
+                st["omega"] += ang_acc * sub_dt
+                st["theta"] += st["omega"] * sub_dt
+                if st["theta"] > max_stop:
+                    st["theta"] = max_stop
+                    st["omega"] = -abs(st["omega"]) * 0.28
+                elif st["theta"] < -max_stop:
+                    st["theta"] = -max_stop
+                    st["omega"] = abs(st["omega"]) * 0.28
+
+            blend = min(1.0, sub_dt * 9.0)
+            self._smooth_look_x += (self._look_x - self._smooth_look_x) * blend
+            self._smooth_look_y += (self._look_y - self._smooth_look_y) * blend
+
+    def solve_rig(
+        self,
+        rig: Dict[str, Any],
+        state_machine: Any,
+        target_w: Optional[float] = None,
+        target_h: Optional[float] = None,
+        anchor_x: float = 0.0,
+        anchor_y: float = 0.0,
+    ) -> List[Dict[str, Any]]:
+        if not isinstance(rig, dict) or not rig.get("parts"):
+            return []
+        fit_scale = _fit_scale(rig, target_w, target_h)
+        mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        state_key = (
+            state_machine.current_frame_key()
+            if hasattr(state_machine, "current_frame_key")
+            else mood
+        )
+        tab = _clamp(self.pull_y, self.stop_min, self.stop_max)
+        # True crank-rocker angular coupling from vertical slider position.
+        crank_ang = math.asin(_clamp(tab * 0.72, -0.92, 0.92))
+
+        parts_by_id = {p["id"]: p for p in rig["parts"]}
+        solved: Dict[str, Dict[str, Any]] = {}
+        visiting = set()
+
+        def _solve(pid: str) -> Optional[Dict[str, Any]]:
+            if pid in solved:
+                return solved[pid]
+            if pid in visiting or pid not in parts_by_id:
+                return None
+            visiting.add(pid)
+            part = parts_by_id[pid]
+            w_px = float(part["base_w"]) * fit_scale * float(part.get("scale", 1.0) or 1.0)
+            h_px = float(part["base_h"]) * fit_scale * float(part.get("scale", 1.0) or 1.0)
+            piv_x = float(part["pivot"][0]) * w_px
+            piv_y = float(part["pivot"][1]) * h_px
+
+            mot = str(part.get("motion", "breathe"))
+            amp = float(part.get("amp", 0.08))
+            phase = float(part.get("phase", 0.0))
+            sign = -1.0 if phase < 0.0 else 1.0
+            dangle_st = self._dangles.get(pid) or self._dangles.get("__default__") or {"theta": 0.0}
+            dangle_ang = float(dangle_st["theta"])
+
+            dy = 0.0
+            l_ang = 0.0
+            if mot == "stand":
+                dy = 0.0
+                l_ang = 0.0
+            elif mot == "torso_slide":
+                dy = -tab * 11.5 * fit_scale
+                l_ang = crank_ang * 0.06 * sign
+            elif mot == "breathe":
+                dy = -tab * 5.5 * fit_scale
+                l_ang = crank_ang * 0.05 * sign
+            elif mot == "head_bob":
+                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14
+                if mood == "thinking":
+                    l_ang += 0.09
+                elif mood == "sleepy":
+                    l_ang -= 0.14
+                dy = (-tab * 6.5 + self._smooth_look_y * 2.5) * fit_scale
+            elif mot == "jaw_flap":
+                dy = tab * 9.5 * fit_scale
+                l_ang = crank_ang * max(0.18, amp * 1.5) * sign
+            elif mot in ("arm_wave", "pendulum"):
+                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55
+            elif mot == "tail_wag":
+                l_ang = (crank_ang - 0.12) * max(0.30, amp * 2.6) * sign + dangle_ang * 0.85
+            elif mot == "gear_spin":
+                l_ang = tab * math.pi * 0.9 * sign
+            elif pid.startswith(("ear", "hair")):
+                l_ang = dangle_ang * 0.65 * sign
+
+            parent_id = part.get("parent")
+            parent_tr = _solve(parent_id) if parent_id else None
+            if parent_tr is None:
+                wx = float(anchor_x) + float(getattr(state_machine, "shake_x", 0.0))
+                wy = (
+                    float(anchor_y)
+                    + (0.0 if mot == "stand" else float(getattr(state_machine, "bounce_y", 0.0)) * 0.4)
+                    + dy
+                )
+                w_ang = l_ang
+                linkage_bar = None
+            else:
+                ax_local = float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]
+                ay_local = float(part["attach"][1]) * parent_tr["h"] - parent_tr["pivot_y"]
+                ca = math.cos(parent_tr["angle_rad"])
+                sa = math.sin(parent_tr["angle_rad"])
+                wx = parent_tr["x"] + ax_local * ca - ay_local * sa
+                wy = parent_tr["y"] + ax_local * sa + ay_local * ca + dy
+                w_ang = parent_tr["angle_rad"] + l_ang
+                linkage_bar = (
+                    (parent_tr["pin_x"], parent_tr["pin_y"], wx, wy)
+                    if mot in ("arm_wave", "tail_wag", "pendulum")
+                    else None
+                )
+
+            raw_pin = str(part.get("joint_pin", "paper_tab"))
+            if parent_id is None or raw_pin == "none":
+                eff_pin = "none"
+            elif raw_pin in ("brass_brad", "paper_tab"):
+                eff_pin = raw_pin
+            else:
+                eff_pin = "paper_tab"
+
+            res = {
+                "id": pid,
+                "x": wx,
+                "y": wy,
+                "angle_rad": w_ang,
+                "scale_x": 1.0,
+                "scale_y": 1.0,
+                "w": w_px,
+                "h": h_px,
+                "pivot_x": piv_x,
+                "pivot_y": piv_y,
+                "pin_x": wx,
+                "pin_y": wy,
+                "joint_pin": eff_pin,
+                "z": int(part.get("z", 0)),
+                "active_file": _resolve_active_file(part, state_key, mood),
+                "state_key": state_key,
+                "paper_shadow": True,
+                "linkage_bar": linkage_bar,
             }
             visiting.discard(pid)
             solved[pid] = res
@@ -883,6 +1497,7 @@ for _cls in (
     PaperDollCutoutEngine,
     ClockworkMechanicalEngine,
     WasuLinkagePuppetEngine,
+    WasuPhysicsPaperDollEngine,
     SouptoysPhysicsPuppetEngine,
     Puppet25DParallaxEngine,
     PosePuppetAnimationEngine,

@@ -10,6 +10,8 @@ import threading
 import time
 import wave
 
+from .dandy_voice import synthesize_dandy_utterance
+from .music_snippets import render_music_snippet_sentence_wav
 from .rooms import pick_custom_sound, sanitize_room_id
 from .speech import (
     DEFAULT_EXTERNAL_AUDIO_ROOT,
@@ -53,6 +55,8 @@ SENTENCE_VOICE_MODES = (
     "bytebeat",
     "tracker_mod",
     "gemini_tts",
+    "dandy",
+    "music_snippets",
     "wavetable",
     "microchop",
     "synth",
@@ -1335,6 +1339,32 @@ class SoundEngine:
                 model=str(opts.get("tts_model") or "gemini-3.8-flash-lite-tts"),
             )
             label = "gemini_tts_cache" if from_cache else "gemini_tts"
+
+        elif mode == "dandy":
+            res = synthesize_dandy_utterance(
+                clean,
+                text,
+                out_path,
+                rooms_dir=self.rooms_dir,
+                pitch_mult=pitch_mult,
+                speed_mult=speed_mult,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res
+
+        elif mode == "music_snippets":
+            res = render_music_snippet_sentence_wav(
+                clean,
+                text,
+                out_path,
+                genre=str(opts.get("music_genre") or "auto"),
+                mood=mood,
+                rooms_dir=self.rooms_dir,
+                pitch_mult=pitch_mult,
+                speed_mult=speed_mult,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res
 
         else:
             return False, 0.0, None, mode

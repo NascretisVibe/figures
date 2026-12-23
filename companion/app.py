@@ -226,7 +226,14 @@ from .proactive import (  # noqa: E402
     is_fullscreen_window_active,
     run_screen_narrator,
 )
+from .dandy_voice import build_dandy_wav_bank  # noqa: E402
+from .music_snippets import MUSIC_GENRE_LABELS  # noqa: E402
 from .theming import build_gtk_theme_css, list_themes, resolve_theme  # noqa: E402
+from .xeyes_context import (  # noqa: E402
+    InteractionContextTracker,
+    compute_gaze_vector,
+    probe_global_pointer,
+)
 from .server import CompanionIPCServer  # noqa: E402
 from .roaming import MascotRoamer  # noqa: E402
 from .threads import (  # noqa: E402
@@ -369,6 +376,7 @@ def run_companion_app(
     bridge_overrides = BridgeOverrideController()
     autonomy = AutonomyScheduler()
     proactive_ctrl = ProactiveController()
+    interaction_tracker = InteractionContextTracker()
     watcher = VisualChangeWatcher(
         threshold_pct=float(cfg.get("companion_watch_threshold_pct", 6.0)),
         min_cooldown_s=45.0,
@@ -438,6 +446,8 @@ def run_companion_app(
         "motion_style": str(initial_decor.get("motion_style") or "smooth"),
         "display_mode": str(initial_decor.get("display_mode") or "auto"),
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
+        "music_genre": str(initial_decor.get("music_genre") or "auto"),
+        "xeyes_digest": "",
         "base_only": bool(base_only),
         "sandbox_dir": str(sb_root) if sb_root is not None else "",
         "safe_mode": bool(safe_mode),
@@ -1310,6 +1320,23 @@ def run_companion_app(
     fresh_maturity_check.set_active(bool(initial_decor.get("fresh_maturity_mode", False)))
     fresh_maturity_check.set_tooltip_text("Start from a minimal neutral persona to test emergent self-notes growth")
 
+    xeyes_gaze_check = Gtk.CheckButton(label="xeyes Global Gaze")
+    xeyes_gaze_check.set_active(bool(initial_decor.get("xeyes_gaze_enabled", False)))
+    xeyes_gaze_check.set_tooltip_text("Opt-in cursor tracking so eyes/head gently follow the global pointer (X11/xdotool; no-op on pure Wayland)")
+
+    xeyes_ctx_check = Gtk.CheckButton(label="Pointer Context Cue")
+    xeyes_ctx_check.set_active(bool(initial_decor.get("xeyes_context_digest", False)))
+    xeyes_ctx_check.set_tooltip_text("Include a compact 1-line cursor zone / click pace cue in Live App State to save screenshot tokens")
+
+    music_genre_combo = _compact_combo(Gtk.ComboBoxText())
+    for _mg_id, _mg_lbl in MUSIC_GENRE_LABELS.items():
+        music_genre_combo.append(_mg_id, _mg_lbl)
+    music_genre_combo.set_active_id(str(initial_decor.get("music_genre") or "auto"))
+    music_genre_combo.set_tooltip_text("Genre used by the Music Snippets voice mode (user files in rooms/<id>/sounds/snippets/<genre>/ take priority)")
+
+    build_dandy_btn = Gtk.Button(label="Build Dandy WAV Bank")
+    build_dandy_btn.set_tooltip_text("Generate/cache offline filler-word WAV clips for this companion under rooms/<id>/sounds/dandy_bank/")
+
     # Re-home rows cleanly into Global Core vs Active Companion
     for _row_widgets, _target_grid, _ridx in (
         ([(Gtk.Label(label="Provider:", xalign=1.0), 0, 1), (provider_row, 1, 1), (orch_box, 2, 1)], global_grid, 0),
@@ -1332,7 +1359,9 @@ def run_companion_app(
         ([(proactive_check, 1, 1), (narrator_box, 2, 1)], comp_grid, 7),
         ([(fresh_maturity_check, 1, 1), (paid_only_check, 2, 1)], comp_grid, 8),
         ([(auto_react_check, 1, 1), (walkout_check, 2, 1)], comp_grid, 9),
-        ([(sgrid_btns, 1, 2)], comp_grid, 10),
+        ([(xeyes_gaze_check, 1, 1), (xeyes_ctx_check, 2, 1)], comp_grid, 10),
+        ([(Gtk.Label(label="Music Genre:", xalign=1.0), 0, 1), (music_genre_combo, 1, 1), (build_dandy_btn, 2, 1)], comp_grid, 11),
+        ([(sgrid_btns, 1, 2)], comp_grid, 12),
     ):
         for _w, _col, _span in _row_widgets:
             _par = _w.get_parent()
@@ -1644,6 +1673,7 @@ def run_companion_app(
             "voice_speed": float(state.get("voice_speed", 1.0) or 1.0),
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
+            "music_genre": str(state.get("music_genre") or "auto"),
         }
 
     def _effective_sentence_mode(app_id, voice_mode):
@@ -1660,6 +1690,8 @@ def run_companion_app(
             "bytebeat",
             "tracker_mod",
             "gemini_tts",
+            "dandy",
+            "music_snippets",
             "wavetable",
             "microchop",
             "synth",
@@ -1859,6 +1891,10 @@ def run_companion_app(
         decor["narrator_interval_s"] = int(narrator_spin.get_value())
         decor["voice_ipa_enabled"] = bool(ipa_check.get_active())
         decor["fresh_maturity_mode"] = bool(fresh_maturity_check.get_active())
+        decor["xeyes_gaze_enabled"] = bool(xeyes_gaze_check.get_active())
+        decor["xeyes_context_digest"] = bool(xeyes_ctx_check.get_active())
+        decor["music_genre"] = str(music_genre_combo.get_active_id() or "auto")
+        state["music_genre"] = decor["music_genre"]
         decor["corridor_partner"] = str(corridor_combo.get_active_id() or "")
         decor["charms"] = list(decor_stage.pinned_charms)
         decor["furniture"] = list(decor_stage.pinned_furniture)
@@ -2024,6 +2060,11 @@ def run_companion_app(
             narrator_spin.set_value(int(decor.get("narrator_interval_s", 0) or 0))
             ipa_check.set_active(bool(decor.get("voice_ipa_enabled", False)))
             fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
+            xeyes_gaze_check.set_active(bool(decor.get("xeyes_gaze_enabled", False)))
+            xeyes_ctx_check.set_active(bool(decor.get("xeyes_context_digest", False)))
+            mg_val = str(decor.get("music_genre") or "auto")
+            state["music_genre"] = mg_val if mg_val in MUSIC_GENRE_LABELS else "auto"
+            music_genre_combo.set_active_id(state["music_genre"])
             corridor_combo.remove_all()
             corridor_combo.append("", "Solo")
             for _cp in list_profile_ids(base_only=bool(state.get("base_only"))):
@@ -2951,6 +2992,9 @@ def run_companion_app(
         allow_walk = walkout_check.get_active()
         prof = get_profile(cur_app)
         app_state = state["app_states"].get(cur_app)
+        if xeyes_ctx_check.get_active() and state.get("xeyes_digest"):
+            app_state = dict(app_state) if isinstance(app_state, dict) else {}
+            app_state["interaction_cue"] = state["xeyes_digest"]
         snap_b64 = (
             override_snap_b64
             if override_snap_b64 is not None
@@ -5576,6 +5620,26 @@ def run_companion_app(
         m_room.connect("activate", _on_open_room)
         for wi in (m_studio, m_kami, m_hub, m_decor, m_practice, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
             ws_sub.append(wi)
+        if state["app_id"] == "firefox":
+            ws_sub.append(Gtk.SeparatorMenuItem())
+            m_kit_mute = Gtk.MenuItem(label="Kit: Mute Audible Tabs")
+            m_kit_mute.connect(
+                "activate",
+                lambda _i: (
+                    ipc_server.queue_bridge_action("firefox", "mute_audible_tabs"),
+                    status_lbl.set_text("Queued Kit action: mute audible tabs"),
+                ),
+            )
+            m_kit_dupes = Gtk.MenuItem(label="Kit: Close Duplicate Tabs")
+            m_kit_dupes.connect(
+                "activate",
+                lambda _i: (
+                    ipc_server.queue_bridge_action("firefox", "close_duplicate_tabs"),
+                    status_lbl.set_text("Queued Kit action: close duplicate tabs"),
+                ),
+            )
+            ws_sub.append(m_kit_mute)
+            ws_sub.append(m_kit_dupes)
         m_ws_root = Gtk.MenuItem(label="Workshops & Rooms")
         m_ws_root.set_submenu(ws_sub)
         menu.append(m_ws_root)
@@ -5601,6 +5665,8 @@ def run_companion_app(
         )
 
     def _on_mascot_click(_widget, event):
+        if xeyes_ctx_check.get_active():
+            interaction_tracker.note_click(button=int(event.button), x=event.x_root, y=event.y_root)
         alloc = canvas.get_allocation()
         in_resize_corner = event.x >= max(0, alloc.width - 24) and event.y >= max(0, alloc.height - 24)
         alt_held = bool(event.state & Gdk.ModifierType.MOD1_MASK)
@@ -7334,11 +7400,37 @@ def run_companion_app(
         ),
     )
     msg_buf.connect("changed", lambda _b: proactive_ctrl.note_user_typing())
-    for _m2_cb in (proactive_check, ipa_check, fresh_maturity_check):
+    for _m2_cb in (proactive_check, ipa_check, fresh_maturity_check, xeyes_gaze_check, xeyes_ctx_check):
         _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    music_genre_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     corridor_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     narrator_spin.connect("value-changed", lambda _s: None if state.get("syncing_ui") else _save_voice_decor())
+
+    def _on_build_dandy_bank(_b=None):
+        cur_app = state["app_id"]
+        build_dandy_btn.set_sensitive(False)
+        settings_status_lbl.set_text(f"Building Dandy WAV bank for {cur_app}...")
+
+        def _dandy_worker():
+            try:
+                clips = build_dandy_wav_bank(cur_app, overwrite=False)
+                sample_dir = str(next(iter(clips.values())).parent) if clips else ""
+                msg = f"Built {len(clips)} Dandy WAV clips for {cur_app} ({sample_dir})."
+            except Exception as exc:
+                msg = f"Dandy WAV bank failed: {exc}"
+
+            def _dandy_done():
+                build_dandy_btn.set_sensitive(True)
+                settings_status_lbl.set_text(msg)
+                status_lbl.set_text(msg)
+                return False
+
+            GLib.idle_add(_dandy_done)
+
+        threading.Thread(target=_dandy_worker, daemon=True).start()
+
+    build_dandy_btn.connect("clicked", _on_build_dandy_bank)
 
     def _on_save_emg(_b=None):
         s_it, e_it = emg_buf.get_bounds()
@@ -7656,7 +7748,29 @@ def run_companion_app(
             pass
         return True
 
+    def _xeyes_poll():
+        if not mascot_win.get_visible():
+            return True
+        want_gaze = xeyes_gaze_check.get_active()
+        want_ctx = xeyes_ctx_check.get_active()
+        if not want_gaze and not want_ctx:
+            return True
+        pos = probe_global_pointer()
+        if pos is None:
+            return True
+        px, py = pos
+        if want_gaze:
+            wx, wy = mascot_win.get_position()
+            ww, wh = mascot_win.get_size()
+            nx, ny = compute_gaze_vector(px, py, wx, wy, ww, wh)
+            canvas.set_look_target(nx, ny)
+        if want_ctx:
+            interaction_tracker.update_pointer(px, py)
+            state["xeyes_digest"] = interaction_tracker.format_context_digest()
+        return True
+
     GLib.timeout_add(33, _tick)
+    GLib.timeout_add(160, _xeyes_poll)
     GLib.timeout_add_seconds(5, _watch_poll)
     GLib.timeout_add_seconds(15, _autonomy_poll)
     GLib.timeout_add_seconds(3, lambda: _run_auto_link_poll(force=False))

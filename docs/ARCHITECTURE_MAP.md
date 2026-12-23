@@ -9,7 +9,10 @@ This document is indexed into Kami's scoped RAG (`pepako_puppet` only) so Kami a
 - `companion/studio.py`: UI-agnostic Companion Studio & Manager backend (list, zero-AI handcrafted creation, syntax-validated manifest/engine editing, custom `sprite_engine.py` validation, enable/disable guard).
 - `companion/proactive.py`: Opt-in `ProactiveController` (Hold/DND, typing grace, fullscreen check, cooldown) and cheap/free `run_screen_narrator`.
 - `companion/corridor.py`: Bounded multi-companion collaboration (`call_companion_friend` depth 1 + `run_corridor_round` max 2 companions, silence token support).
-- `companion/voice_pipeline.py`: Composable `[Text] -> [Phoneme/IPA] -> [Synth] -> [Audio FX]` pipeline with built-in deterministic rule-based `ipa_basic` decoder and dynamic layer registration.
+- `companion/voice_pipeline.py`: Composable `[Text] -> [Phoneme/IPA] -> [Synth] -> [Audio FX]` pipeline with built-in deterministic rule-based `ipa_basic` decoder, lazy `ensure_builtin_voice_layers()`, and dynamic layer registration.
+- `companion/xeyes_context.py`: Opt-in global pointer tracker (`probe_global_pointer`, `compute_gaze_vector`, `InteractionContextTracker`) producing compact 1-line cursor-zone / click-pace cues to reduce LLM screenshot dependency.
+- `companion/dandy_voice.py`: Dandy-Dungeon-style per-character filler-word WAV bank generator & utterance stitcher (`rooms/<app_id>/sounds/dandy_bank/`, supporting optional `tts_fn`, `espeak-ng`/`espeak`, and zero-dep NumPy formant fallback).
+- `companion/music_snippets.py`: Multi-genre music-snippet voice layer (`jazz`, `synth`, `classic`, `metal`, `dnb`, `jungle`, `ambience`) prioritizing user-dropped files in `rooms/<app_id>/sounds/snippets/<genre>/` with NumPy procedural mini-riff fallback.
 - `companion/theming.py`: 5 semantic GTK theme presets (`default`, `midnight_ink`, `warm_paper`, `retro_crt`, `cachy_cyan`) plus custom JSON loader and CSS generator.
 - `companion/rooms.py`: Self-contained per-companion room storage under `~/.config/ai_gimp_addons/rooms/<app_id>/` plus `copy_pack_assets_to_room`, `summarize_room`, `export_room_bundle`, and zip-slip-safe `import_room_bundle`.
 - `companion/profiles.py`: Built-in `APP_PROFILES`, `COMPANION_MODES`, `CHARACTER_DIR_CANDIDATES`, and `list_character_styles()` (discovers repo packs, subfolders, `rooms/<id>/assets/` as `room:assets`, and `rooms/<id>/styles/*`).
@@ -55,9 +58,10 @@ Registered engines in `SPRITE_ENGINE_REGISTRY`:
 2. `paper_doll`: Stepped 8 Hz cutout rig with brass brad pins.
 3. `mechanical`: Stepped 5 Hz escapement cutout rig with clockwork gear pins.
 4. `wasu_puppet`: Rigid cardstock pull-tab linkage inspired by Wasu Art / PEPAKO (`stand`, `torso_slide`, seamless front joints by default).
-5. `souptoys_physics`: Stateful damped spring-pendulum & gravity toy driven by drag inertia (`inject_motion`) and pokes.
-6. `puppet_25d`: Depth-parallax (`depth`, `parallax_px`) + foreshortening + cursor-tracked `(yaw, pitch)` + optional directional `yaw_files` (`left`/`center`/`right`).
-7. `pose_puppet`: Animation-driven mood choreography (`happy`, `thinking`, `sleepy`, `alert`, speech waves) layered over `puppet_25d`, honoring declarative `mood_poses` overrides in `rig.json`.
+5. `wasu_physics`: True physics Wasu-Art paper doll with damped pull-tab slider, crank-rocker angular coupling, hard mechanical stop-pin bounce, `linkage_bar` struts, and secondary spring-pendulum settle on dangling parts.
+6. `souptoys_physics`: Stateful damped spring-pendulum & gravity toy driven by drag inertia (`inject_motion`) and pokes.
+7. `puppet_25d`: Depth-parallax (`depth`, `parallax_px`) + foreshortening + cursor-tracked `(yaw, pitch)` + optional directional `yaw_files` (`left`/`center`/`right`).
+8. `pose_puppet`: Animation-driven mood choreography (`happy`, `thinking`, `sleepy`, `alert`, speech waves) layered over `puppet_25d`, honoring declarative `mood_poses` overrides in `rig.json`.
 
 Custom engine seam: drop `sprite_engine.py` exposing `create_engine() -> SpriteEngineBase` inside `pack_dir` or `rooms/<app_id>/engines/` (loaded only when opt-in `allow_custom_code=True`).
 
@@ -76,6 +80,7 @@ Custom engine seam: drop `sprite_engine.py` exposing `create_engine() -> SpriteE
 - `POST /state`: Push active app metadata, snapshot path, or event notes.
 - `POST /event`: Trigger heuristic/event reaction (`{"app": ..., "event": ...}`).
 - `POST /override`: Apply temporary non-destructive bridge overrides (style/motion/FX, e.g. Firefox private windows -> Kit `incognito`).
+- `POST /queue-action` & `GET /pending-actions?app=<id>&consume=1`: Generic per-app bidirectional action queue (used by Kit's optional Firefox WebExtension under `bridges/firefox_webext/`).
 - `POST /say`: Display text in the mascot speech bubble.
 
 ## UI Architecture (Clean vs. Workshop / Debug)

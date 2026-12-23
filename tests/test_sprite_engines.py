@@ -103,6 +103,7 @@ class TestSpriteEngines(unittest.TestCase):
             "paper_doll",
             "mechanical",
             "wasu_puppet",
+            "wasu_physics",
             "souptoys_physics",
             "puppet_25d",
             "pose_puppet",

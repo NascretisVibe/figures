@@ -20,6 +20,39 @@ class CompanionIPCServer:
         self._thread = None
         self._demo_lock = threading.Lock()
         self._pending_demo = None
+        self._actions_lock = threading.Lock()
+        self._pending_actions = {}
+
+    def queue_bridge_action(self, app_id, action, params=None):
+        """Queue a generic bidirectional bridge action for ``app_id`` to poll."""
+        clean_app = str(app_id or "").strip().lower()
+        clean_action = str(action or "").strip()
+        if not clean_app or not clean_action:
+            return None
+        entry = {
+            "app": clean_app,
+            "action": clean_action,
+            "params": dict(params) if isinstance(params, dict) else {},
+            "queued_at": time.time(),
+        }
+        with self._actions_lock:
+            bucket = self._pending_actions.setdefault(clean_app, [])
+            bucket.append(entry)
+            if len(bucket) > 25:
+                del bucket[:-25]
+        return dict(entry)
+
+    def pop_bridge_actions(self, app_id, consume=True):
+        """Return (and optionally clear) queued bridge actions for ``app_id``."""
+        clean_app = str(app_id or "").strip().lower()
+        if not clean_app:
+            return []
+        with self._actions_lock:
+            bucket = self._pending_actions.get(clean_app) or []
+            items = [dict(x) for x in bucket]
+            if consume:
+                self._pending_actions.pop(clean_app, None)
+        return items
 
     def queue_demo(self, demo_id, note=""):
         """Queue a local GIMP Wilber sandbox demo recipe for GIMP to pull."""
@@ -86,12 +119,31 @@ class CompanionIPCServer:
                         200,
                         {"ok": True, "pending": parent.pop_pending_demo(consume=consume_flag)},
                     )
+                elif parsed.path == "/pending-actions":
+                    qs = parse_qs(parsed.query)
+                    clean_app = (qs.get("app", [""])[0] or "").strip().lower()
+                    if not clean_app:
+                        self._send_json(400, {"ok": False, "error": "missing app"})
+                        return
+                    consume_flag = (qs.get("consume", ["1"])[0] or "1").strip().lower() not in (
+                        "0",
+                        "false",
+                        "no",
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "app": clean_app,
+                            "actions": parent.pop_bridge_actions(clean_app, consume=consume_flag),
+                        },
+                    )
                 else:
                     self._send_json(404, {"ok": False, "error": "not found"})
 
             def do_POST(self):  # noqa: N802
                 parsed = urlparse(self.path)
-                if parsed.path not in ("/state", "/event", "/queue-demo", "/override"):
+                if parsed.path not in ("/state", "/event", "/queue-demo", "/queue-action", "/override"):
                     self._send_json(404, {"ok": False, "error": "not found"})
                     return
                 try:
@@ -114,6 +166,21 @@ class CompanionIPCServer:
                         self._send_json(400, {"ok": False, "error": "missing demo_id"})
                         return
                     self._send_json(200, {"ok": True, "pending": queued})
+                    return
+
+                if parsed.path == "/queue-action":
+                    target_app = payload.get("app") or payload.get("app_id") or ""
+                    action_name = payload.get("action") or ""
+                    params = payload.get("params")
+                    queued = parent.queue_bridge_action(
+                        target_app,
+                        action_name,
+                        params=params if isinstance(params, dict) else {},
+                    )
+                    if queued is None:
+                        self._send_json(400, {"ok": False, "error": "missing app or action"})
+                        return
+                    self._send_json(200, {"ok": True, "queued": queued})
                     return
 
                 if parsed.path == "/override" and "event" not in payload:

@@ -89,6 +89,9 @@ DEFAULT_DECOR = {
     "narrator_interval_s": 0,
     "corridor_partner": "",
     "voice_ipa_enabled": False,
+    "xeyes_gaze_enabled": False,
+    "xeyes_context_digest": False,
+    "music_genre": "auto",
 }
 
 ROOM_DECOR_OVERRIDES = {
