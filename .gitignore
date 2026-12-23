@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Local secrets & API keys
+.env
+.env.*
+*.key
+secrets/
+
+# Editor / OS files
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Temporary test outputs & GIMP backups
+tmp/
+*.xcf~
+
+# Local sprite backups
+*_prev.png
+
+# Large local voicebanks, Amiga tracker archives & third-party bytebeats
+assets/voices/
+
+# Packaged release exports & server bundles
+dist/

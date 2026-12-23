@@ -1,0 +1,766 @@
+"""Guarded local file and shell agent tools for Kami and read-only CachyOS-tan."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+from typing import Any, Dict, List, Optional
+
+from .rooms import DEFAULT_ROOMS_DIR, get_room_dir, load_room_privacy, sanitize_room_id
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+_SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".pytest_cache", "node_modules", ".venv"})
+_FORBIDDEN_NAMES = frozenset({"config.json", ".env", "id_rsa", "id_ed25519"})
+_FORBIDDEN_HOME_PARTS = (".ssh", ".secrets", ".gnupg")
+
+_READONLY_CMD_HEADS = frozenset(
+    {
+        "df",
+        "free",
+        "uname",
+        "lsblk",
+        "uptime",
+        "ps",
+        "sensors",
+        "fastfetch",
+        "ip",
+        "whoami",
+        "hostname",
+        "lsb_release",
+        "lscpu",
+    }
+)
+_SHELL_DANGER_PATTERNS = (
+    r"\bsudo\b",
+    r"\bsu\s+-",
+    r"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/",
+    r"\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+/",
+    r"\bmkfs\b",
+    r"\bdd\s+.*\bof=/dev/",
+    r"\bshutdown\b",
+    r"\breboot\b",
+    r"\bpoweroff\b",
+    r"config\.json",
+    r"\.ssh\b",
+    r"\.secrets\b",
+    r"\bgit\s+reset\s+--hard\b",
+)
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    p_res = path.resolve()
+    r_res = root.resolve()
+    return p_res == r_res or str(p_res).startswith(str(r_res) + "/")
+
+
+def _is_forbidden_path(target: Path, privacy: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    res = target.resolve()
+    if res.name in _FORBIDDEN_NAMES:
+        return f"Access blocked for sensitive file: {res.name}"
+    parts = res.parts
+    if ".git" in parts:
+        return "Access blocked inside .git/."
+    if "voices" in parts and "assets" in parts:
+        idx = parts.index("assets")
+        if idx + 1 < len(parts) and parts[idx + 1] == "voices":
+            return "Access blocked inside gitignored assets/voices/."
+    if "/etc/shadow" == str(res) or str(res).startswith("/etc/shadow"):
+        return "Access blocked for /etc/shadow."
+    home = Path.home().resolve()
+    if _is_under(res, home):
+        rel_parts = res.relative_to(home).parts
+        if rel_parts and rel_parts[0] in _FORBIDDEN_HOME_PARTS:
+            return f"Access blocked inside ~/{rel_parts[0]}/."
+    for blk in (privacy or {}).get("blocked_paths") or ():
+        blk_s = str(blk or "").strip()
+        if not blk_s:
+            continue
+        try:
+            if _is_under(res, Path(blk_s).expanduser()):
+                return f"Access blocked by room privacy.json: {blk_s}"
+        except Exception:
+            continue
+    return None
+
+
+def _resolve_safe_path(
+    raw_path: str,
+    app_id: str,
+    repo_root: Optional[Path] = None,
+    rooms_dir: Optional[Path] = None,
+    write: bool = False,
+) -> tuple[Optional[Path], Optional[str]]:
+    clean_app = sanitize_room_id(app_id)
+    r_root = Path(repo_root).resolve() if repo_root is not None else REPO_ROOT.resolve()
+    rm_root = Path(rooms_dir).resolve() if rooms_dir is not None else DEFAULT_ROOMS_DIR.resolve()
+    if not str(raw_path or "").strip():
+        raw_path = "."
+    cand = Path(str(raw_path)).expanduser()
+    target = cand.resolve() if cand.is_absolute() else (r_root / cand).resolve()
+
+    priv: Dict[str, Any] = {}
+    if get_room_dir(clean_app, rooms_dir=rm_root).is_dir():
+        try:
+            priv = load_room_privacy(clean_app, rooms_dir=rm_root)
+        except Exception:
+            priv = {}
+
+    forb = _is_forbidden_path(target, priv)
+    if forb:
+        return None, forb
+
+    if clean_app == "cachyos":
+        if write:
+            return None, "cachyos has read-only diagnostic tool access (no file writes)."
+        if _is_under(target, r_root) or _is_under(target, rm_root) or str(target).startswith("/proc/"):
+            return target, None
+        for allowed in priv.get("allowed_paths") or ():
+            a_s = str(allowed or "").strip()
+            if a_s and _is_under(target, Path(a_s).expanduser()):
+                return target, None
+        return None, f"Path outside allowed read-only roots: {target}"
+
+    if _is_under(target, r_root) or _is_under(target, rm_root):
+        return target, None
+    return None, f"Path outside allowed roots ({r_root}, {rm_root}): {target}"
+
+
+def _check_shell_command(command: str, app_id: str) -> Optional[str]:
+    cmd = str(command or "").strip()
+    if not cmd:
+        return "Empty shell command."
+    if re.search(r"\bgit\s+push\b", cmd, flags=re.IGNORECASE):
+        return "Blocked: git push requires explicit human confirmation outside autonomous tool calls."
+    for pat in _SHELL_DANGER_PATTERNS:
+        if re.search(pat, cmd, flags=re.IGNORECASE):
+            return f"Blocked by shell safety rule: {pat}"
+
+    clean_app = sanitize_room_id(app_id)
+    if clean_app == "cachyos":
+        # Strictly allowlisted read-only system diagnostics (no pipes/redirects/command chaining)
+        if any(tok in cmd for tok in (";", "&&", "||", "|", ">", "<", "`", "$(")):
+            return "cachyos read-only shell allows single diagnostic commands without chaining/redirects."
+        try:
+            parts = shlex.split(cmd)
+        except ValueError as exc:
+            return f"Invalid shell command syntax: {exc}"
+        if not parts:
+            return "Empty shell command."
+        head = Path(parts[0]).name
+        if head in _READONLY_CMD_HEADS:
+            return None
+        if head in ("pacman", "paru") and len(parts) >= 2 and parts[1].startswith("-Q"):
+            return None
+        if head == "systemctl" and len(parts) >= 2 and parts[1] in ("status", "is-active", "list-units", "--failed"):
+            return None
+        if head == "journalctl":
+            return None
+        if head == "cat" and len(parts) == 2 and parts[1].startswith("/proc/"):
+            return None
+        return f"Command '{head}' is not in cachyos read-only diagnostic allowlist."
+    return None
+
+
+def _clip(text: str, max_chars: int = 6000) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + f"\n... [truncated, {len(text)} total chars]"
+
+
+def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> List[Dict[str, Any]]:
+    """Return Gemini functionDeclarations allowed for app_id."""
+    clean_app = sanitize_room_id(app_id)
+    read_tools = [
+        {
+            "name": "list_files",
+            "description": "List files and directories inside the Figures repository or companion rooms directory.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "path": {"type": "STRING", "description": "Relative path from repo root or absolute allowed path (default '.')."},
+                    "max_entries": {"type": "INTEGER", "description": "Maximum entries to return (default 80)."},
+                },
+            },
+        },
+        {
+            "name": "read_file",
+            "description": "Read numbered lines from a text/code file (up to 450 lines per call).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "path": {"type": "STRING", "description": "File path to read."},
+                    "start_line": {"type": "INTEGER", "description": "1-based start line (default 1)."},
+                    "end_line": {"type": "INTEGER", "description": "1-based inclusive end line (default start_line+249)."},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "run_shell",
+            "description": (
+                "Run a read-only system diagnostic command (pacman -Q*, journalctl, systemctl status, df, free, uname, ps, sensors, cat /proc/...)."
+                if clean_app == "cachyos"
+                else "Run a non-destructive shell command inside the Figures repository (e.g., py_compile, unittest, git diff, rg)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "command": {"type": "STRING", "description": "Shell command to execute."},
+                    "timeout_s": {"type": "INTEGER", "description": "Timeout in seconds (max 30, default 25)."},
+                },
+                "required": ["command"],
+            },
+        },
+    ]
+    if clean_app == "cachyos":
+        return read_tools
+
+    write_tools = [
+        {
+            "name": "search_code",
+            "description": "Search text or regex across source files in the Figures repository (skips .git, __pycache__, assets/voices).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {"type": "STRING", "description": "Substring or regex pattern to search."},
+                    "path": {"type": "STRING", "description": "Optional directory or file path (default '.')."},
+                    "max_hits": {"type": "INTEGER", "description": "Maximum matches to return (default 40)."},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "edit_file",
+            "description": "Apply one exact-match replacement (target/replacement) or an atomic batch of replacements (edits=[...]) to a file inside the Figures repo or rooms directory.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "path": {"type": "STRING", "description": "Target file path."},
+                    "target": {"type": "STRING", "description": "Exact existing snippet to replace (for a single edit; must match uniquely unless replace_all=true)."},
+                    "replacement": {"type": "STRING", "description": "Replacement snippet (for a single edit)."},
+                    "replace_all": {"type": "BOOLEAN", "description": "Replace all occurrences (default false)."},
+                    "edits": {
+                        "type": "ARRAY",
+                        "description": "Optional atomic list of {target, replacement, replace_all?} edits validated against the original file before writing.",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "target": {"type": "STRING"},
+                                "replacement": {"type": "STRING"},
+                                "replace_all": {"type": "BOOLEAN"},
+                            },
+                            "required": ["target", "replacement"],
+                        },
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "write_file",
+            "description": "Create or overwrite a file inside the Figures repo or rooms directory.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "path": {"type": "STRING", "description": "Destination file path."},
+                    "content": {"type": "STRING", "description": "Full UTF-8 file contents."},
+                    "overwrite": {"type": "BOOLEAN", "description": "Allow replacing an existing file (default false)."},
+                },
+                "required": ["path", "content"],
+            },
+        },
+        {
+            "name": "git_checkpoint",
+            "description": (
+                "Inspect git status, create a safe local pre-edit git commit checkpoint, or push clean committed HEAD to origin (non-force only)."
+                if allow_git_push
+                else "Inspect git status or create a safe local pre-edit git commit checkpoint (never pushes to remotes)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "'status' (default), 'commit', or 'push' (authorized non-force push of clean HEAD to origin)."
+                        if allow_git_push
+                        else "'status' (default) or 'commit'.",
+                    },
+                    "message": {"type": "STRING", "description": "Commit message when action='commit'."},
+                    "paths": {
+                        "type": "ARRAY",
+                        "items": {"type": "STRING"},
+                        "description": "Optional relative paths to stage (defaults to modified tracked files).",
+                    },
+                },
+            },
+        },
+        {
+            "name": "search_threads",
+            "description": "Search past non-tool conversation turns and summaries across split threads, nested groups, or all companion rooms (optionally with cached gemini-embedding-2 vectors).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {"type": "STRING", "description": "Search query."},
+                    "app_id": {"type": "STRING", "description": "Room/companion ID (defaults to active companion)."},
+                    "group_id": {"type": "STRING", "description": "Optional group subtree filter."},
+                    "all_rooms": {"type": "BOOLEAN", "description": "Search across all companion rooms (default false)."},
+                    "use_embeddings": {"type": "BOOLEAN", "description": "Blend cached gemini-embedding-2 semantic similarity (default false)."},
+                    "top_k": {"type": "INTEGER", "description": "Max snippets to return (default 6)."},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "manage_threads",
+            "description": "Manage split threads, hierarchical groups, thread reading, and medium-term working memory for a companion room.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "'list', 'create_thread', 'create_group', 'move_thread', 'read_thread', or 'update_medium_term'.",
+                    },
+                    "app_id": {"type": "STRING", "description": "Target room ID (defaults to active companion)."},
+                    "thread_id": {"type": "STRING", "description": "Thread ID (for move_thread, read_thread, or thread-scoped update_medium_term)."},
+                    "group_id": {"type": "STRING", "description": "Group ID (for create_thread or move_thread)."},
+                    "parent_id": {"type": "STRING", "description": "Parent group ID (for create_group, default 'root')."},
+                    "title": {"type": "STRING", "description": "Thread title (for create_thread)."},
+                    "name": {"type": "STRING", "description": "Group name (for create_group)."},
+                    "lane": {"type": "STRING", "description": "Thread lane: 'chat', 'dev', or 'research'."},
+                    "text": {"type": "STRING", "description": "Medium-term memory content or group notes."},
+                    "limit": {"type": "INTEGER", "description": "Max turns for read_thread (default 12)."},
+                },
+                "required": ["action"],
+            },
+        },
+    ]
+    return read_tools + write_tools
+
+
+def execute_agent_tool(
+    name: str,
+    args: Optional[Dict[str, Any]],
+    app_id: str,
+    repo_root: Optional[Path] = None,
+    rooms_dir: Optional[Path] = None,
+    allow_git_push: bool = False,
+) -> Dict[str, Any]:
+    """Safely execute a single local tool call for Kami or read-only CachyOS-tan."""
+    clean_app = sanitize_room_id(app_id)
+    a = args if isinstance(args, dict) else {}
+    r_root = Path(repo_root).resolve() if repo_root is not None else REPO_ROOT.resolve()
+    tname = str(name or "").strip()
+
+    try:
+        if tname == "list_files":
+            target, err = _resolve_safe_path(a.get("path", "."), clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=False)
+            if err or target is None:
+                return {"ok": False, "error": err or "Invalid path"}
+            if not target.is_dir():
+                return {"ok": False, "error": f"Not a directory: {target}"}
+            limit = max(1, min(200, int(a.get("max_entries") or 80)))
+            entries = []
+            for p in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+                if p.name in _SKIP_DIR_NAMES or p.name in _FORBIDDEN_NAMES:
+                    continue
+                if target.name == "assets" and p.name == "voices":
+                    continue
+                entries.append(f"{p.name}/" if p.is_dir() else p.name)
+                if len(entries) >= limit:
+                    break
+            return {"ok": True, "path": str(target), "entries": entries}
+
+        if tname == "read_file":
+            target, err = _resolve_safe_path(a.get("path", ""), clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=False)
+            if err or target is None:
+                return {"ok": False, "error": err or "Invalid path"}
+            if not target.is_file():
+                return {"ok": False, "error": f"File not found: {target}"}
+            start_line = max(1, int(a.get("start_line") or 1))
+            end_line = int(a.get("end_line") or (start_line + 249))
+            if end_line < start_line:
+                end_line = start_line
+            if end_line - start_line + 1 > 450:
+                end_line = start_line + 449
+            lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+            total = len(lines)
+            selected = lines[start_line - 1 : end_line]
+            numbered = "\n".join(f"{start_line + i}: {ln}" for i, ln in enumerate(selected))
+            return {
+                "ok": True,
+                "path": str(target),
+                "total_lines": total,
+                "start_line": start_line,
+                "end_line": min(end_line, total),
+                "content": _clip(numbered, 20000),
+            }
+
+        if tname == "search_code":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "search_code is disabled in cachyos read-only mode."}
+            query = str(a.get("query") or "")
+            if not query:
+                return {"ok": False, "error": "query cannot be empty."}
+            target, err = _resolve_safe_path(a.get("path", "."), clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=False)
+            if err or target is None:
+                return {"ok": False, "error": err or "Invalid path"}
+            max_hits = max(1, min(100, int(a.get("max_hits") or 40)))
+            try:
+                pat = re.compile(query, re.IGNORECASE)
+            except re.error:
+                pat = re.compile(re.escape(query), re.IGNORECASE)
+
+            hits = []
+            files_to_scan = [target] if target.is_file() else sorted(target.rglob("*"), key=lambda p: str(p))
+            for fp in files_to_scan:
+                if len(hits) >= max_hits:
+                    break
+                if not fp.is_file():
+                    continue
+                if any(part in _SKIP_DIR_NAMES for part in fp.parts) or fp.name in _FORBIDDEN_NAMES:
+                    continue
+                if _is_forbidden_path(fp):
+                    continue
+                if fp.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".wav", ".ogg", ".flac", ".mp3", ".mod", ".xm", ".zip", ".pyc"):
+                    continue
+                try:
+                    raw = fp.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for idx, line in enumerate(raw.splitlines(), start=1):
+                    if pat.search(line):
+                        rel = str(fp.relative_to(r_root)) if _is_under(fp, r_root) else str(fp)
+                        hits.append(f"{rel}:{idx}: {line.strip()[:180]}")
+                        if len(hits) >= max_hits:
+                            break
+            return {"ok": True, "hits": hits, "count": len(hits)}
+
+        if tname == "edit_file":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "edit_file is disabled in cachyos read-only mode."}
+            target, err = _resolve_safe_path(a.get("path", ""), clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=True)
+            if err or target is None:
+                return {"ok": False, "error": err or "Invalid path"}
+            if not target.is_file():
+                return {"ok": False, "error": f"File not found: {target}"}
+            text = target.read_text(encoding="utf-8")
+            raw_edits = a.get("edits")
+            if isinstance(raw_edits, list) and len(raw_edits) > 0:
+                edit_specs = []
+                errors = []
+                spans = []
+                for idx, item in enumerate(raw_edits):
+                    if not isinstance(item, dict):
+                        errors.append(f"edit[{idx}]: must be an object")
+                        continue
+                    old_s = str(item.get("target") or "")
+                    new_s = str(item.get("replacement") if item.get("replacement") is not None else "")
+                    rep_all = bool(item.get("replace_all", False))
+                    if not old_s:
+                        errors.append(f"edit[{idx}]: target cannot be empty")
+                        continue
+                    cnt = text.count(old_s)
+                    if cnt == 0:
+                        errors.append(f"edit[{idx}]: target snippet not found")
+                        continue
+                    if cnt > 1 and not rep_all:
+                        errors.append(f"edit[{idx}]: matched {cnt} times; provide more context or set replace_all=true")
+                        continue
+                    start_pos = 0
+                    item_spans = []
+                    while True:
+                        pos = text.find(old_s, start_pos)
+                        if pos == -1:
+                            break
+                        item_spans.append((pos, pos + len(old_s), new_s))
+                        if not rep_all:
+                            break
+                        start_pos = pos + len(old_s)
+                    spans.extend(item_spans)
+                    edit_specs.append((old_s, new_s, rep_all, cnt))
+                if errors:
+                    return {"ok": False, "error": "Atomic edit_file failed (no changes written): " + "; ".join(errors)}
+                # Check for overlapping match spans against original text before applying.
+                spans.sort(key=lambda x: (x[0], x[1]))
+                for i in range(1, len(spans)):
+                    if spans[i][0] < spans[i - 1][1]:
+                        return {"ok": False, "error": "Atomic edit_file failed (no changes written): overlapping edit targets"}
+                updated = text
+                for start_idx, end_idx, new_s in reversed(spans):
+                    updated = updated[:start_idx] + new_s + updated[end_idx:]
+                target.write_text(updated, encoding="utf-8")
+                return {
+                    "ok": True,
+                    "path": str(target),
+                    "replacements": len(spans),
+                    "edits_applied": len(edit_specs),
+                }
+
+            old_s = str(a.get("target") or "")
+            new_s = str(a.get("replacement") if a.get("replacement") is not None else "")
+            replace_all = bool(a.get("replace_all", False))
+            if not old_s:
+                return {"ok": False, "error": "target cannot be empty."}
+            count = text.count(old_s)
+            if count == 0:
+                return {"ok": False, "error": "target snippet not found in file."}
+            if count > 1 and not replace_all:
+                return {"ok": False, "error": f"target snippet matched {count} times; provide more context or set replace_all=true."}
+            updated = text.replace(old_s, new_s) if replace_all else text.replace(old_s, new_s, 1)
+            target.write_text(updated, encoding="utf-8")
+            return {"ok": True, "path": str(target), "replacements": count if replace_all else 1, "edits_applied": 1}
+
+        if tname == "write_file":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "write_file is disabled in cachyos read-only mode."}
+            target, err = _resolve_safe_path(a.get("path", ""), clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=True)
+            if err or target is None:
+                return {"ok": False, "error": err or "Invalid path"}
+            if target.exists() and not bool(a.get("overwrite", False)):
+                return {"ok": False, "error": f"File already exists (set overwrite=true): {target}"}
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = str(a.get("content") if a.get("content") is not None else "")
+            target.write_text(content, encoding="utf-8")
+            return {"ok": True, "path": str(target), "bytes_written": len(content.encode("utf-8"))}
+
+        if tname == "git_checkpoint":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "git_checkpoint is disabled in cachyos read-only mode."}
+            top = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"],
+                cwd=str(r_root),
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if top.returncode != 0:
+                return {"ok": False, "error": "Repository root is not a git repository."}
+            action = str(a.get("action") or "status").strip().lower()
+            if action == "status":
+                br = subprocess.run(["git", "branch", "--show-current"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+                st = subprocess.run(["git", "status", "--short"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+                lg = subprocess.run(["git", "log", "-n", "3", "--oneline"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+                return {
+                    "ok": True,
+                    "action": "status",
+                    "branch": (br.stdout or "").strip(),
+                    "status": _clip((st.stdout or "").strip(), 4000),
+                    "recent_commits": (lg.stdout or "").strip().splitlines(),
+                }
+            if action == "push":
+                if not allow_git_push:
+                    return {
+                        "ok": False,
+                        "error": "git_checkpoint push is disabled unless explicitly authorized (allow_git_push=True).",
+                    }
+                if Path((top.stdout or "").strip()).resolve() != r_root:
+                    return {"ok": False, "error": "git toplevel does not match configured repo_root."}
+                porcelain = subprocess.run(
+                    ["git", "status", "--porcelain"],
+                    cwd=str(r_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if (porcelain.stdout or "").strip():
+                    return {
+                        "ok": False,
+                        "error": "Working tree is dirty; commit your changes with git_checkpoint(action='commit') before pushing.",
+                    }
+                pu = subprocess.run(
+                    ["git", "push", "origin", "HEAD"],
+                    cwd=str(r_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                return {
+                    "ok": pu.returncode == 0,
+                    "pushed": pu.returncode == 0,
+                    "stdout": _clip((pu.stdout or "").strip(), 2000),
+                    "stderr": _clip((pu.stderr or "").strip(), 2000),
+                }
+            if action != "commit":
+                return {"ok": False, "error": f"Unknown git_checkpoint action: {action!r} (expected 'status', 'commit', or 'push')."}
+            req_paths = a.get("paths")
+            if isinstance(req_paths, list) and req_paths:
+                safe_rels: List[str] = []
+                for rp in req_paths:
+                    rel_s = str(rp or "").strip()
+                    if not rel_s:
+                        continue
+                    target, err = _resolve_safe_path(rel_s, clean_app, repo_root=r_root, rooms_dir=rooms_dir, write=False)
+                    if err or target is None:
+                        return {"ok": False, "error": err or f"Unsafe path: {rel_s}"}
+                    if not _is_under(target, r_root):
+                        return {"ok": False, "error": f"Path is outside git repo root: {rel_s}"}
+                    safe_rels.append(str(target.relative_to(r_root)))
+                add_proc = subprocess.run(["git", "add", "--", *safe_rels], cwd=str(r_root), capture_output=True, text=True, timeout=15, check=False)
+            else:
+                add_proc = subprocess.run(["git", "add", "-u"], cwd=str(r_root), capture_output=True, text=True, timeout=15, check=False)
+            if add_proc.returncode != 0:
+                return {"ok": False, "error": _clip(add_proc.stderr or add_proc.stdout or "git add failed", 1000)}
+            # Double-check forbidden files are never staged
+            staged_list = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+            for sname in (staged_list.stdout or "").splitlines():
+                sp = (r_root / sname).resolve()
+                if _is_forbidden_path(sp):
+                    subprocess.run(["git", "reset", "HEAD", "--", sname], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+            diff_chk = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+            if diff_chk.returncode == 0:
+                return {"ok": True, "committed": False, "commit_hash": "", "summary": "Working tree has no staged changes to checkpoint."}
+            raw_msg = " ".join(str(a.get("message") or "Pre-edit snapshot").split()).strip()
+            msg = raw_msg if raw_msg.lower().startswith("kami checkpoint:") else f"Kami checkpoint: {raw_msg}"
+            cm = subprocess.run(["git", "commit", "-m", msg], cwd=str(r_root), capture_output=True, text=True, timeout=15, check=False)
+            if cm.returncode != 0:
+                return {"ok": False, "error": _clip(cm.stderr or cm.stdout or "git commit failed", 1000)}
+            rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(r_root), capture_output=True, text=True, timeout=10, check=False)
+            return {
+                "ok": True,
+                "committed": True,
+                "commit_hash": (rev.stdout or "").strip(),
+                "summary": _clip((cm.stdout or "").strip(), 1000),
+            }
+
+        if tname == "search_threads":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "search_threads is disabled in cachyos read-only mode."}
+            from .threads import search_threads as _search_threads
+
+            query = str(a.get("query") or "").strip()
+            if not query:
+                return {"ok": False, "error": "query cannot be empty."}
+            target_app = sanitize_room_id(a.get("app_id") or clean_app)
+            use_emb = bool(a.get("use_embeddings", False))
+            cfg_for_emb = None
+            if use_emb:
+                try:
+                    from ai_lab.config import load_config
+
+                    cfg_for_emb = load_config()
+                except Exception:
+                    cfg_for_emb = {}
+            hits = _search_threads(
+                query=query,
+                app_id=target_app,
+                group_id=(str(a.get("group_id")).strip() or None) if a.get("group_id") else None,
+                all_rooms=bool(a.get("all_rooms", False)),
+                top_k=max(1, min(20, int(a.get("top_k") or 6))),
+                use_embeddings=use_emb,
+                cfg=cfg_for_emb,
+                rooms_dir=rooms_dir,
+            )
+            return {"ok": True, "hits": hits, "count": len(hits)}
+
+        if tname == "manage_threads":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "manage_threads is disabled in cachyos read-only mode."}
+            from .history import load_recent_chat as _load_recent_chat
+            from .threads import (
+                create_group as _create_group,
+                create_thread as _create_thread,
+                list_groups as _list_groups,
+                list_threads as _list_threads,
+                move_thread_to_group as _move_thread,
+                save_room_medium_term_memory as _save_med,
+                update_thread_metadata as _update_thread_meta,
+            )
+
+            action = str(a.get("action") or "list").strip().lower()
+            target_app = sanitize_room_id(a.get("app_id") or clean_app)
+            if action == "list":
+                return {
+                    "ok": True,
+                    "app_id": target_app,
+                    "groups": _list_groups(target_app, rooms_dir=rooms_dir),
+                    "threads": _list_threads(target_app, rooms_dir=rooms_dir),
+                }
+            if action == "create_group":
+                g = _create_group(
+                    target_app,
+                    name=str(a.get("name") or a.get("title") or "").strip(),
+                    parent_id=str(a.get("parent_id") or "root"),
+                    notes=str(a.get("text") or ""),
+                    rooms_dir=rooms_dir,
+                )
+                return {"ok": True, "group": g}
+            if action == "create_thread":
+                t = _create_thread(
+                    target_app,
+                    title=str(a.get("title") or a.get("name") or "").strip(),
+                    group_id=str(a.get("group_id") or "root"),
+                    lane=str(a.get("lane") or "chat"),
+                    medium_term=str(a.get("text") or ""),
+                    activate=False,
+                    rooms_dir=rooms_dir,
+                )
+                return {"ok": True, "thread": t}
+            if action == "move_thread":
+                tid = str(a.get("thread_id") or "").strip()
+                gid = str(a.get("group_id") or "root").strip()
+                t = _move_thread(target_app, tid, gid, rooms_dir=rooms_dir)
+                return {"ok": True, "thread": t}
+            if action == "read_thread":
+                tid = str(a.get("thread_id") or "main").strip()
+                limit = max(1, min(40, int(a.get("limit") or 12)))
+                turns = _load_recent_chat(
+                    target_app,
+                    limit=limit,
+                    rooms_dir=rooms_dir,
+                    thread_id=tid,
+                    exclude_roles=("Tools Used", "Kami Action"),
+                )
+                return {"ok": True, "app_id": target_app, "thread_id": tid, "turns": turns}
+            if action == "update_medium_term":
+                txt = str(a.get("text") or "")
+                tid = str(a.get("thread_id") or "").strip()
+                if tid:
+                    t = _update_thread_meta(target_app, tid, medium_term=txt, rooms_dir=rooms_dir)
+                    return {"ok": True, "scope": "thread", "thread": t}
+                p = _save_med(target_app, txt, rooms_dir=rooms_dir)
+                return {"ok": True, "scope": "room", "path": str(p)}
+            return {"ok": False, "error": f"Unknown manage_threads action: {action!r}"}
+
+        if tname == "run_shell":
+            cmd = str(a.get("command") or "")
+            err = _check_shell_command(cmd, clean_app)
+            if err:
+                return {"ok": False, "error": err}
+            timeout_s = max(1, min(30, int(a.get("timeout_s") or 25)))
+            if clean_app == "cachyos":
+                proc = subprocess.run(
+                    shlex.split(cmd),
+                    cwd=str(r_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            else:
+                proc = subprocess.run(
+                    ["bash", "-lc", cmd],
+                    cwd=str(r_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            return {
+                "ok": proc.returncode == 0,
+                "returncode": proc.returncode,
+                "stdout": _clip(proc.stdout or "", 6000),
+                "stderr": _clip(proc.stderr or "", 3000),
+            }
+
+        return {"ok": False, "error": f"Unknown tool: {tname}"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Command timed out."}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:300]}

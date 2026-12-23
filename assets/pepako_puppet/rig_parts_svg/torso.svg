@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs><pattern id="gingham" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" fill="#7CC6EC"/><rect width="11" height="22" fill="#A4DBF6" opacity="0.65"/><rect width="22" height="11" fill="#A4DBF6" opacity="0.65"/></pattern><clipPath id="dressClip"><path d="M 220 264 L 292 264 L 328 386 Q 256 410 184 386 Z"/></clipPath></defs>
+<path d="M 220 264 Q 256 236 292 264 L 330 388 Q 256 412 182 388 Z" fill="none" stroke="#FFFFFF" stroke-width="19" stroke-linejoin="round"/>
+<path d="M 220 264 Q 256 236 292 264 L 330 388 Q 256 412 182 388 Z" fill="url(#gingham)" stroke="#3D2B24" stroke-width="6" stroke-linejoin="round"/>
+<g clip-path="url(#dressClip)"><path d="M 230 318 L 214 398" stroke="#58A6D2" stroke-width="3.5" opacity="0.45"/><path d="M 256 320 L 256 404" stroke="#58A6D2" stroke-width="3.5" opacity="0.45"/><path d="M 282 318 L 298 398" stroke="#58A6D2" stroke-width="3.5" opacity="0.45"/><path d="M 192 312 Q 256 328 320 312" fill="none" stroke="#FFFFFF" stroke-width="10" opacity="0.88"/><path d="M 192 312 Q 256 328 320 312" fill="none" stroke="#3D2B24" stroke-width="3.2" opacity="0.65"/></g>
+<path d="M 222 266 C 218 286 240 296 256 280 C 272 296 294 286 290 266 Q 256 252 222 266 Z" fill="#FFFFFF" stroke="#3D2B24" stroke-width="4.5" stroke-linejoin="round"/>
+<circle cx="256" cy="296" r="5" fill="#FF90B3" stroke="#3D2B24" stroke-width="2.5"/>
+<circle cx="256" cy="316" r="4.5" fill="#FFFFFF" stroke="#3D2B24" stroke-width="2.5"/>
+
+</svg>

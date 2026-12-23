@@ -1,0 +1,39 @@
+{
+  "schema": "figures-clean-release/v1",
+  "generated_at": "2026-12-23T13:33:43.808122+00:00",
+  "core_app_ids": [
+    "pepako_puppet"
+  ],
+  "included_assets": [
+    "icons",
+    "pepako_puppet"
+  ],
+  "excluded_assets": [
+    "antigravity_tan",
+    "audacity_custom",
+    "cachyos_custom",
+    "carbon_orchestrator",
+    "claude_tan",
+    "firefox_kit",
+    "helium_agent",
+    "helium_solo",
+    "hydrogen_agent",
+    "hydrogen_solo",
+    "inkscape_custom",
+    "katie_custom",
+    "kiki_custom",
+    "konqi_custom",
+    "kori_custom",
+    "nano_banana_helper",
+    "neon_agent",
+    "neon_orchestrator",
+    "opus_orchestrator",
+    "sonnet_agent",
+    "sonnet_solo",
+    "voices",
+    "wilber_custom",
+    "wilber_pngtuber"
+  ],
+  "pack_server_url": "https://nnc.eeppy.me/figures-packs",
+  "pack_index_url": "https://nnc.eeppy.me/figures-packs/index.json"
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Kami",
+  "sprite_engine": "puppet_25d",
+  "display_size": [
+    220,
+    220
+  ],
+  "states": {
+    "idle": "idle.png",
+    "blink": "blink.png",
+    "talk": "talk.png",
+    "thinking": "thinking.png",
+    "happy": "happy.png",
+    "sleepy": "sleepy.png",
+    "alert": "alert.png"
+  },
+  "pose_shifted_moods": [
+    "thinking",
+    "happy",
+    "sleepy",
+    "alert"
+  ]
+}

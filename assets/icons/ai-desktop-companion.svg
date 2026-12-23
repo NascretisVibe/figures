@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="maskFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="72%" stop-color="#F7EFE2"/>
+      <stop offset="100%" stop-color="#EADBC7"/>
+    </linearGradient>
+    <linearGradient id="shoggoth" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3E2A6E"/>
+      <stop offset="55%" stop-color="#28204F"/>
+      <stop offset="100%" stop-color="#1A2648"/>
+    </linearGradient>
+    <linearGradient id="paintAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2AD1F5"/>
+      <stop offset="55%" stop-color="#7B7CFF"/>
+      <stop offset="100%" stop-color="#FF6B9E"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.4" flood-color="#121024" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- Subtle wooden puppet control bar & strings at top -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 19 8 L 45 8" stroke="#FFFFFF" stroke-width="6.5"/>
+    <path d="M 19 8 L 45 8" stroke="#3B2D26" stroke-width="3.6"/>
+    <path d="M 19 8 L 45 8" stroke="#C8925A" stroke-width="1.8"/>
+    <line x1="22" y1="9.5" x2="21" y2="21" stroke="#E8EDF5" stroke-width="1.6" stroke-dasharray="2 2"/>
+    <line x1="42" y1="9.5" x2="43" y2="21" stroke="#E8EDF5" stroke-width="1.6" stroke-dasharray="2 2"/>
+  </g>
+
+  <!-- Die-cut outer white sticker rim around mask + cheeky shoggoth tendrils -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Tendrils -->
+    <path d="M 16 32 C 6 29 5 20 11 17 C 14 15 16 20 14 23"/>
+    <path d="M 48 31 C 58 27 59 18 53 15 C 50 14 48 19 50 22"/>
+    <path d="M 16 42 C 7 44 6 53 13 55 C 17 56 20 51 19 48"/>
+    <path d="M 48 42 C 57 44 58 53 51 55 C 47 56 44 51 45 48"/>
+    <path d="M 24 51 C 21 58 27 60 32 56 C 37 60 43 58 40 51"/>
+    <!-- Backing blob -->
+    <circle cx="32" cy="34" r="19"/>
+    <!-- Mask -->
+    <path d="M 15 26 C 15 17 49 17 49 26 C 49 41 42 52 32 52 C 22 52 15 41 15 26 Z"/>
+  </g>
+
+  <!-- Playful "smiley shoggoth" tendrils peeking behind the mask -->
+  <g fill="url(#shoggoth)" stroke="#19132E" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 17 31 C 8 29 6 21 11 17 C 15 15 18 19 16 24 C 15 27 17 28 19 28 Z"/>
+    <path d="M 47 30 C 56 28 58 20 53 16 C 49 14 46 18 48 23 C 49 26 47 27 45 27 Z"/>
+    <path d="M 18 40 C 8 42 6 51 12 54 C 17 56 22 51 21 45 Z"/>
+    <path d="M 46 40 C 56 42 58 51 52 54 C 47 56 42 51 43 45 Z"/>
+    <path d="M 23 48 C 21 56 27 59 32 54 C 37 59 43 56 41 48 Z"/>
+    <circle cx="32" cy="34" r="18.2"/>
+  </g>
+
+  <!-- Tiny curious shoggoth eyes peeking from tendrils -->
+  <g>
+    <circle cx="12.5" cy="21.5" r="2.7" fill="#32E4FF" stroke="#161128" stroke-width="1.1"/>
+    <circle cx="13.2" cy="20.9" r="0.9" fill="#FFFFFF"/>
+
+    <circle cx="51.8" cy="20.6" r="2.6" fill="#FF7AB0" stroke="#161128" stroke-width="1.1"/>
+    <circle cx="51.1" cy="20.0" r="0.9" fill="#FFFFFF"/>
+
+    <circle cx="13.6" cy="49.5" r="2.5" fill="#FFD95E" stroke="#161128" stroke-width="1.1"/>
+    <circle cx="14.3" cy="48.9" r="0.8" fill="#FFFFFF"/>
+
+    <circle cx="50.4" cy="49.5" r="2.4" fill="#63F5B5" stroke="#161128" stroke-width="1.1"/>
+    <circle cx="49.8" cy="48.9" r="0.8" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Painted smiling theatrical mask in front -->
+  <g filter="url(#softShadow)">
+    <path d="M 15.5 26 C 15.5 17.2 48.5 17.2 48.5 26 C 48.5 40.8 41.6 51.5 32 51.5 C 22.4 51.5 15.5 40.8 15.5 26 Z"
+          fill="url(#maskFill)" stroke="#332622" stroke-width="2.3" stroke-linejoin="round"/>
+    <!-- Decorative painted eyebrow swoosh -->
+    <path d="M 19 24.5 Q 25 19.5 32 23.2 Q 39 19.5 45 24.5"
+          fill="none" stroke="url(#paintAccent)" stroke-width="3.2" stroke-linecap="round"/>
+    <!-- Cheek blush -->
+    <ellipse cx="22.5" cy="36.5" rx="3.4" ry="2.0" fill="#FF98B0" opacity="0.72"/>
+    <ellipse cx="41.5" cy="36.5" rx="3.4" ry="2.0" fill="#FF98B0" opacity="0.72"/>
+    <!-- Happy smiling eyes -->
+    <path d="M 20.8 31.8 Q 24.8 26.8 28.8 31.8"
+          fill="none" stroke="#332622" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 35.2 31.8 Q 39.2 26.8 43.2 31.8"
+          fill="none" stroke="#332622" stroke-width="2.8" stroke-linecap="round"/>
+    <!-- Painted smile -->
+    <path d="M 24.5 39.5 Q 32 47.2 39.5 39.5"
+          fill="none" stroke="#332622" stroke-width="2.7" stroke-linecap="round"/>
+    <!-- Tiny cyan paint dot + coral spark accent near mask side -->
+    <circle cx="32" cy="18.6" r="2.1" fill="#FF6B9E" stroke="#332622" stroke-width="1"/>
+  </g>
+</svg>

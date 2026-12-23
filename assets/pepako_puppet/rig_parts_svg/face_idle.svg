@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+
+<ellipse cx="182" cy="218" rx="18" ry="10" fill="#FFA8BA" opacity="0.62"/>
+<ellipse cx="330" cy="218" rx="18" ry="10" fill="#FFA8BA" opacity="0.62"/>
+<circle cx="256" cy="212" r="3.2" fill="#3D2B24" opacity="0.55"/>
+<ellipse cx="208" cy="188" rx="24" ry="27" fill="#1E4B85" stroke="#3D2B24" stroke-width="5"/>
+<ellipse cx="208" cy="190" rx="17" ry="19" fill="#3C88E0"/>
+<ellipse cx="208" cy="200" rx="12" ry="8" fill="#9DE1FF" opacity="0.9"/>
+<circle cx="200" cy="174" r="7.5" fill="#FFFFFF"/>
+<circle cx="217" cy="198" r="3.5" fill="#FFFFFF" opacity="0.9"/>
+<ellipse cx="304" cy="188" rx="24" ry="27" fill="#1E4B85" stroke="#3D2B24" stroke-width="5"/>
+<ellipse cx="304" cy="190" rx="17" ry="19" fill="#3C88E0"/>
+<ellipse cx="304" cy="200" rx="12" ry="8" fill="#9DE1FF" opacity="0.9"/>
+<circle cx="296" cy="174" r="7.5" fill="#FFFFFF"/>
+<circle cx="313" cy="198" r="3.5" fill="#FFFFFF" opacity="0.9"/>
+<path d="M 242 226 Q 249 235 256 226 Q 263 235 270 226" fill="none" stroke="#3D2B24" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+
+</svg>

@@ -1,0 +1,39 @@
+{
+  "title": "Kami · Orchestrator Lab",
+  "description": "Orchestrate Figures rooms, triage companion requests, audit memories, and read architecture RAG.",
+  "default_engine": "puppet_25d",
+  "quick_actions": [
+    {
+      "id": "kami_hub",
+      "label": "Kami Inbox & Memory",
+      "kind": "open_dialog",
+      "payload": {
+        "dialog": "kami_hub"
+      }
+    },
+    {
+      "id": "cardstock_flex",
+      "label": "Cardstock Flex",
+      "kind": "interaction",
+      "payload": {
+        "interaction_id": "kami_paper_fold"
+      }
+    },
+    {
+      "id": "arch_map",
+      "label": "Architecture Map",
+      "kind": "prompt",
+      "payload": {
+        "text": "Summarize the safe extension points in ARCHITECTURE_MAP.md for adding a new modular mini-app companion and custom sprite engine."
+      }
+    },
+    {
+      "id": "room_hub",
+      "label": "Room Hub",
+      "kind": "open_dialog",
+      "payload": {
+        "dialog": "room_hub"
+      }
+    }
+  ]
+}

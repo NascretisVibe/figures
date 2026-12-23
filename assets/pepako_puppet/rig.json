@@ -1,0 +1,273 @@
+{
+  "name": "Kami 2.5D Paper-Doll Rig",
+  "joint_pin": "none",
+  "canvas_size": [
+    512,
+    512
+  ],
+  "parts": [
+    {
+      "id": "tail",
+      "file": "rig_parts/tail.png",
+      "parent": "torso",
+      "pivot": [
+        0.1358,
+        0.656
+      ],
+      "attach": [
+        0.7614,
+        0.5955
+      ],
+      "z": -10,
+      "motion": "tail_wag",
+      "amp": 0.16,
+      "freq": 2.4,
+      "phase": 1.0,
+      "stiffness": 22.0,
+      "damping": 3.4,
+      "mass": 0.45,
+      "gravity": 13.0,
+      "depth": -0.9,
+      "parallax_px": 14.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 162,
+      "base_h": 125
+    },
+    {
+      "id": "arm_l",
+      "file": "rig_parts/arm_l.png",
+      "parent": "torso",
+      "pivot": [
+        0.8115,
+        0.2435
+      ],
+      "attach": [
+        0.25,
+        0.2809
+      ],
+      "z": -4,
+      "motion": "arm_wave",
+      "amp": 0.18,
+      "freq": 2.2,
+      "phase": 1.0,
+      "stiffness": 30.0,
+      "damping": 4.4,
+      "mass": 0.55,
+      "gravity": 11.0,
+      "depth": -0.18,
+      "parallax_px": 12.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 122,
+      "base_h": 115
+    },
+    {
+      "id": "arm_r",
+      "file": "rig_parts/arm_r.png",
+      "parent": "torso",
+      "pivot": [
+        0.1885,
+        0.2435
+      ],
+      "attach": [
+        0.75,
+        0.2809
+      ],
+      "z": -4,
+      "motion": "arm_wave",
+      "amp": 0.18,
+      "freq": 2.2,
+      "phase": -1.0,
+      "stiffness": 30.0,
+      "damping": 4.4,
+      "mass": 0.55,
+      "gravity": 11.0,
+      "depth": -0.18,
+      "parallax_px": 12.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 122,
+      "base_h": 115
+    },
+    {
+      "id": "legs",
+      "file": "rig_parts/legs.png",
+      "parent": null,
+      "pivot": [
+        0.5,
+        0.936
+      ],
+      "attach": [
+        0.5,
+        1.0
+      ],
+      "z": 0,
+      "motion": "stand",
+      "amp": 0.0,
+      "freq": 1.0,
+      "phase": 0.0,
+      "stiffness": 160.0,
+      "damping": 20.0,
+      "mass": 2.2,
+      "gravity": 9.8,
+      "max_angle": 0.06,
+      "depth": 0.0,
+      "parallax_px": 10.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 156,
+      "base_h": 172
+    },
+    {
+      "id": "torso",
+      "file": "rig_parts/torso.png",
+      "parent": "legs",
+      "pivot": [
+        0.5,
+        0.6067
+      ],
+      "attach": [
+        0.5,
+        0.1686
+      ],
+      "z": 2,
+      "motion": "torso_slide",
+      "amp": 0.03,
+      "freq": 2.1,
+      "phase": 0.0,
+      "stiffness": 65.0,
+      "damping": 8.5,
+      "mass": 1.4,
+      "gravity": 9.8,
+      "depth": 0.05,
+      "parallax_px": 10.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 176,
+      "base_h": 178
+    },
+    {
+      "id": "ear_l",
+      "file": "rig_parts/ear_l.png",
+      "parent": "head",
+      "pivot": [
+        0.6216,
+        0.7786
+      ],
+      "attach": [
+        0.1748,
+        0.3423
+      ],
+      "z": 6,
+      "motion": "pendulum",
+      "amp": 0.14,
+      "freq": 2.5,
+      "phase": 1.0,
+      "stiffness": 34.0,
+      "damping": 4.0,
+      "mass": 0.4,
+      "gravity": 7.5,
+      "depth": -0.3,
+      "parallax_px": 14.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 111,
+      "base_h": 140
+    },
+    {
+      "id": "ear_r",
+      "file": "rig_parts/ear_r.png",
+      "parent": "head",
+      "pivot": [
+        0.3784,
+        0.7786
+      ],
+      "attach": [
+        0.8252,
+        0.3423
+      ],
+      "z": 6,
+      "motion": "pendulum",
+      "amp": 0.14,
+      "freq": 2.5,
+      "phase": -1.0,
+      "stiffness": 34.0,
+      "damping": 4.0,
+      "mass": 0.4,
+      "gravity": 7.5,
+      "depth": -0.3,
+      "parallax_px": 14.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 111,
+      "base_h": 140
+    },
+    {
+      "id": "head",
+      "file": "rig_parts/head_base.png",
+      "parent": "torso",
+      "pivot": [
+        0.5,
+        0.9279
+      ],
+      "attach": [
+        0.5,
+        0.1236
+      ],
+      "z": 10,
+      "motion": "head_bob",
+      "amp": 0.08,
+      "freq": 2.4,
+      "phase": 0.0,
+      "stiffness": 44.0,
+      "damping": 5.5,
+      "mass": 0.85,
+      "gravity": 9.8,
+      "depth": 0.35,
+      "parallax_px": 10.0,
+      "paper_shadow": true,
+      "joint_pin": "none",
+      "base_w": 246,
+      "base_h": 222
+    },
+    {
+      "id": "face_features",
+      "file": "rig_parts/face_idle.png",
+      "state_files": {
+        "idle": "rig_parts/face_idle.png",
+        "blink": "rig_parts/face_blink.png",
+        "talk": "rig_parts/face_talk.png",
+        "thinking": "rig_parts/face_thinking.png",
+        "happy": "rig_parts/face_happy.png",
+        "sleepy": "rig_parts/face_sleepy.png",
+        "alert": "rig_parts/face_alert.png"
+      },
+      "parent": "head",
+      "pivot": [
+        0.331,
+        0.7391
+      ],
+      "attach": [
+        0.5,
+        0.6667
+      ],
+      "z": 12,
+      "motion": "face_parallax",
+      "amp": 0.02,
+      "freq": 2.0,
+      "phase": 0.0,
+      "stiffness": 95.0,
+      "damping": 14.0,
+      "mass": 0.35,
+      "gravity": 1.5,
+      "max_angle": 0.12,
+      "depth": 1.15,
+      "parallax_px": 14.0,
+      "paper_shadow": false,
+      "joint_pin": "none",
+      "base_w": 290,
+      "base_h": 207
+    }
+  ]
+}
