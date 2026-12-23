@@ -779,6 +779,53 @@ def ask_companion(
     emergent_txt = load_emergent_persona(profile["app_id"], rooms_dir=rooms_dir).strip()
     emergent_section = f"Emergent Self-Notes:\n{emergent_txt}\n\n" if emergent_txt else ""
     extra_ctx_clean = str(extra_context or "").strip()
+    kit_auto_parts = []
+    if profile["app_id"] == "firefox":
+        try:
+            from . import firefox_tools as _ff
+
+            pm = _ff.normalize_kit_privacy_mode(decor_cfg.get("kit_privacy_mode", "strict"))
+            msg_low = str(user_message or "").lower()
+            urls_seen = []
+            for m in re.findall(r"https?://[^\s<>\"'`]+", str(user_message or "")):
+                cleaned_u = m.rstrip(".,;:!?)")
+                if cleaned_u not in urls_seen:
+                    urls_seen.append(cleaned_u)
+            if (
+                not urls_seen
+                and pm in ("full", "naked")
+                and isinstance(app_state, dict)
+                and app_state.get("active_url")
+                and not app_state.get("active_page_text")
+                and any(k in msg_low for k in ("page", "tab", "site", "this", "see", "read", "open", "what"))
+            ):
+                urls_seen.append(str(app_state["active_url"]))
+            for target_u in urls_seen[:2]:
+                pg = _ff.fetch_web_page(target_u, max_chars=3500, timeout=8)
+                if pg.get("ok"):
+                    snippet = [f"URL: {pg.get('url') or target_u}"]
+                    if pg.get("title"):
+                        snippet.append(f"Title: {pg['title']}")
+                    if pg.get("text"):
+                        snippet.append(f"Text: {pg['text']}")
+                    if pg.get("media_urls"):
+                        snippet.append("Media URLs: " + ", ".join(pg["media_urls"][:6]))
+                    kit_auto_parts.append("\n".join(snippet))
+                else:
+                    kit_auto_parts.append(f"URL: {target_u} (fetch failed: {pg.get('error')})")
+            if any(k in msg_low for k in ("extension", "addon", "add-on", "theme", "profile")):
+                pinfo = _ff.inspect_firefox_profile(privacy_mode=pm)
+                if pinfo.get("ok"):
+                    ext_names = ", ".join(e["name"] for e in (pinfo.get("extensions") or ())[:15])
+                    th_name = (pinfo.get("active_theme") or {}).get("name") or "default"
+                    kit_auto_parts.append(
+                        f"Firefox Profile ({pm}): theme={th_name}, extensions({pinfo.get('extension_count', 0)})={ext_names}, userChrome.css={pinfo.get('has_userchrome_css')}"
+                    )
+        except Exception:
+            pass
+    if kit_auto_parts:
+        kit_blob = "Kit Live Web Reader Digest:\n" + "\n---\n".join(kit_auto_parts)
+        extra_ctx_clean = f"{extra_ctx_clean}\n\n{kit_blob}".strip() if extra_ctx_clean else kit_blob
     extra_section = f"{extra_ctx_clean}\n\n" if extra_ctx_clean else ""
 
     media_badge_txt = format_media_badges(media_attachments)

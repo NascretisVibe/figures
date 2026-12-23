@@ -129,6 +129,7 @@ ROOM_DECOR_OVERRIDES = {
     },
     "firefox": {
         "auto_tone_lean": "lean_casual",
+        "allow_agent_tools": True,
     },
 }
 

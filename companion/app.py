@@ -7100,9 +7100,10 @@ def run_companion_app(
             pm_combo.append("strict", "Strict (No History/URLs)")
             pm_combo.append("domain_only", "Domain Only (Title + Host)")
             pm_combo.append("full", "Full History & URLs")
+            pm_combo.append("naked", "Naked / Show Everything (Full + Page Text)")
             ff_decor = load_room_decor("firefox")
             cur_pm = str(ff_decor.get("kit_privacy_mode") or "strict").strip().lower()
-            pm_combo.set_active_id(cur_pm if cur_pm in ("strict", "domain_only", "full") else "strict")
+            pm_combo.set_active_id(cur_pm if cur_pm in ("strict", "domain_only", "full", "naked") else "strict")
 
             def _on_pm_changed(cmb):
                 new_pm = cmb.get_active_id() or "strict"
