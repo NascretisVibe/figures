@@ -1364,65 +1364,65 @@ def run_companion_app(
     bridge_setup_btn = Gtk.Button(label="Bridge Setup...")
     bridge_setup_btn.set_tooltip_text("Inspect, auto-install, or get step-by-step setup guidance for this companion's app bridge")
 
-    # Re-home rows cleanly into Global Core vs Active Companion
+    def _detach(widget):
+        par = widget.get_parent()
+        if par is not None:
+            par.remove(widget)
+        return widget
+
+    def _make_section(title, inner):
+        frame = Gtk.Frame(label=title)
+        frame.set_border_width(2)
+        if hasattr(inner, "set_border_width"):
+            inner.set_border_width(8)
+        frame.add(inner)
+        return frame
+
+    # Detach voice-only widgets that now live inside Sound Settings (kept alive for decor sync)
+    for _detached_w in (bank_combo, stride_box, ipa_check, music_genre_combo, build_dandy_btn):
+        _detach(_detached_w)
+
+    g_models_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+    g_beh_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
     for _row_widgets, _target_grid, _ridx in (
-        ([(Gtk.Label(label="Provider:", xalign=1.0), 0, 1), (provider_row, 1, 1), (orch_box, 2, 1)], global_grid, 0),
-        ([(api_key_lbl, 0, 1), (api_key_entry, 1, 1), (key_src_lbl, 2, 1)], global_grid, 1),
-        ([(Gtk.Label(label="General Model:", xalign=1.0), 0, 1), (gen_model_entry, 1, 2)], global_grid, 2),
-        ([(Gtk.Label(label="Escalate / Vision Model:", xalign=1.0), 0, 1), (esc_model_entry, 1, 2)], global_grid, 3),
-        ([(Gtk.Label(label="Custom Base URL:", xalign=1.0), 0, 1), (base_url_entry, 1, 2)], global_grid, 4),
-        ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], global_grid, 5),
-        ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], global_grid, 6),
-        ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], global_grid, 7),
-        ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_combo, 1, 2)], global_grid, 8),
-        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], global_grid, 9),
-        ([(Gtk.Label(label="Room Model Override:", xalign=1.0), 0, 1), (room_model_entry, 1, 1), (room_esc_model_entry, 2, 1)], comp_grid, 0),
-        ([(use_orch_check, 1, 1), (agent_tools_check, 2, 1)], comp_grid, 1),
-        ([(Gtk.Label(label="Voice Mode:", xalign=1.0), 0, 1), (voice_mode_combo, 1, 1), (stride_box, 2, 1)], comp_grid, 2),
-        ([(Gtk.Label(label="Animalese Bank:", xalign=1.0), 0, 1), (bank_combo, 1, 1), (voice_opts_btn, 2, 1)], comp_grid, 3),
-        ([(Gtk.Label(label="Bubble Font:", xalign=1.0), 0, 1), (font_combo, 1, 1), (fx_box, 2, 1)], comp_grid, 4),
-        ([(Gtk.Label(label="Sprite Style:", xalign=1.0), 0, 1), (style_combo, 1, 1), (roam_check, 2, 1)], comp_grid, 5),
-        ([(Gtk.Label(label="Auto-Tone Lean:", xalign=1.0), 0, 1), (tone_lean_combo, 1, 1), (ipa_check, 2, 1)], comp_grid, 6),
-        ([(proactive_check, 1, 1), (narrator_box, 2, 1)], comp_grid, 7),
-        ([(fresh_maturity_check, 1, 1), (paid_only_check, 2, 1)], comp_grid, 8),
-        ([(auto_react_check, 1, 1), (walkout_check, 2, 1)], comp_grid, 9),
-        ([(xeyes_gaze_check, 1, 1), (xeyes_ctx_check, 2, 1)], comp_grid, 10),
-        ([(Gtk.Label(label="Music Genre:", xalign=1.0), 0, 1), (music_genre_combo, 1, 1), (build_dandy_btn, 2, 1)], comp_grid, 11),
-        ([(fx_motion_opts_btn, 1, 1), (bridge_setup_btn, 2, 1)], comp_grid, 12),
-        ([(sgrid_btns, 1, 2)], comp_grid, 13),
+        ([(Gtk.Label(label="Provider:", xalign=1.0), 0, 1), (provider_row, 1, 1), (orch_box, 2, 1)], g_models_grid, 0),
+        ([(api_key_lbl, 0, 1), (api_key_entry, 1, 1), (key_src_lbl, 2, 1)], g_models_grid, 1),
+        ([(Gtk.Label(label="General Model:", xalign=1.0), 0, 1), (gen_model_entry, 1, 2)], g_models_grid, 2),
+        ([(Gtk.Label(label="Escalate / Vision Model:", xalign=1.0), 0, 1), (esc_model_entry, 1, 2)], g_models_grid, 3),
+        ([(Gtk.Label(label="Custom Base URL:", xalign=1.0), 0, 1), (base_url_entry, 1, 2)], g_models_grid, 4),
+        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], g_models_grid, 5),
+        ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], g_beh_grid, 0),
+        ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], g_beh_grid, 1),
+        ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], g_beh_grid, 2),
+        ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_combo, 1, 2)], g_beh_grid, 3),
     ):
         for _w, _col, _span in _row_widgets:
-            _par = _w.get_parent()
-            if _par is not None:
-                _par.remove(_w)
+            _detach(_w)
             _target_grid.attach(_w, _col, _ridx, _span, 1)
 
     settings_nb = Gtk.Notebook()
 
-    tab_global = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    tab_global.set_border_width(8)
+    tab_global = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    tab_global.set_border_width(10)
     if state.get("safe_mode"):
         _sm_lbl = Gtk.Label(
             label="SAFE MODE ACTIVE — all extensions paused until relaunched without --safe-mode.",
             xalign=0.0,
         )
         tab_global.pack_start(_sm_lbl, False, False, 0)
-    tab_global.pack_start(global_grid, False, False, 0)
+    tab_global.pack_start(_make_section("Provider & Models", g_models_grid), False, False, 0)
+    tab_global.pack_start(_make_section("Routing, Behavior & Theme", g_beh_grid), False, False, 0)
     settings_nb.append_page(tab_global, Gtk.Label(label="Global Core"))
 
-    mem_hdr_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    # Reusable widgets for Active Companion sub-tabs
     room_path_lbl = Gtk.Label(
         label=f"Room: {initial_room['room_dir']}/",
         xalign=0.0,
     )
     room_path_lbl.set_ellipsize(2)
-    mem_hdr_bar.pack_start(room_path_lbl, True, True, 0)
+    room_path_lbl.set_hexpand(True)
     open_room_btn = Gtk.Button(label="Open Room Folder")
     save_mem_btn = Gtk.Button(label="Save Memory")
-    mem_hdr_bar.pack_start(open_room_btn, False, False, 0)
-    mem_hdr_bar.pack_start(save_mem_btn, False, False, 0)
-
-    mem_tools_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     test_voice_btn = Gtk.Button(label="Test Voice")
     practice_btn = Gtk.Button(label="Practice & Roadmap...")
     decor_btn = Gtk.Button(label="Decor & Mini-Agents...")
@@ -1430,21 +1430,15 @@ def run_companion_app(
     copy_room_assets_btn.set_tooltip_text(
         "Copy the active sprite pack into rooms/<app_id>/assets/ and switch to 'Room Assets (Custom)' for isolated editing"
     )
-    mem_tools_bar.pack_start(test_voice_btn, False, False, 0)
-    mem_tools_bar.pack_start(practice_btn, False, False, 0)
-    mem_tools_bar.pack_start(decor_btn, False, False, 0)
-    mem_tools_bar.pack_start(copy_room_assets_btn, False, False, 0)
     export_soul_btn = Gtk.Button(label="Export Soul...")
     export_soul_btn.set_tooltip_text("Export portable memories, emergent self-notes, decor, and mini-app (zero sprites)")
     import_soul_btn = Gtk.Button(label="Import Soul...")
     import_soul_btn.set_tooltip_text("Import a .soul.zip bundle into this companion's room")
-    mem_tools_bar.pack_start(export_soul_btn, False, False, 0)
-    mem_tools_bar.pack_start(import_soul_btn, False, False, 0)
 
     mem_nb = Gtk.Notebook()
 
     room_mem_scroll = Gtk.ScrolledWindow()
-    room_mem_scroll.set_min_content_height(110)
+    room_mem_scroll.set_min_content_height(150)
     room_mem_view = Gtk.TextView()
     room_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     room_mem_buf = room_mem_view.get_buffer()
@@ -1453,7 +1447,7 @@ def run_companion_app(
     mem_nb.append_page(room_mem_scroll, Gtk.Label(label="Room Memory"))
 
     shared_mem_scroll = Gtk.ScrolledWindow()
-    shared_mem_scroll.set_min_content_height(110)
+    shared_mem_scroll.set_min_content_height(150)
     shared_mem_view = Gtk.TextView()
     shared_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     shared_mem_buf = shared_mem_view.get_buffer()
@@ -1463,7 +1457,7 @@ def run_companion_app(
 
     emg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     emg_scroll = Gtk.ScrolledWindow()
-    emg_scroll.set_min_content_height(95)
+    emg_scroll.set_min_content_height(130)
     emg_view = Gtk.TextView()
     emg_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     emg_buf = emg_view.get_buffer()
@@ -1479,7 +1473,7 @@ def run_companion_app(
     mem_nb.append_page(emg_box, Gtk.Label(label="Emergent Self-Notes"))
 
     hist_scroll = Gtk.ScrolledWindow()
-    hist_scroll.set_min_content_height(90)
+    hist_scroll.set_min_content_height(180)
     hist_view = Gtk.TextView()
     hist_view.set_editable(False)
     hist_view.set_cursor_visible(False)
@@ -1488,19 +1482,123 @@ def run_companion_app(
     hist_buf.set_text("(no synced actions yet)")
     hist_scroll.add(hist_view)
 
-    tab_companion = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    tab_companion.set_border_width(8)
-    tab_companion.pack_start(comp_grid, False, False, 0)
-    tab_companion.pack_start(mem_hdr_bar, False, False, 0)
-    tab_companion.pack_start(mem_tools_bar, False, False, 0)
-    tab_companion.pack_start(mem_nb, True, True, 0)
-    tab_companion.pack_start(
+    # Sub-tab 1: Look & Voice
+    lv_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    lv_box.set_border_width(8)
+    look_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    for _w, _col, _r, _span in (
+        (Gtk.Label(label="Sprite Style:", xalign=1.0), 0, 0, 1),
+        (style_combo, 1, 0, 1),
+        (roam_check, 2, 0, 1),
+        (Gtk.Label(label="Bubble Font:", xalign=1.0), 0, 1, 1),
+        (font_combo, 1, 1, 1),
+        (fx_box, 2, 1, 1),
+    ):
+        _detach(_w)
+        look_grid.attach(_w, _col, _r, _span, 1)
+    look_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    for _b in (fx_motion_opts_btn, decor_btn, copy_room_assets_btn):
+        _detach(_b)
+        look_btns.pack_start(_b, False, False, 0)
+    look_sec_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    look_sec_box.pack_start(look_grid, False, False, 0)
+    look_sec_box.pack_start(look_btns, False, False, 0)
+    lv_box.pack_start(_make_section("Appearance & Stage", look_sec_box), False, False, 0)
+
+    voice_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    _detach(voice_mode_combo)
+    voice_mode_combo.set_hexpand(True)
+    for _w, _exp in (
+        (Gtk.Label(label="Voice Mode:", xalign=1.0), False),
+        (voice_mode_combo, True),
+        (_detach(voice_opts_btn), False),
+        (_detach(test_voice_btn), False),
+    ):
+        voice_row.pack_start(_w, _exp, _exp, 0)
+    lv_box.pack_start(_make_section("Voice (Open Sound Settings for per-engine options, IPA & Dandy/Music)", voice_row), False, False, 0)
+
+    room_sec_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    room_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    room_top.pack_start(room_path_lbl, True, True, 0)
+    room_top.pack_start(open_room_btn, False, False, 0)
+    room_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    for _b in (bridge_setup_btn, practice_btn):
+        _detach(_b)
+        room_btns.pack_start(_b, False, False, 0)
+    room_sec_box.pack_start(room_top, False, False, 0)
+    room_sec_box.pack_start(room_btns, False, False, 0)
+    lv_box.pack_start(_make_section("Room, Bridge & Practice", room_sec_box), False, False, 0)
+
+    # Sub-tab 2: Brain & Behavior
+    bb_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    bb_box.set_border_width(8)
+    brain_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    for _w, _col, _r, _span in (
+        (Gtk.Label(label="Room Model Override:", xalign=1.0), 0, 0, 1),
+        (room_model_entry, 1, 0, 1),
+        (room_esc_model_entry, 2, 0, 1),
+        (use_orch_check, 1, 1, 1),
+        (agent_tools_check, 2, 1, 1),
+        (paid_only_check, 1, 2, 2),
+    ):
+        _detach(_w)
+        brain_grid.attach(_w, _col, _r, _span, 1)
+    bb_box.pack_start(_make_section("Models & Autonomy", brain_grid), False, False, 0)
+
+    react_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    for _w, _col, _r, _span in (
+        (Gtk.Label(label="Auto-Tone Lean:", xalign=1.0), 0, 0, 1),
+        (tone_lean_combo, 1, 0, 1),
+        (fresh_maturity_check, 2, 0, 1),
+        (auto_react_check, 1, 1, 1),
+        (walkout_check, 2, 1, 1),
+        (test_walkout_btn, 1, 2, 1),
+    ):
+        _detach(_w)
+        react_grid.attach(_w, _col, _r, _span, 1)
+    bb_box.pack_start(_make_section("Personality & Reactions", react_grid), False, False, 0)
+
+    sensor_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    for _w, _col, _r, _span in (
+        (proactive_check, 0, 0, 1),
+        (narrator_box, 1, 0, 1),
+        (xeyes_gaze_check, 0, 1, 1),
+        (xeyes_ctx_check, 1, 1, 1),
+    ):
+        _detach(_w)
+        sensor_grid.attach(_w, _col, _r, _span, 1)
+    bb_box.pack_start(_make_section("Proactive & Sensors", sensor_grid), False, False, 0)
+
+    # Sub-tab 3: Memory & Soul
+    soul_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    soul_page.set_border_width(8)
+    soul_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    for _b in (save_mem_btn, export_soul_btn, import_soul_btn, compact_hist_btn, clear_hist_btn):
+        _detach(_b)
+        soul_bar.pack_start(_b, False, False, 0)
+    soul_page.pack_start(soul_bar, False, False, 0)
+    soul_page.pack_start(mem_nb, True, True, 0)
+
+    # Sub-tab 4: Action History
+    hist_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    hist_page.set_border_width(8)
+    hist_page.pack_start(
         Gtk.Label(label="Action History (recent state diffs & visual milestones):", xalign=0.0),
         False,
         False,
         0,
     )
-    tab_companion.pack_start(hist_scroll, True, True, 0)
+    hist_page.pack_start(hist_scroll, True, True, 0)
+
+    comp_sub_nb = Gtk.Notebook()
+    comp_sub_nb.append_page(lv_box, Gtk.Label(label="Look & Voice"))
+    comp_sub_nb.append_page(bb_box, Gtk.Label(label="Brain & Behavior"))
+    comp_sub_nb.append_page(soul_page, Gtk.Label(label="Memory & Soul"))
+    comp_sub_nb.append_page(hist_page, Gtk.Label(label="Action History"))
+
+    tab_companion = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    tab_companion.set_border_width(6)
+    tab_companion.pack_start(comp_sub_nb, True, True, 0)
     settings_nb.append_page(tab_companion, Gtk.Label(label="Active Companion"))
 
     tab_ext = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -7044,18 +7142,34 @@ def run_companion_app(
         )
         chopped_global_check.set_active(bool(state.get("chopped_speech", False)))
 
-        top_grid.attach(Gtk.Label(label="Voice Mode:", xalign=1.0), 0, 0, 1, 1)
-        top_grid.attach(vm_combo, 1, 0, 1, 1)
-        top_grid.attach(Gtk.Label(label="Stride:", xalign=1.0), 2, 0, 1, 1)
-        top_grid.attach(s_stride_spin, 3, 0, 1, 1)
-        top_grid.attach(Gtk.Label(label="Pitch (x):", xalign=1.0), 0, 1, 1, 1)
-        top_grid.attach(pitch_scale, 1, 1, 3, 1)
-        top_grid.attach(Gtk.Label(label="Speed (x):", xalign=1.0), 0, 2, 1, 1)
-        top_grid.attach(speed_scale, 1, 2, 3, 1)
-        top_grid.attach(chopped_global_check, 0, 3, 4, 1)
-        box.pack_start(top_grid, False, False, 0)
+        s_ipa_check = Gtk.CheckButton(label="IPA Phoneme Layer")
+        s_ipa_check.set_active(bool(ipa_check.get_active()))
+        s_ipa_check.set_tooltip_text("Run speech text through the composable rule-based IPA/phoneme front-end layer")
+
+        top_mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        top_mode_row.pack_start(Gtk.Label(label="Voice Mode:", xalign=1.0), False, False, 0)
+        vm_combo.set_hexpand(True)
+        top_mode_row.pack_start(vm_combo, True, True, 0)
+        box.pack_start(top_mode_row, False, False, 0)
+
+        cadence_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+        cadence_grid.set_border_width(8)
+        cadence_grid.attach(Gtk.Label(label="Pitch (x):", xalign=1.0), 0, 0, 1, 1)
+        cadence_grid.attach(pitch_scale, 1, 0, 2, 1)
+        cadence_grid.attach(Gtk.Label(label="Stride:", xalign=1.0), 3, 0, 1, 1)
+        cadence_grid.attach(s_stride_spin, 4, 0, 1, 1)
+        cadence_grid.attach(Gtk.Label(label="Speed (x):", xalign=1.0), 0, 1, 1, 1)
+        cadence_grid.attach(speed_scale, 1, 1, 4, 1)
+        cadence_grid.attach(chopped_global_check, 0, 2, 3, 1)
+        cadence_grid.attach(s_ipa_check, 3, 2, 2, 1)
+        cadence_frame = Gtk.Frame(label="Playback & Cadence")
+        cadence_frame.add(cadence_grid)
+        box.pack_start(cadence_frame, False, False, 0)
 
         nb = Gtk.Notebook()
+        engine_stack = Gtk.Stack()
+        engine_stack.set_vhomogeneous(False)
+        engine_stack.set_border_width(8)
         vparams_draft = {k: dict(v) for k, v in (state.get("voice_params") or {}).items() if isinstance(v, dict)}
         eng_tab_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         eng_tab_box.set_border_width(8)
@@ -7140,7 +7254,8 @@ def run_companion_app(
             eng_tab_box.pack_start(eng_status_lbl, False, False, 0)
             eng_tab_box.show_all()
 
-        nb.append_page(eng_tab_box, Gtk.Label(label="Engine Settings"))
+        engine_stack.add_named(eng_tab_box, "schema")
+        nb.append_page(engine_stack, Gtk.Label(label="Voice Engine"))
 
         # --- Tab 1: GibberLink ---
         gl_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -7166,7 +7281,7 @@ def run_companion_app(
         gl_grid.attach(Gtk.Label(label="Protocol:", xalign=1.0), 0, 1, 1, 1)
         gl_grid.attach(gl_proto_combo, 1, 1, 1, 1)
         gl_grid.attach(gl_hs_check, 0, 2, 2, 1)
-        nb.append_page(gl_grid, Gtk.Label(label="GibberLink"))
+        engine_stack.add_named(gl_grid, "gibberlink")
 
         # --- Tab 2: UTAU / Vocaloid ---
         ut_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -7192,7 +7307,7 @@ def run_companion_app(
         ut_grid.attach(Gtk.Label(label="Voicebank / Preset:", xalign=1.0), 0, 0, 1, 1)
         ut_grid.attach(utau_combo, 1, 0, 1, 1)
         ut_grid.attach(ut_hint, 0, 1, 2, 1)
-        nb.append_page(ut_grid, Gtk.Label(label="UTAU"))
+        engine_stack.add_named(ut_grid, "utau")
 
         # --- Tab 3: Bytebeat ---
         bb_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -7257,7 +7372,7 @@ def run_companion_app(
         bb_grid.attach(bb_err_lbl, 1, 3, 1, 1)
         bb_grid.attach(bb_chop_check, 0, 4, 2, 1)
         bb_grid.attach(bb_hint, 0, 5, 2, 1)
-        nb.append_page(bb_grid, Gtk.Label(label="Bytebeat"))
+        engine_stack.add_named(bb_grid, "bytebeat")
 
         # --- Tab 4: Amiga / Tracker ---
         tr_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -7355,7 +7470,7 @@ def run_companion_app(
         )
         tr_hint.set_line_wrap(True)
         tr_grid.attach(tr_hint, 0, 5, 2, 1)
-        nb.append_page(tr_grid, Gtk.Label(label="Amiga / Tracker"))
+        engine_stack.add_named(tr_grid, "tracker_mod")
 
         # --- Tab 5: Animalese & Gemini TTS ---
         at_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -7376,13 +7491,19 @@ def run_companion_app(
             tts_voice_combo.append(tv, tv)
         tts_voice_combo.get_child().set_text(state["tts_voice"] or "Kore")
 
-        at_grid.attach(Gtk.Label(label="Animalese Bank:", xalign=1.0), 0, 0, 1, 1)
-        at_grid.attach(at_bank_combo, 1, 0, 1, 1)
-        at_grid.attach(Gtk.Label(label="Gemini TTS Model:", xalign=1.0), 0, 1, 1, 1)
-        at_grid.attach(tts_model_combo, 1, 1, 1, 1)
-        at_grid.attach(Gtk.Label(label="Gemini TTS Voice:", xalign=1.0), 0, 2, 1, 1)
-        at_grid.attach(tts_voice_combo, 1, 2, 1, 1)
-        nb.append_page(at_grid, Gtk.Label(label="Animalese & TTS"))
+        anim_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        anim_grid.set_border_width(12)
+        anim_grid.attach(Gtk.Label(label="Animalese Bank:", xalign=1.0), 0, 0, 1, 1)
+        anim_grid.attach(at_bank_combo, 1, 0, 1, 1)
+        engine_stack.add_named(anim_grid, "animalese")
+
+        tts_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        tts_grid.set_border_width(12)
+        tts_grid.attach(Gtk.Label(label="Gemini TTS Model:", xalign=1.0), 0, 0, 1, 1)
+        tts_grid.attach(tts_model_combo, 1, 0, 1, 1)
+        tts_grid.attach(Gtk.Label(label="Gemini TTS Voice:", xalign=1.0), 0, 1, 1, 1)
+        tts_grid.attach(tts_voice_combo, 1, 1, 1, 1)
+        engine_stack.add_named(tts_grid, "gemini_tts")
 
         # --- Tab 6: Mood Overrides ---
         mood_grid = Gtk.Grid(column_spacing=8, row_spacing=8)
@@ -7435,35 +7556,35 @@ def run_companion_app(
             mood_grid.attach(m_pitch, 3, r_idx, 1, 1)
             mood_grid.attach(m_test_btn, 4, r_idx, 1, 1)
             mood_widgets[m_name] = (m_vm, m_pre, m_pitch)
-        nb.append_page(mood_grid, Gtk.Label(label="Moods"))
+        mood_scroll = Gtk.ScrolledWindow()
+        mood_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        mood_scroll.add(mood_grid)
+        nb.append_page(mood_scroll, Gtk.Label(label="Mood Overrides"))
 
-        # Select tab matching active voice mode
-        tab_map = {
-            "gibberlink": 1,
-            "utau": 2,
-            "bytebeat": 3,
-            "tracker_mod": 4,
-            "animalese": 5,
-            "gemini_tts": 5,
-            "dandy": 0,
-            "music_snippets": 0,
-            "animalese_js": 0,
-            "samuel": 0,
-            "wavetable": 0,
-            "microchop": 0,
-            "synth": 0,
-        }
-        vm_combo.connect("changed", lambda _c: _rebuild_voice_engine_tab())
-        _rebuild_voice_engine_tab()
+        _dedicated_stack_modes = ("gibberlink", "utau", "bytebeat", "tracker_mod", "animalese", "gemini_tts")
+
+        def _sync_voice_engine_stack():
+            cur_vm = vm_combo.get_active_id() or "auto"
+            if cur_vm in _dedicated_stack_modes:
+                engine_stack.set_visible_child_name(cur_vm)
+            else:
+                _rebuild_voice_engine_tab()
+                engine_stack.set_visible_child_name("schema")
+
+        vm_combo.connect("changed", lambda _c: _sync_voice_engine_stack())
+        _sync_voice_engine_stack()
         box.pack_start(nb, True, True, 0)
 
         def _commit_voice_opts():
-            if not _validate_bb_live():
-                nb.set_current_page(3)
+            cur_vm_chk = vm_combo.get_active_id() or "auto"
+            if cur_vm_chk == "bytebeat" and not _validate_bb_live():
+                nb.set_current_page(0)
+                engine_stack.set_visible_child_name("bytebeat")
                 return False
-            chosen_vm = vm_combo.get_active_id() or "auto"
+            chosen_vm = cur_vm_chk
             state["voice_mode"] = chosen_vm
             state["voice_params"] = {k: dict(v) for k, v in vparams_draft.items()}
+            ipa_check.set_active(bool(s_ipa_check.get_active()))
             ms_p = state["voice_params"].get("music_snippets")
             if isinstance(ms_p, dict) and ms_p.get("music_genre"):
                 state["music_genre"] = str(ms_p["music_genre"])
@@ -7533,8 +7654,7 @@ def run_companion_app(
 
         dlg.connect("response", _on_vo_resp)
         dlg.show_all()
-        if state["voice_mode"] in tab_map:
-            nb.set_current_page(tab_map[state["voice_mode"]])
+        _sync_voice_engine_stack()
 
     def _open_practice_dialog(*_args):
         p_state = {
