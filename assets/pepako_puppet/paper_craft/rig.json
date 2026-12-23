@@ -1,0 +1,172 @@
+{
+  "name": "Kami Exact-Cut Paper-Craft Prototype",
+  "joint_pin": "brass_brad",
+  "canvas_size": [
+    512,
+    512
+  ],
+  "parts": [
+    {
+      "id": "tail",
+      "file": "rig_parts/tail.png",
+      "parent": "torso",
+      "pivot": [
+        0.1456,
+        0.6436
+      ],
+      "attach": [
+        0.75,
+        0.7188
+      ],
+      "z": -10,
+      "motion": "tail_wag",
+      "amp": 0.16,
+      "phase": 1.0,
+      "joint_pin": "brass_brad",
+      "base_w": 158,
+      "base_h": 101
+    },
+    {
+      "id": "arm_l",
+      "file": "rig_parts/arm_l_closed.png",
+      "snap_files": {
+        "closed": "rig_parts/arm_l_closed.png",
+        "open": "rig_parts/arm_l_open.png",
+        "point": "rig_parts/arm_l_point.png"
+      },
+      "parent": "torso",
+      "pivot": [
+        0.74,
+        0.1835
+      ],
+      "attach": [
+        0.2391,
+        0.2812
+      ],
+      "z": -2,
+      "motion": "arm_wave",
+      "amp": 0.18,
+      "phase": -1.0,
+      "joint_pin": "brass_brad",
+      "base_w": 100,
+      "base_h": 109
+    },
+    {
+      "id": "arm_r",
+      "file": "rig_parts/arm_r_closed.png",
+      "snap_files": {
+        "closed": "rig_parts/arm_r_closed.png",
+        "open": "rig_parts/arm_r_open.png",
+        "point": "rig_parts/arm_r_point.png"
+      },
+      "parent": "torso",
+      "pivot": [
+        0.26,
+        0.1835
+      ],
+      "attach": [
+        0.7609,
+        0.2812
+      ],
+      "z": 6,
+      "motion": "arm_wave",
+      "amp": 0.18,
+      "phase": 1.0,
+      "joint_pin": "brass_brad",
+      "base_w": 100,
+      "base_h": 109
+    },
+    {
+      "id": "legs",
+      "file": "rig_parts/legs.png",
+      "parent": null,
+      "pivot": [
+        0.5,
+        0.9212
+      ],
+      "attach": [
+        0.5,
+        1.0
+      ],
+      "z": 0,
+      "motion": "stand",
+      "joint_pin": "none",
+      "base_w": 186,
+      "base_h": 165
+    },
+    {
+      "id": "torso",
+      "file": "rig_parts/torso.png",
+      "parent": "legs",
+      "pivot": [
+        0.5,
+        0.7344
+      ],
+      "attach": [
+        0.5,
+        0.1212
+      ],
+      "z": 2,
+      "motion": "torso_slide",
+      "amp": 0.08,
+      "joint_pin": "paper_tab",
+      "base_w": 184,
+      "base_h": 128
+    },
+    {
+      "id": "head",
+      "file": "rig_parts/head.png",
+      "parent": "torso",
+      "pivot": [
+        0.5,
+        0.8904
+      ],
+      "attach": [
+        0.5,
+        0.0469
+      ],
+      "z": 10,
+      "motion": "head_bob",
+      "amp": 0.1,
+      "joint_pin": "brass_brad",
+      "base_w": 234,
+      "base_h": 219
+    },
+    {
+      "id": "eye_shutter",
+      "file": "rig_parts/eye_shutter.png",
+      "parent": "head",
+      "pivot": [
+        0.5,
+        1.0
+      ],
+      "attach": [
+        0.5,
+        0.589
+      ],
+      "z": 12,
+      "motion": "eye_shutter",
+      "joint_pin": "none",
+      "base_w": 136,
+      "base_h": 44
+    },
+    {
+      "id": "mouth_slider",
+      "file": "rig_parts/mouth_slider.png",
+      "parent": "head",
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "attach": [
+        0.5,
+        0.7443
+      ],
+      "z": 12,
+      "motion": "mouth_slider",
+      "joint_pin": "none",
+      "base_w": 56,
+      "base_h": 34
+    }
+  ]
+}

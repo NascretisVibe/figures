@@ -1,0 +1,17 @@
+{
+  "name": "Kami (Paper-Craft Cutout)",
+  "sprite_engine": "wasu_physics",
+  "display_size": [
+    220,
+    220
+  ],
+  "states": {
+    "idle": "idle.png",
+    "blink": "blink.png",
+    "talk": "talk.png",
+    "thinking": "thinking.png",
+    "happy": "happy.png",
+    "sleepy": "sleepy.png",
+    "alert": "alert.png"
+  }
+}

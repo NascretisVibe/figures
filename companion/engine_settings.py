@@ -1,0 +1,435 @@
+"""Declarative per-engine settings registry for modular Voice, Sprite FX, and Motion Engine UI."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any, Dict, List, Optional
+
+from .music_snippets import MUSIC_GENRE_LABELS
+
+VALID_CATEGORIES = ("voice", "fx", "motion")
+
+_REGISTRY: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "voice": {},
+    "fx": {},
+    "motion": {},
+}
+
+
+def register_engine_settings(
+    category: str,
+    engine_id: str,
+    title: str,
+    fields: List[Dict[str, Any]],
+    description: str = "",
+) -> None:
+    """Register or replace a declarative settings schema for an engine or extension."""
+    cat = str(category or "").strip().lower()
+    if cat not in VALID_CATEGORIES:
+        raise ValueError(f"Unknown settings category: {category!r}")
+    eid = str(engine_id or "").strip().lower()
+    if not eid:
+        raise ValueError("engine_id is required")
+    _REGISTRY[cat][eid] = {
+        "engine_id": eid,
+        "title": str(title or eid),
+        "description": str(description or ""),
+        "fields": deepcopy(list(fields or ())),
+    }
+
+
+def get_engine_settings_schema(category: str, engine_id: str) -> Dict[str, Any]:
+    """Return a deep copy of the settings schema for ``(category, engine_id)``."""
+    cat = str(category or "").strip().lower()
+    eid = str(engine_id or "").strip().lower()
+    bucket = _REGISTRY.get(cat) or {}
+    found = bucket.get(eid)
+    if found is not None:
+        return deepcopy(found)
+    return {
+        "engine_id": eid,
+        "title": eid or "Default",
+        "description": "No engine-specific options registered.",
+        "fields": [],
+    }
+
+
+def list_engine_settings_schemas(category: str) -> Dict[str, Dict[str, Any]]:
+    """Return all registered schemas for ``category``."""
+    cat = str(category or "").strip().lower()
+    return deepcopy(_REGISTRY.get(cat) or {})
+
+
+def _coerce_field_value(field: Dict[str, Any], raw: Any) -> Any:
+    kind = str(field.get("kind") or "text")
+    default = field.get("default")
+    if kind == "bool":
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, str):
+            return raw.strip().lower() in ("1", "true", "yes", "on")
+        return bool(default if raw is None else raw)
+    if kind == "int":
+        try:
+            val = int(round(float(default if raw is None else raw)))
+        except (TypeError, ValueError):
+            val = int(default or 0)
+        if "min" in field:
+            val = max(int(field["min"]), val)
+        if "max" in field:
+            val = min(int(field["max"]), val)
+        return val
+    if kind == "float":
+        try:
+            val = float(default if raw is None else raw)
+        except (TypeError, ValueError):
+            val = float(default or 0.0)
+        if "min" in field:
+            val = max(float(field["min"]), val)
+        if "max" in field:
+            val = min(float(field["max"]), val)
+        return val
+    if kind == "choice":
+        choices = [str(c[0]) for c in (field.get("choices") or ())]
+        sval = str(default if raw is None else raw)
+        if choices and sval not in choices:
+            return str(default if str(default) in choices else choices[0])
+        return sval
+    return str(default if raw is None else raw)
+
+
+def resolve_engine_params(
+    category: str,
+    engine_id: str,
+    saved_map: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Merge schema defaults with ``saved_map[engine_id]`` and clamp values safely."""
+    schema = get_engine_settings_schema(category, engine_id)
+    eid = schema["engine_id"]
+    overrides = {}
+    if isinstance(saved_map, dict) and isinstance(saved_map.get(eid), dict):
+        overrides = saved_map[eid]
+    out: Dict[str, Any] = {}
+    for field in schema.get("fields") or ():
+        key = str(field.get("key") or "")
+        if not key:
+            continue
+        raw = overrides.get(key, field.get("default"))
+        out[key] = _coerce_field_value(field, raw)
+    return out
+
+
+def _register_builtins() -> None:
+    # --- Voice engines ---
+    register_engine_settings(
+        "voice",
+        "auto",
+        "Auto (Best Match)",
+        [],
+        "Automatically chooses the character's default speech engine.",
+    )
+    register_engine_settings(
+        "voice",
+        "animalese",
+        "Animalese (a-z Letter Bank)",
+        [],
+        "Uses letter clips from rooms/<id>/ or built-in banks (configure bank in the Animalese & TTS tab).",
+    )
+    register_engine_settings(
+        "voice",
+        "animalese_js",
+        "Animalese.js (Classic Pitch Synth)",
+        [
+            {"key": "animalese_js_shorten", "label": "Shorten Long Words", "kind": "bool", "default": True, "tooltip": "Trim long utterances for crisp Animal Crossing pacing"},
+            {"key": "timbre_bright", "label": "Brightness", "kind": "float", "default": 1.0, "min": 0.5, "max": 1.5, "step": 0.05},
+        ],
+        "Classic pitch-shifted letter chatter synthesis.",
+    )
+    register_engine_settings(
+        "voice",
+        "samuel",
+        "Samuel (Pink Trombone Tract)",
+        [
+            {"key": "tract_scale", "label": "Vocal Tract Scale", "kind": "float", "default": 1.0, "min": 0.6, "max": 1.5, "step": 0.05},
+            {"key": "vibrato", "label": "Vibrato", "kind": "float", "default": 0.25, "min": 0.0, "max": 1.0, "step": 0.05},
+        ],
+        "Articulatory vocal-tract babble synthesis.",
+    )
+    register_engine_settings(
+        "voice",
+        "utau",
+        "OpenUTAU / CV Voicebank",
+        [],
+        "Configure the active CV voicebank inside the OpenUTAU tab.",
+    )
+    register_engine_settings(
+        "voice",
+        "gibberlink",
+        "GibberLink (Real FSK)",
+        [],
+        "Configure protocol & dual-agent handshake inside the GibberLink tab.",
+    )
+    register_engine_settings(
+        "voice",
+        "bytebeat",
+        "Bytebeat Formula Synth",
+        [],
+        "Configure presets, custom formulas, and sample rate inside the Bytebeat tab.",
+    )
+    register_engine_settings(
+        "voice",
+        "tracker_mod",
+        "Tracker MOD / XM / S3M",
+        [],
+        "Configure module file, sample index, and channels inside the Tracker tab.",
+    )
+    register_engine_settings(
+        "voice",
+        "gemini_tts",
+        "Gemini TTS (Cloud)",
+        [],
+        "Configure TTS model and voice inside the Animalese & TTS tab.",
+    )
+    register_engine_settings(
+        "voice",
+        "dandy",
+        "Dandy Filler-Word Bank",
+        [
+            {
+                "key": "source",
+                "label": "Clip Generator Source",
+                "kind": "choice",
+                "default": "auto",
+                "choices": [
+                    ("formant", "Offline Formant Synth"),
+                    ("gemini_tts", "Gemini TTS (Cache Once -> WAV)"),
+                    ("cli_tts", "Local CLI TTS (espeak-ng/espeak)"),
+                    ("auto", "Auto (CLI -> Formant)"),
+                ],
+                "tooltip": "Pick 'Gemini TTS' once to bake crisp spoken filler words into local WAV cache forever",
+            },
+            {
+                "key": "custom_fillers",
+                "label": "Custom Fillers (comma)",
+                "kind": "text",
+                "default": "",
+                "tooltip": "Optional comma-separated filler words overriding this character's default bank",
+            },
+            {
+                "key": "custom_endings",
+                "label": "Custom Endings (comma)",
+                "kind": "text",
+                "default": "",
+                "tooltip": "Optional comma-separated sentence-ending words",
+            },
+            {
+                "key": "pitch_jitter",
+                "label": "Pitch Jitter",
+                "kind": "float",
+                "default": 0.03,
+                "min": 0.0,
+                "max": 0.15,
+                "step": 0.01,
+            },
+        ],
+        "Generate-once character filler-word bank stitched per sentence (inspired by Dandy Dungeon).",
+    )
+    register_engine_settings(
+        "voice",
+        "music_snippets",
+        "Music Snippets (Multi-Genre)",
+        [
+            {
+                "key": "music_genre",
+                "label": "Genre",
+                "kind": "choice",
+                "default": "auto",
+                "choices": list(MUSIC_GENRE_LABELS.items()),
+            },
+            {
+                "key": "richness",
+                "label": "Arrangement Richness",
+                "kind": "choice",
+                "default": "rich",
+                "choices": [
+                    ("simple", "Simple (Light)"),
+                    ("rich", "Rich (Full Layers)"),
+                    ("lush", "Lush (Harmonic Stack)"),
+                ],
+            },
+            {
+                "key": "intensity",
+                "label": "Intensity",
+                "kind": "float",
+                "default": 1.0,
+                "min": 0.3,
+                "max": 1.5,
+                "step": 0.05,
+            },
+            {
+                "key": "swing",
+                "label": "Swing / Groove",
+                "kind": "float",
+                "default": 0.14,
+                "min": 0.0,
+                "max": 0.35,
+                "step": 0.01,
+            },
+        ],
+        "Multi-genre musical mini-riffs (user audio files in rooms/<id>/sounds/snippets/<genre>/ always take priority).",
+    )
+    register_engine_settings(
+        "voice",
+        "wavetable",
+        "AKWF Wavetable Cadence",
+        [
+            {"key": "bitcrush_steps", "label": "Bitcrush Steps (0=Off)", "kind": "int", "default": 0, "min": 0, "max": 16, "step": 1},
+            {"key": "brightness", "label": "Harmonic Brightness", "kind": "float", "default": 1.0, "min": 0.4, "max": 1.6, "step": 0.05},
+        ],
+        "Single-cycle AKWF wavetable speech cadence.",
+    )
+    register_engine_settings(
+        "voice",
+        "microchop",
+        "Micro-Chop SFX Clips",
+        [
+            {"key": "jitter", "label": "Pitch Jitter", "kind": "float", "default": 0.06, "min": 0.0, "max": 0.25, "step": 0.01},
+        ],
+        "Stitches short slices from local SFX folders or room sounds.",
+    )
+    register_engine_settings(
+        "voice",
+        "synth",
+        "Procedural Synth Blips",
+        [
+            {
+                "key": "timbre",
+                "label": "Timbre",
+                "kind": "choice",
+                "default": "auto",
+                "choices": [
+                    ("auto", "Auto (Companion Default)"),
+                    ("retro", "Retro Square"),
+                    ("bell", "Bell / FM"),
+                    ("chime", "Soft Chime"),
+                    ("soft", "Warm Sine"),
+                ],
+            },
+        ],
+        "Lightweight procedural blips for any companion.",
+    )
+
+    # --- Sprite FX ---
+    register_engine_settings(
+        "fx",
+        "none",
+        "None (Original)",
+        [],
+        "Renders sprites untouched without RGBA post-processing.",
+    )
+    for fx_id, fx_title in (
+        ("hue_cycle", "Rainbow Hue Shift"),
+        ("pastel_shift", "Pastel Chroma Drift"),
+        ("cyber_scanlines", "CRT Scanlines"),
+        ("hologram", "Hologram Flicker"),
+        ("glitch_rgb", "RGB Chromatic Glitch"),
+        ("vapor_duotone", "Vaporwave Duotone"),
+    ):
+        register_engine_settings(
+            "fx",
+            fx_id,
+            fx_title,
+            [
+                {"key": "speed", "label": "Animation Speed", "kind": "float", "default": 1.0, "min": 0.1, "max": 4.0, "step": 0.1},
+                {"key": "intensity", "label": "Effect Intensity", "kind": "float", "default": 1.0, "min": 0.15, "max": 1.5, "step": 0.05},
+            ],
+            f"Live RGBA shader effect: {fx_title}.",
+        )
+
+    # --- Motion Engines ---
+    register_engine_settings(
+        "motion",
+        "smooth",
+        "Smooth Spring",
+        [
+            {"key": "bounce_scale", "label": "Bounce Scale", "kind": "float", "default": 1.0, "min": 0.3, "max": 1.8, "step": 0.05},
+        ],
+        "Classic single-sprite spring bounce and squash-stretch.",
+    )
+    register_engine_settings(
+        "motion",
+        "paper_doll",
+        "Paper-Doll Cutout (Brass Brads)",
+        [
+            {"key": "step_hz", "label": "Stepped FPS", "kind": "int", "default": 8, "min": 4, "max": 24, "step": 1},
+            {"key": "show_brads", "label": "Show Brass Brads", "kind": "bool", "default": True},
+        ],
+        "Stepped cutout animation rig with brass brad pins.",
+    )
+    register_engine_settings(
+        "motion",
+        "mechanical",
+        "Mechanical Cutout (Clockwork Gears)",
+        [
+            {"key": "step_hz", "label": "Tick FPS", "kind": "int", "default": 5, "min": 3, "max": 16, "step": 1},
+            {"key": "gear_speed", "label": "Gear Speed", "kind": "float", "default": 1.0, "min": 0.4, "max": 2.0, "step": 0.05},
+        ],
+        "Stepped clockwork escapement motion with rotating gear pins.",
+    )
+    register_engine_settings(
+        "motion",
+        "wasu_puppet",
+        "Wasu-Art Paper Puppet (Linkage)",
+        [
+            {"key": "step_size", "label": "Cardstock Step Size", "kind": "float", "default": 0.04, "min": 0.01, "max": 0.12, "step": 0.01},
+            {"key": "paper_shadow", "label": "Cardstock Drop Shadow", "kind": "bool", "default": True},
+        ],
+        "Rigid pull-tab linkage cutout rig.",
+    )
+    register_engine_settings(
+        "motion",
+        "wasu_physics",
+        "Wasu-Art Physics Paper Doll (Pull-Tab, Wires & 3D Flip)",
+        [
+            {"key": "stiffness", "label": "Pull-Tab Stiffness", "kind": "float", "default": 78.0, "min": 30.0, "max": 160.0, "step": 2.0},
+            {"key": "stop_bounce", "label": "Stop-Pin Bounce", "kind": "float", "default": 0.32, "min": 0.0, "max": 0.65, "step": 0.02},
+            {"key": "hand_drift", "label": "Hand-Operated Drift", "kind": "float", "default": 0.65, "min": 0.0, "max": 1.5, "step": 0.05, "tooltip": "Organic, slightly random easing mimicking a real hand holding the paper puppet"},
+            {"key": "wire_rods", "label": "Wire Control Rods", "kind": "bool", "default": True, "tooltip": "Draw thin metallic control rods connected to hinged limbs"},
+            {"key": "paper_mario_flip", "label": "Paper Mario 3D Flip", "kind": "bool", "default": True, "tooltip": "Spin flat cardstock around Y-axis with edge thickness & warm back-face tint"},
+            {"key": "snap_hands", "label": "Instant Snap Hand Swaps", "kind": "bool", "default": True, "tooltip": "Crisp 0-frame hand cutout swaps (open/closed/point) using snap_files"},
+        ],
+        "Physical pull-tab slider, crank-rocker linkage, sliding eyelids/mouth, wire rods, organic hand easing, and 3D Paper Mario spin.",
+    )
+    register_engine_settings(
+        "motion",
+        "souptoys_physics",
+        "Souptoys Spring-Gravity Toy",
+        [
+            {"key": "gravity_scale", "label": "Gravity Scale", "kind": "float", "default": 1.0, "min": 0.3, "max": 2.0, "step": 0.05},
+            {"key": "drag_inertia", "label": "Drag Inertia", "kind": "float", "default": 1.0, "min": 0.3, "max": 2.0, "step": 0.05},
+        ],
+        "Damped spring-pendulum & gravity physics driven by desktop drags and pokes.",
+    )
+    register_engine_settings(
+        "motion",
+        "puppet_25d",
+        "2.5D Parallax & Multi-Pose Physics",
+        [
+            {"key": "parallax_strength", "label": "Parallax Strength", "kind": "float", "default": 1.0, "min": 0.3, "max": 1.8, "step": 0.05},
+            {"key": "gaze_smoothing", "label": "Gaze Smoothing", "kind": "float", "default": 1.0, "min": 0.3, "max": 2.0, "step": 0.05},
+        ],
+        "Depth-parallax rig tracking cursor yaw/pitch.",
+    )
+    register_engine_settings(
+        "motion",
+        "pose_puppet",
+        "Pose Puppet (Animation-Driven Moods)",
+        [
+            {"key": "pose_energy", "label": "Pose Energy", "kind": "float", "default": 1.0, "min": 0.3, "max": 1.8, "step": 0.05},
+            {"key": "parallax_strength", "label": "Parallax Strength", "kind": "float", "default": 1.0, "min": 0.3, "max": 1.8, "step": 0.05},
+        ],
+        "Mood choreography layered on top of 2.5D parallax physics.",
+    )
+
+
+_register_builtins()

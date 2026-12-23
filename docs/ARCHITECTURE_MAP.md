@@ -10,6 +10,8 @@ This document is indexed into Kami's scoped RAG (`pepako_puppet` only) so Kami a
 - `companion/proactive.py`: Opt-in `ProactiveController` (Hold/DND, typing grace, fullscreen check, cooldown) and cheap/free `run_screen_narrator`.
 - `companion/corridor.py`: Bounded multi-companion collaboration (`call_companion_friend` depth 1 + `run_corridor_round` max 2 companions, silence token support).
 - `companion/voice_pipeline.py`: Composable `[Text] -> [Phoneme/IPA] -> [Synth] -> [Audio FX]` pipeline with built-in deterministic rule-based `ipa_basic` decoder, lazy `ensure_builtin_voice_layers()`, and dynamic layer registration.
+- `companion/engine_settings.py`: Declarative per-engine settings schema registry covering every Voice Engine, Sprite FX, and Motion Engine (plus dynamic extension registration) rendered by `_build_schema_grid()` in `companion/app.py`.
+- `companion/bridge_setup.py`: Guided per-companion bridge discovery (full repo `bridges/` + clean-repo pack `extras/bridges/`), status inspection, safe auto-install, and companion/Kami walkthrough prompts.
 - `companion/xeyes_context.py`: Opt-in global pointer tracker (`probe_global_pointer`, `compute_gaze_vector`, `InteractionContextTracker`) producing compact 1-line cursor-zone / click-pace cues to reduce LLM screenshot dependency.
 - `companion/dandy_voice.py`: Dandy-Dungeon-style per-character filler-word WAV bank generator & utterance stitcher (`rooms/<app_id>/sounds/dandy_bank/`, supporting optional `tts_fn`, `espeak-ng`/`espeak`, and zero-dep NumPy formant fallback).
 - `companion/music_snippets.py`: Multi-genre music-snippet voice layer (`jazz`, `synth`, `classic`, `metal`, `dnb`, `jungle`, `ambience`) prioritizing user-dropped files in `rooms/<app_id>/sounds/snippets/<genre>/` with NumPy procedural mini-riff fallback.
@@ -58,7 +60,7 @@ Registered engines in `SPRITE_ENGINE_REGISTRY`:
 2. `paper_doll`: Stepped 8 Hz cutout rig with brass brad pins.
 3. `mechanical`: Stepped 5 Hz escapement cutout rig with clockwork gear pins.
 4. `wasu_puppet`: Rigid cardstock pull-tab linkage inspired by Wasu Art / PEPAKO (`stand`, `torso_slide`, seamless front joints by default).
-5. `wasu_physics`: True physics Wasu-Art paper doll with damped pull-tab slider, crank-rocker angular coupling, hard mechanical stop-pin bounce, `linkage_bar` struts, and secondary spring-pendulum settle on dangling parts.
+5. `wasu_physics`: Hand-operated physics Wasu-Art paper doll with damped pull-tab slider, crank-rocker angular coupling, hard mechanical stop-pin bounce, organic hand-drift easing, wire control rods (`wire_rod`), mechanical sliding `eye_shutter` / `mouth_slider`, instant 0-frame `snap_files` hand swaps, secondary spring-pendulum dangle settle, and Paper Mario 3D Y-axis flip (`paper_edge` / `paper_backface`). Prototype SVG cutout style ships at `assets/pepako_puppet/paper_craft/` (built via `scripts/build_paper_craft_svg_puppet.py`).
 6. `souptoys_physics`: Stateful damped spring-pendulum & gravity toy driven by drag inertia (`inject_motion`) and pokes.
 7. `puppet_25d`: Depth-parallax (`depth`, `parallax_px`) + foreshortening + cursor-tracked `(yaw, pitch)` + optional directional `yaw_files` (`left`/`center`/`right`).
 8. `pose_puppet`: Animation-driven mood choreography (`happy`, `thinking`, `sleepy`, `alert`, speech waves) layered over `puppet_25d`, honoring declarative `mood_poses` overrides in `rig.json`.

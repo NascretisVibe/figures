@@ -1341,6 +1341,12 @@ class SoundEngine:
             label = "gemini_tts_cache" if from_cache else "gemini_tts"
 
         elif mode == "dandy":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            d_cfg = vparams.get("dandy") if isinstance(vparams.get("dandy"), dict) else {}
+            raw_cf = str(d_cfg.get("custom_fillers") or "")
+            raw_ce = str(d_cfg.get("custom_endings") or "")
+            cf = [x.strip() for x in raw_cf.split(",") if x.strip()] or None
+            ce = [x.strip() for x in raw_ce.split(",") if x.strip()] or None
             res = synthesize_dandy_utterance(
                 clean,
                 text,
@@ -1348,20 +1354,32 @@ class SoundEngine:
                 rooms_dir=self.rooms_dir,
                 pitch_mult=pitch_mult,
                 speed_mult=speed_mult,
+                source=str(d_cfg.get("source") or "auto"),
+                custom_fillers=cf,
+                custom_endings=ce,
+                pitch_jitter=float(d_cfg.get("pitch_jitter", 0.03) if d_cfg.get("pitch_jitter") is not None else 0.03),
+                api_key=api_key,
+                tts_voice=str(opts.get("tts_voice") or "Kore"),
+                tts_model=str(opts.get("tts_model") or "gemini-3.8-flash-lite-tts"),
             )
             if res is not None:
                 wav_path, dur_s, label = res
 
         elif mode == "music_snippets":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            m_cfg = vparams.get("music_snippets") if isinstance(vparams.get("music_snippets"), dict) else {}
             res = render_music_snippet_sentence_wav(
                 clean,
                 text,
                 out_path,
-                genre=str(opts.get("music_genre") or "auto"),
+                genre=str(m_cfg.get("music_genre") or opts.get("music_genre") or "auto"),
                 mood=mood,
                 rooms_dir=self.rooms_dir,
                 pitch_mult=pitch_mult,
                 speed_mult=speed_mult,
+                richness=str(m_cfg.get("richness") or "rich"),
+                intensity=float(m_cfg.get("intensity", 1.0) if m_cfg.get("intensity") is not None else 1.0),
+                swing=float(m_cfg.get("swing", 0.14) if m_cfg.get("swing") is not None else 0.14),
             )
             if res is not None:
                 wav_path, dur_s, label = res

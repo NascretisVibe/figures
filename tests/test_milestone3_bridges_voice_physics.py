@@ -272,7 +272,8 @@ class TestMilestone3(unittest.TestCase):
         self.assertEqual(set(by_id.keys()), {"body", "head", "tail"})
         for item in solved:
             self.assertTrue(item["paper_shadow"])
-            self.assertEqual(item["scale_x"], 1.0)
+            self.assertLessEqual(abs(item["scale_x"]), 1.0)
+            self.assertGreaterEqual(abs(item["scale_x"]), 0.06)
             self.assertEqual(item["scale_y"], 1.0)
         self.assertIsNotNone(by_id["tail"]["linkage_bar"])
         self.assertEqual(by_id["tail"]["joint_pin"], "brass_brad")

@@ -48,6 +48,12 @@ class SpriteEngineBase:
     def set_look_target(self, nx: float, ny: float) -> None:
         return None
 
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        return None
+
+    def trigger_spin(self, turns: float = 1.0) -> None:
+        return None
+
     def solve_rig(
         self,
         rig: Dict[str, Any],
@@ -322,11 +328,24 @@ class WasuLinkagePuppetEngine(SpriteEngineBase):
         return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
 
 
+def _hand_noise(t: float, salt: float = 0.0) -> float:
+    """Smooth deterministic pseudo-random drift mimicking a human hand operating a paper puppet."""
+    scaled = float(t) / 0.35 + float(salt)
+    i0 = math.floor(scaled)
+    frac = scaled - i0
+    u = frac * frac * (3.0 - 2.0 * frac)
+    v0 = math.sin(i0 * 127.1 + salt * 311.7) * 43758.5453
+    v1 = math.sin((i0 + 1) * 127.1 + salt * 311.7) * 43758.5453
+    r0 = (v0 - math.floor(v0)) * 2.0 - 1.0
+    r1 = (v1 - math.floor(v1)) * 2.0 - 1.0
+    return r0 + (r1 - r0) * u
+
+
 class WasuPhysicsPaperDollEngine(SpriteEngineBase):
-    """True physics Wasu-Art paper doll with pull-tab slider, crank-rocker linkage, stop-pins, and secondary dangles."""
+    """Hand-operated physics paper doll with pull-tab slider, crank-rocker linkage, stop-pins, sliding eyes/mouth, wire rods, instant snap hands, and Paper Mario 3D flip."""
 
     engine_id = "wasu_physics"
-    label = "Wasu-Art Physics Paper Doll (Pull-Tab & Stops)"
+    label = "Wasu-Art Physics Paper Doll (Pull-Tab, Wires & 3D Flip)"
     uses_rig = True
     paper_shadow = True
     stop_min = -0.18
@@ -343,6 +362,16 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self._smooth_look_y: float = 0.0
         self._last_mood: str = "idle"
         self._prev_pull_vel: float = 0.0
+        self.spin_rad: float = 0.0
+        self.spin_vel: float = 0.0
+        self.spin_target: float = 0.0
+        self.stiffness_cfg: float = 78.0
+        self.stop_bounce_cfg: float = 0.32
+        self.hand_drift_cfg: float = 0.65
+        self.wire_rods_cfg: bool = True
+        self.paper_mario_flip_cfg: bool = True
+        self.snap_hands_cfg: bool = True
+        self._elapsed_s: float = 0.0
 
     def reset(self) -> None:
         self.pull_y = 0.0
@@ -355,6 +384,30 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self._smooth_look_y = 0.0
         self._last_mood = "idle"
         self._prev_pull_vel = 0.0
+        self.spin_rad = 0.0
+        self.spin_vel = 0.0
+        self.spin_target = 0.0
+        self._elapsed_s = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "stiffness" in params:
+            self.stiffness_cfg = _clamp(float(params["stiffness"] or 78.0), 30.0, 160.0)
+        if "stop_bounce" in params:
+            self.stop_bounce_cfg = _clamp(float(params["stop_bounce"]), 0.0, 0.65)
+        if "hand_drift" in params:
+            self.hand_drift_cfg = _clamp(float(params["hand_drift"]), 0.0, 1.5)
+        if "wire_rods" in params:
+            self.wire_rods_cfg = bool(params["wire_rods"])
+        if "paper_mario_flip" in params:
+            self.paper_mario_flip_cfg = bool(params["paper_mario_flip"])
+        if "snap_hands" in params:
+            self.snap_hands_cfg = bool(params["snap_hands"])
+
+    def trigger_spin(self, turns: float = 1.0) -> None:
+        self.spin_target += float(turns or 1.0) * math.tau
+        self.spin_vel += (1.0 if turns >= 0.0 else -1.0) * 6.5
 
     def set_look_target(self, nx: float, ny: float) -> None:
         self._look_x = _clamp(float(nx or 0.0), -1.0, 1.0)
@@ -372,6 +425,8 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         direction = 1.0 if fy <= 0.0 else -1.0
         self.pull_vel += direction * 7.8 * impulse
         spin = 1.0 if fx >= 0.0 else -1.0
+        if self.paper_mario_flip_cfg and abs(fx) >= 120.0:
+            self.trigger_spin(1.0 if fx >= 0.0 else -1.0)
         for pid in ("__default__", *list(self._dangles.keys())):
             st = self._dangle_for(pid)
             st["omega"] += spin * 4.5 * impulse
@@ -395,43 +450,47 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         mood = str(getattr(state_machine, "mood", "idle") or "idle")
         speaking = bool(getattr(state_machine, "speaking", False))
         mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
-        elapsed = float(getattr(state_machine, "elapsed_s", 0.0))
+        elapsed = float(getattr(state_machine, "elapsed_s", self._elapsed_s))
+        self._elapsed_s = elapsed if elapsed > 0.0 else (self._elapsed_s + total_dt)
 
         if mood != self._last_mood:
             if mood in ("happy", "alert"):
                 self.pull_vel += 5.2
+                if self.paper_mario_flip_cfg and mood == "happy":
+                    self.trigger_spin(1.0)
             elif mood == "thinking":
                 self.pull_vel += 2.2
             elif mood == "sleepy":
                 self.pull_vel -= 2.4
             self._last_mood = mood
 
+        hand_jit = _hand_noise(self._elapsed_s, salt=1.3) * 0.09 * self.hand_drift_cfg
+        k_ratio = self.stiffness_cfg / 78.0
         if speaking:
-            target = 0.96 if mouth_open else 0.24
-            stiffness = 120.0
+            target = (0.96 if mouth_open else 0.24) + hand_jit * 0.45
+            stiffness = 120.0 * k_ratio
             damping = 11.0
         elif mood == "happy":
-            target = 0.56 + 0.24 * math.sin(elapsed * 5.8)
-            stiffness = 78.0
+            target = 0.56 + 0.24 * math.sin(elapsed * 5.8) + hand_jit * 0.65
+            stiffness = 78.0 * k_ratio
             damping = 9.5
         elif mood == "alert":
-            target = 0.95
-            stiffness = 135.0
+            target = 0.95 + hand_jit * 0.35
+            stiffness = 135.0 * k_ratio
             damping = 10.5
         elif mood == "thinking":
-            target = 0.44 + 0.06 * math.sin(elapsed * 2.1)
-            stiffness = 62.0
+            target = 0.44 + 0.06 * math.sin(elapsed * 2.1) + hand_jit
+            stiffness = 62.0 * k_ratio
             damping = 12.0
         elif mood == "sleepy":
-            target = 0.02
-            stiffness = 42.0
+            target = 0.02 + hand_jit * 0.25
+            stiffness = 42.0 * k_ratio
             damping = 13.0
         else:
-            target = 0.12 + 0.09 * math.sin(elapsed * 2.0)
-            stiffness = 58.0
+            target = 0.12 + 0.09 * math.sin(elapsed * 2.0) + hand_jit
+            stiffness = 58.0 * k_ratio
             damping = 10.5
 
-        # Ensure dangling state entries exist for rig parts.
         dangle_ids = ["__default__"]
         if isinstance(rig, dict):
             for p in rig.get("parts") or ():
@@ -454,26 +513,32 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
             self.pull_vel += acc * sub_dt
             self.pull_y += self.pull_vel * sub_dt
 
-            # Hard mechanical stop-pins with crisp cardstock bounce.
             if self.pull_y > self.stop_max:
                 self.pull_y = self.stop_max
                 if self.pull_vel > 0.25:
                     self.stop_hits += 1
-                    self.pull_vel = -abs(self.pull_vel) * 0.32
+                    self.pull_vel = -abs(self.pull_vel) * self.stop_bounce_cfg
                 else:
                     self.pull_vel = 0.0
             elif self.pull_y < self.stop_min:
                 self.pull_y = self.stop_min
                 if self.pull_vel < -0.25:
                     self.stop_hits += 1
-                    self.pull_vel = abs(self.pull_vel) * 0.32
+                    self.pull_vel = abs(self.pull_vel) * self.stop_bounce_cfg
                 else:
                     self.pull_vel = 0.0
+
+            # Paper Mario Y-axis cardstock spin spring
+            spin_acc = 42.0 * (self.spin_target - self.spin_rad) - 7.8 * self.spin_vel
+            self.spin_vel += spin_acc * sub_dt
+            self.spin_rad += self.spin_vel * sub_dt
+            if abs(self.spin_target - self.spin_rad) < 0.004 and abs(self.spin_vel) < 0.02:
+                self.spin_rad = self.spin_target
+                self.spin_vel = 0.0
 
             tab_accel = (self.pull_vel - self._prev_pull_vel) / max(0.004, sub_dt)
             self._prev_pull_vel = self.pull_vel
 
-            # Secondary spring-pendulum settle for dangling cardstock parts.
             torque_drive = _clamp(tab_accel * 0.045, -18.0, 18.0)
             for pid in dangle_ids:
                 st = self._dangle_for(pid)
@@ -505,18 +570,36 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
             return []
         fit_scale = _fit_scale(rig, target_w, target_h)
         mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
         state_key = (
             state_machine.current_frame_key()
             if hasattr(state_machine, "current_frame_key")
             else mood
         )
         tab = _clamp(self.pull_y, self.stop_min, self.stop_max)
-        # True crank-rocker angular coupling from vertical slider position.
         crank_ang = math.asin(_clamp(tab * 0.72, -0.92, 0.92))
+        wrist_drift = _hand_noise(self._elapsed_s, salt=4.7) * 0.055 * self.hand_drift_cfg
+
+        flip_cos = math.cos(self.spin_rad) if self.paper_mario_flip_cfg else 1.0
+        is_backface = flip_cos < 0.0
+        is_edge = abs(flip_cos) < 0.22
+        flip_sx = max(0.06, abs(flip_cos)) * (-1.0 if is_backface else 1.0)
 
         parts_by_id = {p["id"]: p for p in rig["parts"]}
         solved: Dict[str, Dict[str, Any]] = {}
         visiting = set()
+
+        def _pick_snap_or_state_file(part: Dict[str, Any]) -> Any:
+            snap_files = part.get("snap_files")
+            if self.snap_hands_cfg and isinstance(snap_files, dict) and snap_files:
+                if mood in ("thinking", "alert") and snap_files.get("point"):
+                    return snap_files["point"]
+                if (speaking or mood == "happy") and snap_files.get("open"):
+                    return snap_files["open"]
+                if snap_files.get("closed"):
+                    return snap_files["closed"]
+            return _resolve_active_file(part, state_key, mood)
 
         def _solve(pid: str) -> Optional[Dict[str, Any]]:
             if pid in solved:
@@ -544,22 +627,46 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 l_ang = 0.0
             elif mot == "torso_slide":
                 dy = -tab * 11.5 * fit_scale
-                l_ang = crank_ang * 0.06 * sign
+                l_ang = crank_ang * 0.06 * sign + wrist_drift * 0.35
             elif mot == "breathe":
                 dy = -tab * 5.5 * fit_scale
                 l_ang = crank_ang * 0.05 * sign
             elif mot == "head_bob":
-                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14
+                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14 + wrist_drift
                 if mood == "thinking":
                     l_ang += 0.09
                 elif mood == "sleepy":
                     l_ang -= 0.14
                 dy = (-tab * 6.5 + self._smooth_look_y * 2.5) * fit_scale
+            elif mot == "eye_shutter":
+                # Pure mechanical eyelid slide (no sprite swap!)
+                if state_key == "blink":
+                    close_f = 1.0
+                elif mood == "sleepy":
+                    close_f = 0.72
+                elif mood == "happy":
+                    close_f = 0.35
+                else:
+                    close_f = 0.0
+                dy = close_f * h_px * 0.92
+                l_ang = 0.0
+            elif mot == "mouth_slider":
+                # Pure mechanical jaw/mouth plate slide
+                if speaking:
+                    open_f = 1.0 if mouth_open else 0.15
+                elif mood in ("happy", "alert"):
+                    open_f = 0.65
+                elif mood == "sleepy":
+                    open_f = 0.10
+                else:
+                    open_f = 0.05 + max(0.0, tab * 0.25)
+                dy = open_f * h_px * 0.62
+                l_ang = 0.0
             elif mot == "jaw_flap":
                 dy = tab * 9.5 * fit_scale
                 l_ang = crank_ang * max(0.18, amp * 1.5) * sign
             elif mot in ("arm_wave", "pendulum"):
-                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55
+                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55 + wrist_drift * 1.2 * sign
             elif mot == "tail_wag":
                 l_ang = (crank_ang - 0.12) * max(0.30, amp * 2.6) * sign + dangle_ang * 0.85
             elif mot == "gear_spin":
@@ -579,7 +686,7 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 w_ang = l_ang
                 linkage_bar = None
             else:
-                ax_local = float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]
+                ax_local = (float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]) * flip_sx
                 ay_local = float(part["attach"][1]) * parent_tr["h"] - parent_tr["pivot_y"]
                 ca = math.cos(parent_tr["angle_rad"])
                 sa = math.sin(parent_tr["angle_rad"])
@@ -591,6 +698,12 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                     if mot in ("arm_wave", "tail_wag", "pendulum")
                     else None
                 )
+
+            wire_rod = None
+            if self.wire_rods_cfg and mot in ("arm_wave", "head_bob", "torso_slide"):
+                rod_dx = (28.0 * sign if mot == "arm_wave" else 0.0) * fit_scale * flip_sx
+                rod_dy = (62.0 if mot == "arm_wave" else 48.0) * fit_scale
+                wire_rod = (wx, wy, wx + rod_dx, wy + rod_dy)
 
             raw_pin = str(part.get("joint_pin", "paper_tab"))
             if parent_id is None or raw_pin == "none":
@@ -605,7 +718,7 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 "x": wx,
                 "y": wy,
                 "angle_rad": w_ang,
-                "scale_x": 1.0,
+                "scale_x": flip_sx if self.paper_mario_flip_cfg else 1.0,
                 "scale_y": 1.0,
                 "w": w_px,
                 "h": h_px,
@@ -615,10 +728,13 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 "pin_y": wy,
                 "joint_pin": eff_pin,
                 "z": int(part.get("z", 0)),
-                "active_file": _resolve_active_file(part, state_key, mood),
+                "active_file": _pick_snap_or_state_file(part),
                 "state_key": state_key,
                 "paper_shadow": True,
+                "paper_backface": bool(is_backface),
+                "paper_edge": bool(is_edge),
                 "linkage_bar": linkage_bar,
+                "wire_rod": wire_rod,
             }
             visiting.discard(pid)
             solved[pid] = res
@@ -860,11 +976,24 @@ class SouptoysPhysicsPuppetEngine(SpriteEngineBase):
         return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
 
 
+def _hand_noise(t: float, salt: float = 0.0) -> float:
+    """Smooth deterministic pseudo-random drift mimicking a human hand operating a paper puppet."""
+    scaled = float(t) / 0.35 + float(salt)
+    i0 = math.floor(scaled)
+    frac = scaled - i0
+    u = frac * frac * (3.0 - 2.0 * frac)
+    v0 = math.sin(i0 * 127.1 + salt * 311.7) * 43758.5453
+    v1 = math.sin((i0 + 1) * 127.1 + salt * 311.7) * 43758.5453
+    r0 = (v0 - math.floor(v0)) * 2.0 - 1.0
+    r1 = (v1 - math.floor(v1)) * 2.0 - 1.0
+    return r0 + (r1 - r0) * u
+
+
 class WasuPhysicsPaperDollEngine(SpriteEngineBase):
-    """True physics Wasu-Art paper doll with pull-tab slider, crank-rocker linkage, stop-pins, and secondary dangles."""
+    """Hand-operated physics paper doll with pull-tab slider, crank-rocker linkage, stop-pins, sliding eyes/mouth, wire rods, instant snap hands, and Paper Mario 3D flip."""
 
     engine_id = "wasu_physics"
-    label = "Wasu-Art Physics Paper Doll (Pull-Tab & Stops)"
+    label = "Wasu-Art Physics Paper Doll (Pull-Tab, Wires & 3D Flip)"
     uses_rig = True
     paper_shadow = True
     stop_min = -0.18
@@ -881,6 +1010,16 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self._smooth_look_y: float = 0.0
         self._last_mood: str = "idle"
         self._prev_pull_vel: float = 0.0
+        self.spin_rad: float = 0.0
+        self.spin_vel: float = 0.0
+        self.spin_target: float = 0.0
+        self.stiffness_cfg: float = 78.0
+        self.stop_bounce_cfg: float = 0.32
+        self.hand_drift_cfg: float = 0.65
+        self.wire_rods_cfg: bool = True
+        self.paper_mario_flip_cfg: bool = True
+        self.snap_hands_cfg: bool = True
+        self._elapsed_s: float = 0.0
 
     def reset(self) -> None:
         self.pull_y = 0.0
@@ -893,6 +1032,30 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self._smooth_look_y = 0.0
         self._last_mood = "idle"
         self._prev_pull_vel = 0.0
+        self.spin_rad = 0.0
+        self.spin_vel = 0.0
+        self.spin_target = 0.0
+        self._elapsed_s = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "stiffness" in params:
+            self.stiffness_cfg = _clamp(float(params["stiffness"] or 78.0), 30.0, 160.0)
+        if "stop_bounce" in params:
+            self.stop_bounce_cfg = _clamp(float(params["stop_bounce"]), 0.0, 0.65)
+        if "hand_drift" in params:
+            self.hand_drift_cfg = _clamp(float(params["hand_drift"]), 0.0, 1.5)
+        if "wire_rods" in params:
+            self.wire_rods_cfg = bool(params["wire_rods"])
+        if "paper_mario_flip" in params:
+            self.paper_mario_flip_cfg = bool(params["paper_mario_flip"])
+        if "snap_hands" in params:
+            self.snap_hands_cfg = bool(params["snap_hands"])
+
+    def trigger_spin(self, turns: float = 1.0) -> None:
+        self.spin_target += float(turns or 1.0) * math.tau
+        self.spin_vel += (1.0 if turns >= 0.0 else -1.0) * 6.5
 
     def set_look_target(self, nx: float, ny: float) -> None:
         self._look_x = _clamp(float(nx or 0.0), -1.0, 1.0)
@@ -910,6 +1073,8 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         direction = 1.0 if fy <= 0.0 else -1.0
         self.pull_vel += direction * 7.8 * impulse
         spin = 1.0 if fx >= 0.0 else -1.0
+        if self.paper_mario_flip_cfg and abs(fx) >= 120.0:
+            self.trigger_spin(1.0 if fx >= 0.0 else -1.0)
         for pid in ("__default__", *list(self._dangles.keys())):
             st = self._dangle_for(pid)
             st["omega"] += spin * 4.5 * impulse
@@ -933,43 +1098,47 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         mood = str(getattr(state_machine, "mood", "idle") or "idle")
         speaking = bool(getattr(state_machine, "speaking", False))
         mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
-        elapsed = float(getattr(state_machine, "elapsed_s", 0.0))
+        elapsed = float(getattr(state_machine, "elapsed_s", self._elapsed_s))
+        self._elapsed_s = elapsed if elapsed > 0.0 else (self._elapsed_s + total_dt)
 
         if mood != self._last_mood:
             if mood in ("happy", "alert"):
                 self.pull_vel += 5.2
+                if self.paper_mario_flip_cfg and mood == "happy":
+                    self.trigger_spin(1.0)
             elif mood == "thinking":
                 self.pull_vel += 2.2
             elif mood == "sleepy":
                 self.pull_vel -= 2.4
             self._last_mood = mood
 
+        hand_jit = _hand_noise(self._elapsed_s, salt=1.3) * 0.09 * self.hand_drift_cfg
+        k_ratio = self.stiffness_cfg / 78.0
         if speaking:
-            target = 0.96 if mouth_open else 0.24
-            stiffness = 120.0
+            target = (0.96 if mouth_open else 0.24) + hand_jit * 0.45
+            stiffness = 120.0 * k_ratio
             damping = 11.0
         elif mood == "happy":
-            target = 0.56 + 0.24 * math.sin(elapsed * 5.8)
-            stiffness = 78.0
+            target = 0.56 + 0.24 * math.sin(elapsed * 5.8) + hand_jit * 0.65
+            stiffness = 78.0 * k_ratio
             damping = 9.5
         elif mood == "alert":
-            target = 0.95
-            stiffness = 135.0
+            target = 0.95 + hand_jit * 0.35
+            stiffness = 135.0 * k_ratio
             damping = 10.5
         elif mood == "thinking":
-            target = 0.44 + 0.06 * math.sin(elapsed * 2.1)
-            stiffness = 62.0
+            target = 0.44 + 0.06 * math.sin(elapsed * 2.1) + hand_jit
+            stiffness = 62.0 * k_ratio
             damping = 12.0
         elif mood == "sleepy":
-            target = 0.02
-            stiffness = 42.0
+            target = 0.02 + hand_jit * 0.25
+            stiffness = 42.0 * k_ratio
             damping = 13.0
         else:
-            target = 0.12 + 0.09 * math.sin(elapsed * 2.0)
-            stiffness = 58.0
+            target = 0.12 + 0.09 * math.sin(elapsed * 2.0) + hand_jit
+            stiffness = 58.0 * k_ratio
             damping = 10.5
 
-        # Ensure dangling state entries exist for rig parts.
         dangle_ids = ["__default__"]
         if isinstance(rig, dict):
             for p in rig.get("parts") or ():
@@ -992,26 +1161,32 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
             self.pull_vel += acc * sub_dt
             self.pull_y += self.pull_vel * sub_dt
 
-            # Hard mechanical stop-pins with crisp cardstock bounce.
             if self.pull_y > self.stop_max:
                 self.pull_y = self.stop_max
                 if self.pull_vel > 0.25:
                     self.stop_hits += 1
-                    self.pull_vel = -abs(self.pull_vel) * 0.32
+                    self.pull_vel = -abs(self.pull_vel) * self.stop_bounce_cfg
                 else:
                     self.pull_vel = 0.0
             elif self.pull_y < self.stop_min:
                 self.pull_y = self.stop_min
                 if self.pull_vel < -0.25:
                     self.stop_hits += 1
-                    self.pull_vel = abs(self.pull_vel) * 0.32
+                    self.pull_vel = abs(self.pull_vel) * self.stop_bounce_cfg
                 else:
                     self.pull_vel = 0.0
+
+            # Paper Mario Y-axis cardstock spin spring
+            spin_acc = 42.0 * (self.spin_target - self.spin_rad) - 7.8 * self.spin_vel
+            self.spin_vel += spin_acc * sub_dt
+            self.spin_rad += self.spin_vel * sub_dt
+            if abs(self.spin_target - self.spin_rad) < 0.004 and abs(self.spin_vel) < 0.02:
+                self.spin_rad = self.spin_target
+                self.spin_vel = 0.0
 
             tab_accel = (self.pull_vel - self._prev_pull_vel) / max(0.004, sub_dt)
             self._prev_pull_vel = self.pull_vel
 
-            # Secondary spring-pendulum settle for dangling cardstock parts.
             torque_drive = _clamp(tab_accel * 0.045, -18.0, 18.0)
             for pid in dangle_ids:
                 st = self._dangle_for(pid)
@@ -1043,18 +1218,36 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
             return []
         fit_scale = _fit_scale(rig, target_w, target_h)
         mood = str(getattr(state_machine, "mood", "idle") or "idle")
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
         state_key = (
             state_machine.current_frame_key()
             if hasattr(state_machine, "current_frame_key")
             else mood
         )
         tab = _clamp(self.pull_y, self.stop_min, self.stop_max)
-        # True crank-rocker angular coupling from vertical slider position.
         crank_ang = math.asin(_clamp(tab * 0.72, -0.92, 0.92))
+        wrist_drift = _hand_noise(self._elapsed_s, salt=4.7) * 0.055 * self.hand_drift_cfg
+
+        flip_cos = math.cos(self.spin_rad) if self.paper_mario_flip_cfg else 1.0
+        is_backface = flip_cos < 0.0
+        is_edge = abs(flip_cos) < 0.22
+        flip_sx = max(0.06, abs(flip_cos)) * (-1.0 if is_backface else 1.0)
 
         parts_by_id = {p["id"]: p for p in rig["parts"]}
         solved: Dict[str, Dict[str, Any]] = {}
         visiting = set()
+
+        def _pick_snap_or_state_file(part: Dict[str, Any]) -> Any:
+            snap_files = part.get("snap_files")
+            if self.snap_hands_cfg and isinstance(snap_files, dict) and snap_files:
+                if mood in ("thinking", "alert") and snap_files.get("point"):
+                    return snap_files["point"]
+                if (speaking or mood == "happy") and snap_files.get("open"):
+                    return snap_files["open"]
+                if snap_files.get("closed"):
+                    return snap_files["closed"]
+            return _resolve_active_file(part, state_key, mood)
 
         def _solve(pid: str) -> Optional[Dict[str, Any]]:
             if pid in solved:
@@ -1082,22 +1275,46 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 l_ang = 0.0
             elif mot == "torso_slide":
                 dy = -tab * 11.5 * fit_scale
-                l_ang = crank_ang * 0.06 * sign
+                l_ang = crank_ang * 0.06 * sign + wrist_drift * 0.35
             elif mot == "breathe":
                 dy = -tab * 5.5 * fit_scale
                 l_ang = crank_ang * 0.05 * sign
             elif mot == "head_bob":
-                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14
+                l_ang = (crank_ang - 0.14) * max(0.22, amp * 2.1) * sign + self._smooth_look_x * 0.14 + wrist_drift
                 if mood == "thinking":
                     l_ang += 0.09
                 elif mood == "sleepy":
                     l_ang -= 0.14
                 dy = (-tab * 6.5 + self._smooth_look_y * 2.5) * fit_scale
+            elif mot == "eye_shutter":
+                # Pure mechanical eyelid slide (no sprite swap!)
+                if state_key == "blink":
+                    close_f = 1.0
+                elif mood == "sleepy":
+                    close_f = 0.72
+                elif mood == "happy":
+                    close_f = 0.35
+                else:
+                    close_f = 0.0
+                dy = close_f * h_px * 0.92
+                l_ang = 0.0
+            elif mot == "mouth_slider":
+                # Pure mechanical jaw/mouth plate slide
+                if speaking:
+                    open_f = 1.0 if mouth_open else 0.15
+                elif mood in ("happy", "alert"):
+                    open_f = 0.65
+                elif mood == "sleepy":
+                    open_f = 0.10
+                else:
+                    open_f = 0.05 + max(0.0, tab * 0.25)
+                dy = open_f * h_px * 0.62
+                l_ang = 0.0
             elif mot == "jaw_flap":
                 dy = tab * 9.5 * fit_scale
                 l_ang = crank_ang * max(0.18, amp * 1.5) * sign
             elif mot in ("arm_wave", "pendulum"):
-                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55
+                l_ang = -crank_ang * max(0.28, amp * 2.3) * sign + dangle_ang * 0.55 + wrist_drift * 1.2 * sign
             elif mot == "tail_wag":
                 l_ang = (crank_ang - 0.12) * max(0.30, amp * 2.6) * sign + dangle_ang * 0.85
             elif mot == "gear_spin":
@@ -1117,7 +1334,7 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 w_ang = l_ang
                 linkage_bar = None
             else:
-                ax_local = float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]
+                ax_local = (float(part["attach"][0]) * parent_tr["w"] - parent_tr["pivot_x"]) * flip_sx
                 ay_local = float(part["attach"][1]) * parent_tr["h"] - parent_tr["pivot_y"]
                 ca = math.cos(parent_tr["angle_rad"])
                 sa = math.sin(parent_tr["angle_rad"])
@@ -1129,6 +1346,12 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                     if mot in ("arm_wave", "tail_wag", "pendulum")
                     else None
                 )
+
+            wire_rod = None
+            if self.wire_rods_cfg and mot in ("arm_wave", "head_bob", "torso_slide"):
+                rod_dx = (28.0 * sign if mot == "arm_wave" else 0.0) * fit_scale * flip_sx
+                rod_dy = (62.0 if mot == "arm_wave" else 48.0) * fit_scale
+                wire_rod = (wx, wy, wx + rod_dx, wy + rod_dy)
 
             raw_pin = str(part.get("joint_pin", "paper_tab"))
             if parent_id is None or raw_pin == "none":
@@ -1143,7 +1366,7 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 "x": wx,
                 "y": wy,
                 "angle_rad": w_ang,
-                "scale_x": 1.0,
+                "scale_x": flip_sx if self.paper_mario_flip_cfg else 1.0,
                 "scale_y": 1.0,
                 "w": w_px,
                 "h": h_px,
@@ -1153,10 +1376,13 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
                 "pin_y": wy,
                 "joint_pin": eff_pin,
                 "z": int(part.get("z", 0)),
-                "active_file": _resolve_active_file(part, state_key, mood),
+                "active_file": _pick_snap_or_state_file(part),
                 "state_key": state_key,
                 "paper_shadow": True,
+                "paper_backface": bool(is_backface),
+                "paper_edge": bool(is_edge),
                 "linkage_bar": linkage_bar,
+                "wire_rod": wire_rod,
             }
             visiting.discard(pid)
             solved[pid] = res

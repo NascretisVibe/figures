@@ -69,6 +69,8 @@ VALID_RIG_MOTIONS = (
     "pendulum",
     "gear_spin",
     "face_parallax",
+    "eye_shutter",
+    "mouth_slider",
 )
 
 
@@ -108,7 +110,7 @@ def _hsv_to_rgb_np(h, s, v):
     return np.stack([r, g, b], axis=-1)
 
 
-def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0):
+def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0, intensity=1.0):
     """Apply lightweight vectorized RGBA post-process effect while preserving alpha."""
     import numpy as np
 
@@ -122,8 +124,10 @@ def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0):
     if not np.any(opaque):
         return Image.fromarray(rgba, mode="RGBA")
 
-    rgb = rgba[..., :3].astype(np.float32) / 255.0
+    orig_rgb = rgba[..., :3].astype(np.float32) / 255.0
+    rgb = orig_rgb.copy()
     ph = float(phase) % 1.0
+    intens = max(0.0, min(1.5, float(intensity if intensity is not None else 1.0)))
 
     if fx == "hue_cycle":
         h, s, v = _rgb_to_hsv_np(rgb)
@@ -178,6 +182,13 @@ def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0):
         c1 = np.array([0.98, 0.32 + 0.30 * math.cos(ph * math.tau), 0.76], dtype=np.float32)
         duo = c0 * (1.0 - lum[..., None]) + c1 * lum[..., None]
         rgb[opaque] = np.clip(duo[opaque], 0.0, 1.0)
+
+    if abs(intens - 1.0) > 1e-3:
+        mix_w = max(0.0, min(1.0, intens))
+        blended = orig_rgb * (1.0 - mix_w) + rgb * mix_w
+        if intens > 1.0:
+            blended = np.clip(orig_rgb + (rgb - orig_rgb) * intens, 0.0, 1.0)
+        rgb[opaque] = blended[opaque]
 
     rgba[..., :3] = np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8)
     rgba[..., 3] = alpha
@@ -930,6 +941,17 @@ def load_paper_doll_rig(pack_dir):
                 if yf_abs.is_file():
                     yaw_files[str(yk).strip().lower()] = yf_abs
 
+        snap_files = {}
+        raw_snap = raw.get("snap_files")
+        if isinstance(raw_snap, dict):
+            for nk, nv in raw_snap.items():
+                try:
+                    nf_abs = _safe_rig_file(pdir, str(nv))
+                except ValueError:
+                    continue
+                if nf_abs.is_file():
+                    snap_files[str(nk).strip().lower()] = nf_abs
+
         try:
             with Image.open(abs_file) as im:
                 iw, ih = im.size
@@ -950,6 +972,7 @@ def load_paper_doll_rig(pack_dir):
             "file": abs_file,
             "state_files": state_files,
             "yaw_files": yaw_files,
+            "snap_files": snap_files,
             "parent": str(raw.get("parent")).strip() if raw.get("parent") else None,
             "pivot": [max(0.0, min(1.0, float(pivot[0]))), max(0.0, min(1.0, float(pivot[1])))],
             "attach": [max(0.0, min(1.0, float(attach[0]))), max(0.0, min(1.0, float(attach[1])))],
@@ -1510,15 +1533,30 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 self._sprite_engine.poke(fx=fx, fy=fy)
             self.queue_draw()
 
-        def set_sprite_fx(self, fx_id="none", speed=1.0):
+        def set_sprite_fx(self, fx_id="none", speed=1.0, intensity=1.0):
             fx = (fx_id or "none").strip().lower()
             if fx not in SPRITE_FX_CATALOG:
                 fx = "none"
             spd = max(0.1, min(4.0, float(speed or 1.0)))
-            if fx != self.sprite_fx or abs(spd - self.sprite_fx_speed) > 1e-3:
+            intens = max(0.15, min(1.5, float(intensity if intensity is not None else 1.0)))
+            cur_i = float(getattr(self, "sprite_fx_intensity", 1.0))
+            if fx != self.sprite_fx or abs(spd - self.sprite_fx_speed) > 1e-3 or abs(intens - cur_i) > 1e-3:
                 self.sprite_fx = fx
                 self.sprite_fx_speed = spd
+                self.sprite_fx_intensity = intens
                 self._fx_pb_cache.clear()
+                self.queue_draw()
+
+        def configure_motion_engine(self, params=None):
+            eng = getattr(self, "_sprite_engine", None)
+            if eng is not None and hasattr(eng, "configure"):
+                eng.configure(params or {})
+                self.queue_draw()
+
+        def trigger_paper_flip(self, turns=1.0):
+            eng = getattr(self, "_sprite_engine", None)
+            if eng is not None and hasattr(eng, "trigger_spin"):
+                eng.trigger_spin(turns=turns)
                 self.queue_draw()
 
         def _pixbuf_to_pil_rgba(self, pb):
@@ -1556,7 +1594,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             buckets = 24
             phase = (self.sm.elapsed_s * 0.16 * self.sprite_fx_speed) % 1.0
             b_idx = int(phase * buckets) % buckets
-            ckey = (key, self.sprite_fx, b_idx)
+            intens = float(getattr(self, "sprite_fx_intensity", 1.0))
+            ckey = (key, self.sprite_fx, b_idx, round(intens, 2))
             cached = self._fx_pb_cache.get(ckey)
             if cached is not None:
                 return cached
@@ -1564,7 +1603,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             if pil_base is None:
                 pil_base = self._pixbuf_to_pil_rgba(pb)
                 self._base_pil_frames[key] = pil_base
-            fx_pil = apply_sprite_fx_rgba(pil_base, self.sprite_fx, phase=b_idx / float(buckets))
+            fx_pil = apply_sprite_fx_rgba(pil_base, self.sprite_fx, phase=b_idx / float(buckets), intensity=intens)
             fx_pb = self._pil_rgba_to_pixbuf(fx_pil)
             if len(self._fx_pb_cache) > 180:
                 self._fx_pb_cache.clear()
@@ -2544,6 +2583,17 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                         if part_pb is None:
                             continue
                         part_pb = self._get_fx_pixbuf(f"rig_{tr['id']}_{tr['state_key']}_{part_pb.get_width()}x{part_pb.get_height()}", part_pb) if self.sprite_fx != "none" else part_pb
+                        if tr.get("wire_rod"):
+                            rx0, ry0, rx1, ry1 = tr["wire_rod"]
+                            cr.save()
+                            cr.set_line_width(1.4)
+                            cr.set_source_rgba(0.68, 0.72, 0.78, 0.65)
+                            cr.move_to(rx0, ry0)
+                            cr.line_to(rx1, ry1)
+                            cr.stroke()
+                            cr.arc(rx1, ry1, 2.2, 0, math.tau)
+                            cr.stroke()
+                            cr.restore()
                         if tr.get("linkage_bar"):
                             lx0, ly0, lx1, ly1 = tr["linkage_bar"]
                             cr.save()
@@ -2569,6 +2619,14 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                         cr.translate(-tr["pivot_x"], -tr["pivot_y"])
                         Gdk.cairo_set_source_pixbuf(cr, part_pb, 0, 0)
                         cr.paint()
+                        if tr.get("paper_backface"):
+                            cr.set_source_rgba(0.95, 0.91, 0.82, 0.55)
+                            cr.paint_with_alpha(0.55)
+                        elif tr.get("paper_edge"):
+                            cr.set_source_rgba(0.98, 0.96, 0.92, 0.88)
+                            cr.set_line_width(3.0)
+                            cr.rectangle(0, 0, tr["w"], tr["h"])
+                            cr.stroke()
                         cr.restore()
                         if tr["joint_pin"] != "none":
                             pins_to_draw.append((tr["pin_x"], tr["pin_y"], tr["joint_pin"], tr["angle_rad"]))

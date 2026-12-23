@@ -226,7 +226,21 @@ from .proactive import (  # noqa: E402
     is_fullscreen_window_active,
     run_screen_narrator,
 )
-from .dandy_voice import build_dandy_wav_bank  # noqa: E402
+from .bridge_setup import (  # noqa: E402
+    build_bridge_guidance_prompt,
+    inspect_bridge_setup,
+    list_all_bridge_setups,
+    run_auto_bridge_install,
+)
+from .dandy_voice import (  # noqa: E402
+    build_dandy_wav_bank,
+    dandy_bank_dir,
+    make_gemini_dandy_tts_fn,
+)
+from .engine_settings import (  # noqa: E402
+    get_engine_settings_schema,
+    resolve_engine_params,
+)
 from .music_snippets import MUSIC_GENRE_LABELS  # noqa: E402
 from .theming import build_gtk_theme_css, list_themes, resolve_theme  # noqa: E402
 from .xeyes_context import (  # noqa: E402
@@ -447,6 +461,9 @@ def run_companion_app(
         "display_mode": str(initial_decor.get("display_mode") or "auto"),
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
         "music_genre": str(initial_decor.get("music_genre") or "auto"),
+        "voice_params": dict(initial_decor.get("voice_params") or {}),
+        "fx_params": dict(initial_decor.get("fx_params") or {}),
+        "motion_params": dict(initial_decor.get("motion_params") or {}),
         "xeyes_digest": "",
         "base_only": bool(base_only),
         "sandbox_dir": str(sb_root) if sb_root is not None else "",
@@ -575,9 +592,15 @@ def run_companion_app(
     bubble_box.hide()
 
     canvas = create_pngtuber_canvas(pack, sm, decor_stage=decor_stage)
-    canvas.set_sprite_fx(state["sprite_fx"], state["sprite_fx_speed"])
+    _init_fx_p = resolve_engine_params("fx", state["sprite_fx"], state.get("fx_params"))
+    canvas.set_sprite_fx(
+        state["sprite_fx"],
+        float(_init_fx_p.get("speed", state["sprite_fx_speed"]) or state["sprite_fx_speed"]),
+        float(_init_fx_p.get("intensity", 1.0) or 1.0),
+    )
     canvas.set_stage_frame(state["stage_frame"])
     canvas.set_motion_style(state["motion_style"])
+    canvas.configure_motion_engine(resolve_engine_params("motion", state["motion_style"], state.get("motion_params")))
     canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
 
     quick_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -1336,6 +1359,10 @@ def run_companion_app(
 
     build_dandy_btn = Gtk.Button(label="Build Dandy WAV Bank")
     build_dandy_btn.set_tooltip_text("Generate/cache offline filler-word WAV clips for this companion under rooms/<id>/sounds/dandy_bank/")
+    fx_motion_opts_btn = Gtk.Button(label="FX & Motion...")
+    fx_motion_opts_btn.set_tooltip_text("Open modular settings for the active Sprite FX shader and Motion Engine")
+    bridge_setup_btn = Gtk.Button(label="Bridge Setup...")
+    bridge_setup_btn.set_tooltip_text("Inspect, auto-install, or get step-by-step setup guidance for this companion's app bridge")
 
     # Re-home rows cleanly into Global Core vs Active Companion
     for _row_widgets, _target_grid, _ridx in (
@@ -1361,7 +1388,8 @@ def run_companion_app(
         ([(auto_react_check, 1, 1), (walkout_check, 2, 1)], comp_grid, 9),
         ([(xeyes_gaze_check, 1, 1), (xeyes_ctx_check, 2, 1)], comp_grid, 10),
         ([(Gtk.Label(label="Music Genre:", xalign=1.0), 0, 1), (music_genre_combo, 1, 1), (build_dandy_btn, 2, 1)], comp_grid, 11),
-        ([(sgrid_btns, 1, 2)], comp_grid, 12),
+        ([(fx_motion_opts_btn, 1, 1), (bridge_setup_btn, 2, 1)], comp_grid, 12),
+        ([(sgrid_btns, 1, 2)], comp_grid, 13),
     ):
         for _w, _col, _span in _row_widgets:
             _par = _w.get_parent()
@@ -1488,9 +1516,11 @@ def run_companion_app(
         0,
     )
     ext_refresh_btn = Gtk.Button(label="Refresh")
+    ext_bridges_btn = Gtk.Button(label="Bridge Setup...")
     ext_studio_btn = Gtk.Button(label="Companion Studio...")
     ext_forge_btn = Gtk.Button(label="Forge & Packs...")
     ext_hdr.pack_start(ext_refresh_btn, False, False, 0)
+    ext_hdr.pack_start(ext_bridges_btn, False, False, 0)
     ext_hdr.pack_start(ext_studio_btn, False, False, 0)
     ext_hdr.pack_start(ext_forge_btn, False, False, 0)
     tab_ext.pack_start(ext_hdr, False, False, 0)
@@ -1499,6 +1529,13 @@ def run_companion_app(
     ext_scroll.set_vexpand(True)
     ext_scroll.add(ext_list)
     tab_ext.pack_start(ext_scroll, True, True, 0)
+    ext_bridges_lbl = Gtk.Label(label="App Bridges (status & guided setup):", xalign=0.0)
+    tab_ext.pack_start(ext_bridges_lbl, False, False, 0)
+    bridges_list = Gtk.ListBox()
+    bridges_scroll = Gtk.ScrolledWindow()
+    bridges_scroll.set_min_content_height(130)
+    bridges_scroll.add(bridges_list)
+    tab_ext.pack_start(bridges_scroll, False, True, 0)
     settings_nb.append_page(tab_ext, Gtk.Label(label="Extensions & Bridges"))
 
     def _refresh_extensions_list(_btn=None):
@@ -1558,8 +1595,24 @@ def run_companion_app(
             row.add(hb)
             ext_list.add(row)
         ext_list.show_all()
+        for ch in list(bridges_list.get_children()):
+            bridges_list.remove(ch)
+        for binfo in list_all_bridge_setups(app_states=state.get("app_states")):
+            brow = Gtk.ListBoxRow()
+            bhb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bhb.set_margin_top(2)
+            bhb.set_margin_bottom(2)
+            blbl = Gtk.Label(label=f"[{binfo['status']}] {binfo['title']}", xalign=0.0)
+            b_btn = Gtk.Button(label="Setup...")
+            b_btn.connect("clicked", lambda _b, aid=binfo["app_id"]: _open_bridge_setup_dialog(aid))
+            bhb.pack_start(blbl, True, True, 0)
+            bhb.pack_end(b_btn, False, False, 0)
+            brow.add(bhb)
+            bridges_list.add(brow)
+        bridges_list.show_all()
 
     ext_refresh_btn.connect("clicked", _refresh_extensions_list)
+    ext_bridges_btn.connect("clicked", lambda _b: _open_bridge_setup_dialog(state["app_id"]))
     ext_studio_btn.connect("clicked", lambda _b: _open_companion_studio_dialog())
     ext_forge_btn.connect("clicked", lambda _b: _open_forge_packs_dialog())
 
@@ -1674,6 +1727,7 @@ def run_companion_app(
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
             "music_genre": str(state.get("music_genre") or "auto"),
+            "voice_params": dict(state.get("voice_params") or {}),
         }
 
     def _effective_sentence_mode(app_id, voice_mode):
@@ -1895,6 +1949,9 @@ def run_companion_app(
         decor["xeyes_context_digest"] = bool(xeyes_ctx_check.get_active())
         decor["music_genre"] = str(music_genre_combo.get_active_id() or "auto")
         state["music_genre"] = decor["music_genre"]
+        decor["voice_params"] = dict(state.get("voice_params") or {})
+        decor["fx_params"] = dict(state.get("fx_params") or {})
+        decor["motion_params"] = dict(state.get("motion_params") or {})
         decor["corridor_partner"] = str(corridor_combo.get_active_id() or "")
         decor["charms"] = list(decor_stage.pinned_charms)
         decor["furniture"] = list(decor_stage.pinned_furniture)
@@ -2019,7 +2076,15 @@ def run_companion_app(
             desired_fx = "none"
         state["sprite_fx"] = desired_fx
         state["sprite_fx_speed"] = float(decor.get("sprite_fx_speed", 1.0) or 1.0)
-        canvas.set_sprite_fx(desired_fx, state["sprite_fx_speed"])
+        state["voice_params"] = dict(decor.get("voice_params") or {})
+        state["fx_params"] = dict(decor.get("fx_params") or {})
+        state["motion_params"] = dict(decor.get("motion_params") or {})
+        _fx_p = resolve_engine_params("fx", desired_fx, state["fx_params"])
+        canvas.set_sprite_fx(
+            desired_fx,
+            float(_fx_p.get("speed", state["sprite_fx_speed"]) or state["sprite_fx_speed"]),
+            float(_fx_p.get("intensity", 1.0) or 1.0),
+        )
         desired_frame = str(decor.get("stage_frame") or "none").lower()
         if desired_frame not in STAGE_FRAMES:
             desired_frame = "none"
@@ -2038,6 +2103,7 @@ def run_companion_app(
             desired_motion = decl_id if decl_id in MOTION_STYLES else "smooth"
         state["motion_style"] = desired_motion
         canvas.set_motion_style(desired_motion)
+        canvas.configure_motion_engine(resolve_engine_params("motion", desired_motion, state["motion_params"]))
         dmode = str(decor.get("display_mode") or "auto").strip().lower()
         if dmode not in DISPLAY_MODES:
             dmode = "auto"
@@ -2240,6 +2306,10 @@ def run_companion_app(
                 _open_forge_packs_dialog()
             elif dlg_name == "companion_studio":
                 _open_companion_studio_dialog()
+            elif dlg_name == "bridge_setup":
+                _open_bridge_setup_dialog(state["app_id"])
+            elif dlg_name == "fx_motion":
+                _open_fx_motion_opts_dialog()
 
     def _refresh_mini_app_bar():
         for child in list(mini_app_bar.get_children()):
@@ -2958,6 +3028,10 @@ def run_companion_app(
                     _open_forge_packs_dialog()
                 elif dn == "companion_studio":
                     _open_companion_studio_dialog()
+                elif dn == "bridge_setup":
+                    _open_bridge_setup_dialog(state["app_id"])
+                elif dn == "fx_motion":
+                    _open_fx_motion_opts_dialog()
                 note = f"Opened {dn}"
             elif atype == "submit_request":
                 req = submit_companion_request(
@@ -5497,6 +5571,9 @@ def run_companion_app(
         m_motion = Gtk.MenuItem(label="Motion Style")
         m_motion.set_submenu(motion_sub)
         app_sub.append(m_motion)
+        m_fx_mot_dlg = Gtk.MenuItem(label="FX & Motion Settings...")
+        m_fx_mot_dlg.connect("activate", lambda _i: _open_fx_motion_opts_dialog())
+        app_sub.append(m_fx_mot_dlg)
 
         app_sub.append(Gtk.SeparatorMenuItem())
         m_reload = Gtk.MenuItem(label="Reload Sprites")
@@ -5618,7 +5695,9 @@ def run_companion_app(
         m_copy_assets.connect("activate", _on_copy_sprites_to_room)
         m_room = Gtk.MenuItem(label="Open Room Folder")
         m_room.connect("activate", _on_open_room)
-        for wi in (m_studio, m_kami, m_hub, m_decor, m_practice, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
+        m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
+        m_bridge_q.connect("activate", lambda _i: _open_bridge_setup_dialog(state["app_id"]))
+        for wi in (m_studio, m_kami, m_hub, m_decor, m_practice, m_bridge_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
             ws_sub.append(wi)
         if state["app_id"] == "firefox":
             ws_sub.append(Gtk.SeparatorMenuItem())
@@ -5777,7 +5856,12 @@ def run_companion_app(
     def _set_sprite_fx(fx_id, persist=True):
         clean_fx = fx_id if fx_id in SPRITE_FX_CATALOG else "none"
         state["sprite_fx"] = clean_fx
-        canvas.set_sprite_fx(clean_fx, state["sprite_fx_speed"])
+        _fx_p = resolve_engine_params("fx", clean_fx, state.get("fx_params"))
+        canvas.set_sprite_fx(
+            clean_fx,
+            float(_fx_p.get("speed", state["sprite_fx_speed"]) or state["sprite_fx_speed"]),
+            float(_fx_p.get("intensity", 1.0) or 1.0),
+        )
         prev_sync = state["syncing_ui"]
         state["syncing_ui"] = True
         try:
@@ -5802,6 +5886,7 @@ def run_companion_app(
         clean = style_id if style_id in MOTION_STYLES else "smooth"
         state["motion_style"] = clean
         canvas.set_motion_style(clean)
+        canvas.configure_motion_engine(resolve_engine_params("motion", clean, state.get("motion_params")))
         if persist:
             _save_voice_decor()
         status_lbl.set_text(f"Motion style: {MOTION_STYLES.get(clean, clean)}")
@@ -6641,6 +6726,285 @@ def run_companion_app(
         dlg.connect("response", lambda d, r: d.destroy() if r != Gtk.ResponseType.HELP else None)
         dlg.show_all()
 
+    def _build_schema_grid(category, engine_id, values_dict, on_change):
+        schema = get_engine_settings_schema(category, engine_id)
+        grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+        grid.set_border_width(10)
+        desc_txt = schema.get("description") or ""
+        row_idx = 0
+        if desc_txt:
+            desc_lbl = Gtk.Label(label=desc_txt, xalign=0.0)
+            desc_lbl.set_line_wrap(True)
+            grid.attach(desc_lbl, 0, row_idx, 2, 1)
+            row_idx += 1
+        fields = schema.get("fields") or []
+        if not fields:
+            none_lbl = Gtk.Label(label="No extra parameters for this engine yet.", xalign=0.0)
+            grid.attach(none_lbl, 0, row_idx, 2, 1)
+            return grid
+        resolved = resolve_engine_params(category, engine_id, {engine_id: dict(values_dict or {})})
+        for field in fields:
+            key = str(field["key"])
+            lbl_txt = str(field.get("label") or key)
+            kind = str(field.get("kind") or "text")
+            val = resolved.get(key, field.get("default"))
+            tip = str(field.get("tooltip") or "")
+
+            def _emit(new_val, k=key):
+                values_dict[k] = new_val
+                if callable(on_change):
+                    on_change(k, new_val)
+
+            if kind == "bool":
+                w = Gtk.CheckButton(label=lbl_txt)
+                w.set_active(bool(val))
+                if tip:
+                    w.set_tooltip_text(tip)
+                w.connect("toggled", lambda btn, _cb=_emit: _cb(bool(btn.get_active())))
+                grid.attach(w, 0, row_idx, 2, 1)
+            elif kind == "choice":
+                w = Gtk.ComboBoxText()
+                for cid, clbl in field.get("choices") or ():
+                    w.append(str(cid), str(clbl))
+                w.set_active_id(str(val))
+                if tip:
+                    w.set_tooltip_text(tip)
+                w.connect("changed", lambda cmb, _cb=_emit: _cb(cmb.get_active_id() or ""))
+                grid.attach(Gtk.Label(label=f"{lbl_txt}:", xalign=1.0), 0, row_idx, 1, 1)
+                grid.attach(w, 1, row_idx, 1, 1)
+            elif kind == "float":
+                lo = float(field.get("min", 0.0))
+                hi = float(field.get("max", 2.0))
+                step = float(field.get("step", 0.05))
+                w = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+                w.set_hexpand(True)
+                w.set_digits(2)
+                w.set_value(max(lo, min(hi, float(val or 0.0))))
+                if tip:
+                    w.set_tooltip_text(tip)
+                w.connect("value-changed", lambda sc, _cb=_emit: _cb(round(float(sc.get_value()), 3)))
+                grid.attach(Gtk.Label(label=f"{lbl_txt}:", xalign=1.0), 0, row_idx, 1, 1)
+                grid.attach(w, 1, row_idx, 1, 1)
+            elif kind == "int":
+                lo = int(field.get("min", 0))
+                hi = int(field.get("max", 100))
+                step = max(1, int(field.get("step", 1)))
+                w = Gtk.SpinButton.new_with_range(lo, hi, step)
+                w.set_value(max(lo, min(hi, int(val or 0))))
+                if tip:
+                    w.set_tooltip_text(tip)
+                w.connect("value-changed", lambda sp, _cb=_emit: _cb(int(sp.get_value())))
+                grid.attach(Gtk.Label(label=f"{lbl_txt}:", xalign=1.0), 0, row_idx, 1, 1)
+                grid.attach(w, 1, row_idx, 1, 1)
+            else:
+                w = Gtk.Entry()
+                w.set_hexpand(True)
+                w.set_text(str(val or ""))
+                if tip:
+                    w.set_tooltip_text(tip)
+                w.connect("changed", lambda en, _cb=_emit: _cb(en.get_text()))
+                grid.attach(Gtk.Label(label=f"{lbl_txt}:", xalign=1.0), 0, row_idx, 1, 1)
+                grid.attach(w, 1, row_idx, 1, 1)
+            row_idx += 1
+        return grid
+
+    def _open_fx_motion_opts_dialog(_btn=None):
+        dlg = Gtk.Dialog(
+            title=f"FX & Motion Settings — {get_profile(state['app_id'])['mascot_name']}",
+            transient_for=chat_win,
+            flags=0,
+        )
+        dlg.set_default_size(520, 420)
+        dlg.add_button("Trigger 3D Paper Flip", 2)
+        dlg.add_button("Save & Close", Gtk.ResponseType.OK)
+        area = dlg.get_content_area()
+        area.set_border_width(10)
+        area.set_spacing(8)
+        nb = Gtk.Notebook()
+
+        fx_map = {k: dict(v) for k, v in (state.get("fx_params") or {}).items() if isinstance(v, dict)}
+        mot_map = {k: dict(v) for k, v in (state.get("motion_params") or {}).items() if isinstance(v, dict)}
+
+        # Tab 1: Sprite FX
+        fx_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        fx_page.set_border_width(8)
+        fx_sel = Gtk.ComboBoxText()
+        for fid, flbl in SPRITE_FX_CATALOG.items():
+            fx_sel.append(fid, flbl)
+        fx_sel.set_active_id(str(state.get("sprite_fx") or "none"))
+        fx_page.pack_start(fx_sel, False, False, 0)
+        fx_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        fx_page.pack_start(fx_slot, True, True, 0)
+
+        def _rebuild_fx_slot():
+            for ch in list(fx_slot.get_children()):
+                fx_slot.remove(ch)
+            fid = fx_sel.get_active_id() or "none"
+            bucket = fx_map.setdefault(fid, resolve_engine_params("fx", fid, fx_map))
+
+            def _apply_fx_live(_k=None, _v=None):
+                state["sprite_fx"] = fid
+                state["fx_params"] = {k: dict(v) for k, v in fx_map.items()}
+                state["sprite_fx_speed"] = float(bucket.get("speed", state["sprite_fx_speed"]) or 1.0)
+                canvas.set_sprite_fx(fid, state["sprite_fx_speed"], float(bucket.get("intensity", 1.0) or 1.0))
+
+            fx_slot.pack_start(_build_schema_grid("fx", fid, bucket, _apply_fx_live), True, True, 0)
+            fx_slot.show_all()
+
+        fx_sel.connect("changed", lambda _c: (_rebuild_fx_slot(), _set_sprite_fx(fx_sel.get_active_id() or "none", persist=False)))
+        _rebuild_fx_slot()
+        nb.append_page(fx_page, Gtk.Label(label="Sprite FX"))
+
+        # Tab 2: Motion Engine
+        mot_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        mot_page.set_border_width(8)
+        mot_sel = Gtk.ComboBoxText()
+        for mid, mlbl in MOTION_STYLES.items():
+            mot_sel.append(mid, mlbl)
+        mot_sel.set_active_id(str(state.get("motion_style") or "smooth"))
+        mot_page.pack_start(mot_sel, False, False, 0)
+        mot_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        mot_page.pack_start(mot_slot, True, True, 0)
+
+        def _rebuild_mot_slot():
+            for ch in list(mot_slot.get_children()):
+                mot_slot.remove(ch)
+            mid = mot_sel.get_active_id() or "smooth"
+            bucket = mot_map.setdefault(mid, resolve_engine_params("motion", mid, mot_map))
+
+            def _apply_mot_live(_k=None, _v=None):
+                state["motion_style"] = mid
+                state["motion_params"] = {k: dict(v) for k, v in mot_map.items()}
+                canvas.configure_motion_engine(bucket)
+
+            mot_slot.pack_start(_build_schema_grid("motion", mid, bucket, _apply_mot_live), True, True, 0)
+            mot_slot.show_all()
+
+        mot_sel.connect("changed", lambda _c: (_set_motion_style(mot_sel.get_active_id() or "smooth", persist=False), _rebuild_mot_slot()))
+        _rebuild_mot_slot()
+        nb.append_page(mot_page, Gtk.Label(label="Motion Engine"))
+
+        area.pack_start(nb, True, True, 0)
+
+        def _on_fm_resp(d, resp_id):
+            if resp_id == 2:
+                canvas.trigger_paper_flip(1.0)
+                return
+            if resp_id == Gtk.ResponseType.OK:
+                state["fx_params"] = {k: dict(v) for k, v in fx_map.items()}
+                state["motion_params"] = {k: dict(v) for k, v in mot_map.items()}
+                fid = fx_sel.get_active_id() or "none"
+                mid = mot_sel.get_active_id() or "smooth"
+                fb = resolve_engine_params("fx", fid, state["fx_params"])
+                state["sprite_fx_speed"] = float(fb.get("speed", state["sprite_fx_speed"]) or 1.0)
+                _set_sprite_fx(fid, persist=False)
+                _set_motion_style(mid, persist=False)
+                _save_voice_decor()
+            d.destroy()
+
+        dlg.connect("response", _on_fm_resp)
+        dlg.show_all()
+
+    def _open_bridge_setup_dialog(app_id=None):
+        target_app = str(app_id or state["app_id"]).strip().lower()
+        info = inspect_bridge_setup(
+            target_app,
+            live_state=(state.get("app_states") or {}).get(target_app),
+        )
+        dlg = Gtk.Dialog(
+            title=f"Bridge Setup — {info['title']}",
+            transient_for=chat_win,
+            flags=0,
+        )
+        dlg.set_default_size(560, 390)
+        dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+        area = dlg.get_content_area()
+        area.set_border_width(12)
+        area.set_spacing(8)
+
+        status_line = Gtk.Label(xalign=0.0)
+        status_line.set_markup(f"<b>{GLib.markup_escape_text(info['title'])}</b>  —  status: <b>{info['status']}</b>")
+        area.pack_start(status_line, False, False, 0)
+        sum_lbl = Gtk.Label(label=info.get("summary") or "", xalign=0.0)
+        sum_lbl.set_line_wrap(True)
+        area.pack_start(sum_lbl, False, False, 0)
+
+        path_txt = info.get("manifest_path") or info.get("source_dir") or info.get("helper_url") or "(not found locally)"
+        path_entry = Gtk.Entry()
+        path_entry.set_editable(False)
+        path_entry.set_text(path_txt)
+        area.pack_start(path_entry, False, False, 0)
+
+        steps_buf = Gtk.TextBuffer()
+        steps_lines = [f"{i}. {s}" for i, s in enumerate(info.get("manual_steps") or (), start=1)]
+        steps_buf.set_text("\n".join(steps_lines) if steps_lines else "No manual steps needed.")
+        steps_view = Gtk.TextView(buffer=steps_buf)
+        steps_view.set_editable(False)
+        steps_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sc = Gtk.ScrolledWindow()
+        sc.set_vexpand(True)
+        sc.add(steps_view)
+        area.pack_start(sc, True, True, 0)
+
+        feedback_lbl = Gtk.Label(label="", xalign=0.0)
+        feedback_lbl.set_line_wrap(True)
+        area.pack_start(feedback_lbl, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        inst_btn = Gtk.Button(label="Auto-Install Bridge")
+        inst_btn.set_sensitive(bool(info.get("auto_installable")))
+        open_btn = Gtk.Button(label="Open Folder")
+        open_btn.set_sensitive(bool(info.get("source_dir")))
+        copy_btn = Gtk.Button(label="Copy Setup URL / Path")
+        check_btn = Gtk.Button(label="Test Status")
+        ask_btn = Gtk.Button(label="Ask Companion / Kami")
+
+        def _do_inst(_b):
+            ok, msg = run_auto_bridge_install(target_app)
+            feedback_lbl.set_text(("OK: " if ok else "") + msg)
+            _refresh_extensions_list()
+
+        def _do_open(_b):
+            src = info.get("source_dir")
+            if src:
+                try:
+                    subprocess.Popen(["xdg-open", src])
+                except Exception as exc:
+                    feedback_lbl.set_text(f"Could not open folder: {exc}")
+
+        def _do_copy(_b):
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            to_copy = info.get("helper_url") or path_txt
+            clip.set_text(to_copy, -1)
+            feedback_lbl.set_text(f"Copied: {to_copy}")
+
+        def _do_check(_b):
+            fresh = inspect_bridge_setup(
+                target_app,
+                live_state=(state.get("app_states") or {}).get(target_app),
+            )
+            status_line.set_markup(
+                f"<b>{GLib.markup_escape_text(fresh['title'])}</b>  —  status: <b>{fresh['status']}</b>"
+            )
+            feedback_lbl.set_text(f"Checked live state: status={fresh['status']}")
+
+        def _do_ask(_b):
+            prompt = build_bridge_guidance_prompt(info)
+            dlg.destroy()
+            chat_win.show_all()
+            _run_llm_turn(prompt, escalate=False, use_snapshot=False)
+
+        inst_btn.connect("clicked", _do_inst)
+        open_btn.connect("clicked", _do_open)
+        copy_btn.connect("clicked", _do_copy)
+        check_btn.connect("clicked", _do_check)
+        ask_btn.connect("clicked", _do_ask)
+        for b in (inst_btn, open_btn, copy_btn, check_btn, ask_btn):
+            btn_row.pack_start(b, False, False, 0)
+        area.pack_start(btn_row, False, False, 0)
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.show_all()
+
     def _open_voice_opts_dialog(_btn=None):
         dlg = Gtk.Dialog(
             title=f"Sound Settings — {get_profile(state['app_id'])['mascot_name']}",
@@ -6692,6 +7056,91 @@ def run_companion_app(
         box.pack_start(top_grid, False, False, 0)
 
         nb = Gtk.Notebook()
+        vparams_draft = {k: dict(v) for k, v in (state.get("voice_params") or {}).items() if isinstance(v, dict)}
+        eng_tab_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        eng_tab_box.set_border_width(8)
+        eng_status_lbl = Gtk.Label(label="", xalign=0.0)
+        eng_status_lbl.set_line_wrap(True)
+
+        def _rebuild_voice_engine_tab():
+            for ch in list(eng_tab_box.get_children()):
+                eng_tab_box.remove(ch)
+            cur_vm = vm_combo.get_active_id() or "auto"
+            bucket = vparams_draft.setdefault(cur_vm, resolve_engine_params("voice", cur_vm, vparams_draft))
+            eng_tab_box.pack_start(
+                _build_schema_grid("voice", cur_vm, bucket, None),
+                False,
+                False,
+                0,
+            )
+            if cur_vm == "dandy":
+                d_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                rb_btn = Gtk.Button(label="Rebuild Dandy Bank Now")
+                op_btn = Gtk.Button(label="Open Bank Folder")
+
+                def _rb_click(_b):
+                    rb_btn.set_sensitive(False)
+                    eng_status_lbl.set_text("Building Dandy WAV bank...")
+                    raw_cf = str(bucket.get("custom_fillers") or "")
+                    raw_ce = str(bucket.get("custom_endings") or "")
+                    cf = [x.strip() for x in raw_cf.split(",") if x.strip()] or None
+                    ce = [x.strip() for x in raw_ce.split(",") if x.strip()] or None
+                    src_m = str(bucket.get("source") or "auto")
+                    ak = get_api_key(cfg, "gemini") or ""
+                    t_voice = tts_voice_combo.get_child().get_text().strip() or "Kore"
+                    t_model = tts_model_combo.get_active_id() or GEMINI_TTS_MODELS[0]
+                    app_here = state["app_id"]
+
+                    def _w():
+                        try:
+                            fn = make_gemini_dandy_tts_fn(ak, t_voice, t_model) if (src_m == "gemini_tts" and ak) else None
+                            clips = build_dandy_wav_bank(
+                                app_here,
+                                overwrite=True,
+                                source=src_m,
+                                custom_fillers=cf,
+                                custom_endings=ce,
+                                tts_fn=fn,
+                                api_key=ak,
+                                tts_voice=t_voice,
+                                tts_model=t_model,
+                            )
+                            note = f"Rebuilt {len(clips)} Dandy clips ({src_m}) in {dandy_bank_dir(app_here)}."
+                        except Exception as exc:
+                            note = f"Rebuild failed: {exc}"
+                        GLib.idle_add(lambda: (rb_btn.set_sensitive(True), eng_status_lbl.set_text(note), False)[-1])
+
+                    threading.Thread(target=_w, daemon=True).start()
+
+                def _op_click(_b):
+                    folder = dandy_bank_dir(state["app_id"])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    subprocess.Popen(["xdg-open", str(folder)])
+
+                rb_btn.connect("clicked", _rb_click)
+                op_btn.connect("clicked", _op_click)
+                d_row.pack_start(rb_btn, False, False, 0)
+                d_row.pack_start(op_btn, False, False, 0)
+                eng_tab_box.pack_start(d_row, False, False, 0)
+            elif cur_vm == "music_snippets":
+                m_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                op_sn = Gtk.Button(label="Open Snippets Folder")
+                tst_sn = Gtk.Button(label="Test Riff Now")
+
+                def _op_sn(_b):
+                    sdir = ensure_room(state["app_id"])["room_dir"] / "sounds" / "snippets"
+                    sdir.mkdir(parents=True, exist_ok=True)
+                    subprocess.Popen(["xdg-open", str(sdir)])
+
+                op_sn.connect("clicked", _op_sn)
+                tst_sn.connect("clicked", lambda _b: (_commit_voice_opts() and _on_test_voice(None)))
+                m_row.pack_start(op_sn, False, False, 0)
+                m_row.pack_start(tst_sn, False, False, 0)
+                eng_tab_box.pack_start(m_row, False, False, 0)
+            eng_tab_box.pack_start(eng_status_lbl, False, False, 0)
+            eng_tab_box.show_all()
+
+        nb.append_page(eng_tab_box, Gtk.Label(label="Engine Settings"))
 
         # --- Tab 1: GibberLink ---
         gl_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
@@ -6990,21 +7439,35 @@ def run_companion_app(
 
         # Select tab matching active voice mode
         tab_map = {
-            "gibberlink": 0,
-            "utau": 1,
-            "bytebeat": 2,
-            "tracker_mod": 3,
-            "animalese": 4,
-            "gemini_tts": 4,
+            "gibberlink": 1,
+            "utau": 2,
+            "bytebeat": 3,
+            "tracker_mod": 4,
+            "animalese": 5,
+            "gemini_tts": 5,
+            "dandy": 0,
+            "music_snippets": 0,
+            "animalese_js": 0,
+            "samuel": 0,
+            "wavetable": 0,
+            "microchop": 0,
+            "synth": 0,
         }
+        vm_combo.connect("changed", lambda _c: _rebuild_voice_engine_tab())
+        _rebuild_voice_engine_tab()
         box.pack_start(nb, True, True, 0)
 
         def _commit_voice_opts():
             if not _validate_bb_live():
-                nb.set_current_page(2)
+                nb.set_current_page(3)
                 return False
             chosen_vm = vm_combo.get_active_id() or "auto"
             state["voice_mode"] = chosen_vm
+            state["voice_params"] = {k: dict(v) for k, v in vparams_draft.items()}
+            ms_p = state["voice_params"].get("music_snippets")
+            if isinstance(ms_p, dict) and ms_p.get("music_genre"):
+                state["music_genre"] = str(ms_p["music_genre"])
+                music_genre_combo.set_active_id(state["music_genre"])
             state["voice_pitch"] = round(float(pitch_scale.get_value()), 2)
             state["voice_speed"] = round(float(speed_scale.get_value()), 2)
             state["voice_stride"] = max(1, min(4, int(s_stride_spin.get_value())))
@@ -7431,6 +7894,8 @@ def run_companion_app(
         threading.Thread(target=_dandy_worker, daemon=True).start()
 
     build_dandy_btn.connect("clicked", _on_build_dandy_bank)
+    fx_motion_opts_btn.connect("clicked", _open_fx_motion_opts_dialog)
+    bridge_setup_btn.connect("clicked", lambda _b: _open_bridge_setup_dialog(state["app_id"]))
 
     def _on_save_emg(_b=None):
         s_it, e_it = emg_buf.get_bounds()

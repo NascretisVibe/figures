@@ -92,6 +92,9 @@ DEFAULT_DECOR = {
     "xeyes_gaze_enabled": False,
     "xeyes_context_digest": False,
     "music_genre": "auto",
+    "voice_params": {},
+    "fx_params": {},
+    "motion_params": {},
 }
 
 ROOM_DECOR_OVERRIDES = {
