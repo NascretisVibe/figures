@@ -337,6 +337,41 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 "required": ["action"],
             },
         },
+        {
+            "name": "companion_studio",
+            "description": (
+                "Full access to Figures' Companion Studio & Manager: list companions, hand-craft new placeholder/spriteless "
+                "companions (with optional custom sprite_engine.py, mini_app.json, interactions.json), read/write editable "
+                "companion files, validate JSON & custom engines, and set display_mode/accessory_id."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "'list', 'create', 'read_file', 'write_file', 'validate', or 'set_appearance'.",
+                    },
+                    "app_id": {"type": "STRING", "description": "Target companion ID."},
+                    "mascot_name": {"type": "STRING", "description": "Mascot name (for 'create')."},
+                    "display_name": {"type": "STRING", "description": "Display label (for 'create')."},
+                    "filename": {
+                        "type": "STRING",
+                        "description": "One of pack.json, character.json, rig.json, mini_app.json, interactions.json, sprite_engine.py, room_decor.json.",
+                    },
+                    "content": {"type": "STRING", "description": "File content (for 'write_file')."},
+                    "display_mode": {"type": "STRING", "description": "'auto', 'placeholder', or 'spriteless'."},
+                    "accessory_id": {"type": "STRING", "description": "Hat/mask ID (e.g. 'hardhat', 'headphones', 'visor', 'code_glasses', 'fox_mask', or '')."},
+                    "motion_style": {"type": "STRING", "description": "Motion style ID (e.g. 'smooth', 'puppet_25d', 'wasu_puppet')."},
+                    "include_custom_engine": {"type": "BOOLEAN", "description": "Generate starter sprite_engine.py on 'create'."},
+                    "process_patterns": {
+                        "type": "ARRAY",
+                        "items": {"type": "STRING"},
+                        "description": "Executable patterns for auto-linking (for 'create').",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
     ]
     return read_tools + write_tools
 
@@ -727,6 +762,65 @@ def execute_agent_tool(
                 p = _save_med(target_app, txt, rooms_dir=rooms_dir)
                 return {"ok": True, "scope": "room", "path": str(p)}
             return {"ok": False, "error": f"Unknown manage_threads action: {action!r}"}
+
+        if tname == "companion_studio":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "companion_studio is disabled in cachyos read-only mode."}
+            from .rooms import load_room_decor, save_room_decor
+            from .studio import (
+                create_handcrafted_companion,
+                list_managed_companions,
+                load_companion_file,
+                save_companion_file,
+                validate_companion,
+            )
+
+            action = str(a.get("action") or "").strip().lower()
+            target_app = sanitize_room_id(str(a.get("app_id") or clean_app))
+            if action == "list":
+                return {"ok": True, "companions": list_managed_companions(rooms_dir=rooms_dir)}
+            if action == "create":
+                return create_handcrafted_companion(
+                    app_id=target_app,
+                    mascot_name=str(a.get("mascot_name") or target_app.replace("_", " ").title()),
+                    display_name=str(a.get("display_name") or ""),
+                    process_patterns=list(a.get("process_patterns") or ()),
+                    display_mode=str(a.get("display_mode") or "placeholder"),
+                    accessory_id=str(a.get("accessory_id") or ""),
+                    motion_style=str(a.get("motion_style") or "smooth"),
+                    include_custom_engine=bool(a.get("include_custom_engine", False)),
+                    rooms_dir=rooms_dir,
+                )
+            if action == "read_file":
+                return load_companion_file(target_app, str(a.get("filename") or ""), rooms_dir=rooms_dir)
+            if action == "write_file":
+                return save_companion_file(
+                    target_app,
+                    str(a.get("filename") or ""),
+                    str(a.get("content") or ""),
+                    rooms_dir=rooms_dir,
+                )
+            if action == "validate":
+                return validate_companion(target_app, rooms_dir=rooms_dir)
+            if action == "set_appearance":
+                decor = load_room_decor(target_app, rooms_dir=rooms_dir)
+                if a.get("display_mode") is not None:
+                    dmode = str(a.get("display_mode") or "auto").strip().lower()
+                    if dmode in ("auto", "placeholder", "spriteless"):
+                        decor["display_mode"] = dmode
+                if a.get("accessory_id") is not None:
+                    decor["accessory_id"] = str(a.get("accessory_id") or "").strip().lower()
+                if a.get("motion_style"):
+                    decor["motion_style"] = str(a.get("motion_style") or "smooth").strip().lower()
+                save_room_decor(target_app, decor, rooms_dir=rooms_dir)
+                return {
+                    "ok": True,
+                    "app_id": target_app,
+                    "display_mode": decor["display_mode"],
+                    "accessory_id": decor["accessory_id"],
+                    "motion_style": decor["motion_style"],
+                }
+            return {"ok": False, "error": f"Unknown companion_studio action: {action!r}"}
 
         if tname == "run_shell":
             cmd = str(a.get("command") or "")

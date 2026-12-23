@@ -896,14 +896,14 @@ APP_PROFILES = {
 }
 
 
-def list_profile_ids(include_external=True, packs_dir=None):
-    """Return ordered list of built-in (and optionally installed external pack) companion IDs."""
-    ids = list(APP_PROFILES.keys())
+def list_profile_ids(include_external=True, packs_dir=None, base_only=False):
+    """Return ordered list of built-in (or core Kami-only when base_only=True) plus optional external pack IDs."""
+    ids = ["pepako_puppet"] if base_only else list(APP_PROFILES.keys())
     if include_external:
         from .pack_manager import discover_external_packs
 
         for ext_id in discover_external_packs(packs_dir=packs_dir):
-            if ext_id not in APP_PROFILES:
+            if ext_id not in ids:
                 ids.append(ext_id)
     return ids
 

@@ -4,6 +4,22 @@
   "default_engine": "puppet_25d",
   "quick_actions": [
     {
+      "id": "companion_studio",
+      "label": "Companion Studio",
+      "kind": "open_dialog",
+      "payload": {
+        "dialog": "companion_studio"
+      }
+    },
+    {
+      "id": "maker_roadmap",
+      "label": "Maker Roadmap",
+      "kind": "open_dialog",
+      "payload": {
+        "dialog": "practice"
+      }
+    },
+    {
       "id": "kami_hub",
       "label": "Kami Inbox & Memory",
       "kind": "open_dialog",
@@ -17,14 +33,6 @@
       "kind": "interaction",
       "payload": {
         "interaction_id": "kami_paper_fold"
-      }
-    },
-    {
-      "id": "arch_map",
-      "label": "Architecture Map",
-      "kind": "prompt",
-      "payload": {
-        "text": "Summarize the safe extension points in ARCHITECTURE_MAP.md for adding a new modular mini-app companion and custom sprite engine."
       }
     },
     {

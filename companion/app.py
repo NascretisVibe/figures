@@ -17,6 +17,8 @@ if str(_SHARED_DIR) not in sys.path:
 
 from ai_lab.config import get_api_key, get_key_source, load_config, save_config  # noqa: E402
 from ai_lab.pngtuber import (  # noqa: E402
+    ACCESSORY_CATALOG,
+    DISPLAY_MODES,
     MOTION_STYLES,
     SPRITE_FX_CATALOG,
     STAGE_FRAMES,
@@ -69,6 +71,15 @@ from .pack_manager import (  # noqa: E402
     install_remote_pack,
     load_clean_release_defaults,
     uninstall_external_pack,
+)
+from .studio import (  # noqa: E402
+    EDITABLE_FILES as STUDIO_EDITABLE_FILES,
+    create_handcrafted_companion,
+    list_managed_companions,
+    load_companion_file,
+    save_companion_file,
+    set_companion_enabled,
+    validate_companion,
 )
 from .fonts import resolve_bubble_font, sync_companion_fonts  # noqa: E402
 from .heuristics import HeuristicEngine  # noqa: E402
@@ -229,6 +240,8 @@ def run_companion_app(
     show_mascot=True,
     show_chat=True,
     character_dir=None,
+    base_only=False,
+    sandbox_dir=None,
 ):
     """Launch the GTK3 Companion chat window, PNGTuber overlay, and IPC server."""
     import gi
@@ -244,13 +257,35 @@ def run_companion_app(
     except Exception:
         pass
 
+    sb_root = None
+    if sandbox_dir:
+        sb_root = Path(sandbox_dir).expanduser().resolve()
+        sb_rooms = sb_root / "rooms"
+        sb_packs = sb_root / "packs"
+        sb_rooms.mkdir(parents=True, exist_ok=True)
+        sb_packs.mkdir(parents=True, exist_ok=True)
+        from . import decor as _decor_mod, pack_manager as _pm_mod, practice as _prac_mod, rooms as _rooms_mod, studio as _studio_mod
+
+        _rooms_mod.DEFAULT_ROOMS_DIR = sb_rooms
+        _pm_mod.DEFAULT_PACKS_DIR = sb_packs
+        _decor_mod.DEFAULT_ROOMS_DIR = sb_rooms
+        _prac_mod.DEFAULT_ROOMS_DIR = sb_rooms
+        _studio_mod.DEFAULT_ROOMS_DIR = sb_rooms
+        _studio_mod.DEFAULT_PACKS_DIR = sb_packs
+
     cfg = load_config()
     ipc_port = int(port if port is not None else cfg.get("companion_port", 18421))
 
     if initial_app is None:
-        initial_app = get_default_app_id(cfg=cfg)
+        initial_app = "pepako_puppet" if base_only else get_default_app_id(cfg=cfg)
     profile = get_profile(initial_app)
     initial_room = ensure_room(profile["app_id"])
+    if base_only and not (initial_room["room_dir"] / "room_decor.json").is_file():
+        seed_d = load_room_decor("pepako_puppet")
+        seed_d["stage_frame"] = "desk"
+        seed_d["voice_mode"] = "auto"
+        seed_d["motion_style"] = "smooth"
+        save_room_decor("pepako_puppet", seed_d)
     saved_mode = get_mode(cfg.get("companion_mode") or "auto")["mode_id"]
     initial_decor = load_room_decor(profile["app_id"])
     initial_priv = load_room_privacy(profile["app_id"])
@@ -350,6 +385,10 @@ def run_companion_app(
         "sprite_fx_speed": float(initial_decor.get("sprite_fx_speed", 1.0) or 1.0),
         "stage_frame": str(initial_decor.get("stage_frame") or "none"),
         "motion_style": str(initial_decor.get("motion_style") or "smooth"),
+        "display_mode": str(initial_decor.get("display_mode") or "auto"),
+        "accessory_id": str(initial_decor.get("accessory_id") or ""),
+        "base_only": bool(base_only),
+        "sandbox_dir": str(sb_root) if sb_root is not None else "",
         "tts_req_seq": 0,
         "app_states": {},
         "snapshots": {},
@@ -560,11 +599,14 @@ def run_companion_app(
         state["syncing_ui"] = True
         try:
             app_combo.remove_all()
-            for pid in list_profile_ids():
-                prof = get_profile(pid)
-                suffix = "" if prof["character_dir"] else " (text-only)"
-                app_combo.append(pid, f"{prof['display_name']} — {prof['mascot_name']}{suffix}")
+            disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
             target = select_id or state.get("app_id") or profile["app_id"]
+            for pid in list_profile_ids(base_only=bool(state.get("base_only"))):
+                if pid != "pepako_puppet" and pid != target and pid in disabled_set:
+                    continue
+                prof = get_profile(pid)
+                suffix = "" if prof["character_dir"] else " (placeholder)"
+                app_combo.append(pid, f"{prof['display_name']} — {prof['mascot_name']}{suffix}")
             app_combo.set_active_id(target)
         finally:
             state["syncing_ui"] = prev_sync
@@ -1556,6 +1598,8 @@ def run_companion_app(
         decor["sprite_fx_speed"] = float(state.get("sprite_fx_speed", 1.0) or 1.0)
         decor["stage_frame"] = str(state.get("stage_frame") or "none")
         decor["motion_style"] = str(state.get("motion_style") or "smooth")
+        decor["display_mode"] = str(state.get("display_mode") or "auto")
+        decor["accessory_id"] = str(state.get("accessory_id") or "")
         decor["charms"] = list(decor_stage.pinned_charms)
         decor["furniture"] = list(decor_stage.pinned_furniture)
         decor["orbiting_helpers"] = list(decor_stage.pinned_agents)
@@ -1698,6 +1742,21 @@ def run_companion_app(
             desired_motion = decl_id if decl_id in MOTION_STYLES else "smooth"
         state["motion_style"] = desired_motion
         canvas.set_motion_style(desired_motion)
+        dmode = str(decor.get("display_mode") or "auto").strip().lower()
+        if dmode not in DISPLAY_MODES:
+            dmode = "auto"
+        state["display_mode"] = dmode
+        acc_id = str(decor.get("accessory_id") or "").strip().lower()
+        if acc_id not in ACCESSORY_CATALOG:
+            acc_id = ""
+        state["accessory_id"] = acc_id
+        _prof_here = get_profile(app_id)
+        _badge_lbl = (
+            app_id.upper()[:10]
+            if (app_id != "pepako_puppet" and (_prof_here.get("character_dir") is None or dmode == "placeholder"))
+            else ""
+        )
+        canvas.set_accessory(acc_id, badge_label=_badge_lbl)
         roam_en = bool(decor.get("roam_enabled", False))
         state["roam_enabled"] = roam_en
         roamer.set_enabled(roam_en)
@@ -1863,6 +1922,8 @@ def run_companion_app(
                 _open_practice_dialog()
             elif dlg_name == "forge":
                 _open_forge_packs_dialog()
+            elif dlg_name == "companion_studio":
+                _open_companion_studio_dialog()
 
     def _refresh_mini_app_bar():
         for child in list(mini_app_bar.get_children()):
@@ -2316,10 +2377,10 @@ def run_companion_app(
             _refresh_debug_inspector()
 
     def _refresh_mascot_visibility():
-        prof = get_profile(state["app_id"])
-        has_sprites = prof.get("character_dir") is not None
-        mascot_check.set_sensitive(has_sprites)
-        if has_sprites and state["show_mascot"] and not state["walked_out"]:
+        dmode = str(state.get("display_mode") or "auto").strip().lower()
+        is_spriteless = dmode == "spriteless"
+        mascot_check.set_sensitive(not is_spriteless)
+        if not is_spriteless and state["show_mascot"] and not state["walked_out"]:
             mascot_win.show_all()
             if state["show_quick_input"]:
                 _show_widget_tree(quick_box)
@@ -2577,6 +2638,8 @@ def run_companion_app(
                     _open_practice_dialog()
                 elif dn == "forge":
                     _open_forge_packs_dialog()
+                elif dn == "companion_studio":
+                    _open_companion_studio_dialog()
                 note = f"Opened {dn}"
             elif atype == "submit_request":
                 req = submit_companion_request(
@@ -4781,33 +4844,32 @@ def run_companion_app(
 
     def _build_mascot_menu():
         menu = Gtk.Menu()
+
+        # 1. Chat toggle
         m_chat = Gtk.MenuItem(
             label="Hide Chat Window" if chat_win.get_visible() else "Show Chat Window"
         )
         m_chat.connect("activate", _toggle_chat)
         menu.append(m_chat)
 
+        # 2. Contextual App Tools (only for active app when applicable)
         if state["app_id"].startswith("antigravity"):
             agy_sub = Gtk.Menu()
-            a_q = Gtk.MenuItem(label="Check Quota (agy usage)")
-            a_q.connect("activate", _on_check_agy_quota)
-            a_p = Gtk.MenuItem(label="Check Enabled Plugins")
-            a_p.connect("activate", _on_check_agy_plugins)
-            a_m = Gtk.MenuItem(label="Manage Plugin (Install/Toggle)...")
-            a_m.connect("activate", _on_manage_agy_plugin)
-            a_t = Gtk.MenuItem(label="List Installed UI Themes")
-            a_t.connect("activate", _on_list_agy_themes)
-            a_mt = Gtk.MenuItem(label="Make UI Theme Plugin...")
-            a_mt.connect("activate", _on_make_agy_theme)
-            a_r = Gtk.MenuItem(label="Rephrase Prompt for Antigravity...")
-            a_r.connect("activate", _on_rephrase_for_agy)
-            for _ai in (a_q, a_p, a_m, a_t, a_mt, a_r):
-                agy_sub.append(_ai)
+            for alabel, acb in (
+                ("Check Quota (agy usage)", _on_check_agy_quota),
+                ("Check Enabled Plugins", _on_check_agy_plugins),
+                ("Manage Plugin (Install/Toggle)...", _on_manage_agy_plugin),
+                ("List Installed UI Themes", _on_list_agy_themes),
+                ("Make UI Theme Plugin...", _on_make_agy_theme),
+                ("Rephrase Prompt for Antigravity...", _on_rephrase_for_agy),
+            ):
+                ai = Gtk.MenuItem(label=alabel)
+                ai.connect("activate", acb)
+                agy_sub.append(ai)
             m_agy = Gtk.MenuItem(label="Antigravity Tools")
             m_agy.set_submenu(agy_sub)
             menu.append(m_agy)
-
-        if state["app_id"] == "cachyos":
+        elif state["app_id"] == "cachyos":
             c_sub = Gtk.Menu()
             for clabel, ccb in (
                 ("Sys Info (OS / Kernel / RAM)", _on_cachy_sys),
@@ -4822,8 +4884,7 @@ def run_companion_app(
             m_cachy = Gtk.MenuItem(label="CachyOS System Tools")
             m_cachy.set_submenu(c_sub)
             menu.append(m_cachy)
-
-        if state["app_id"].startswith("kde_"):
+        elif state["app_id"].startswith("kde_"):
             kde_sub = Gtk.Menu()
             for klabel, kcb in (
                 ("List Kameleon Profiles", _on_kde_list_profiles),
@@ -4843,104 +4904,65 @@ def run_companion_app(
 
         menu.append(Gtk.SeparatorMenuItem())
 
-        featured = [
-            ("gimp", "Switch to Wilber (GIMP)"),
-            ("krita", "Switch to Kiki (Krita)"),
-            ("kde_kori", "Switch to Kori (KDE Kompanion)"),
-            ("antigravity_tan", "Switch to Antigravity-tan (Fairy)"),
-            ("antigravity", "Switch to Neon-tan (Antigravity)"),
+        # 3. Companions submenu (Kami at top + enabled list + Studio/Forge)
+        comp_sub = Gtk.Menu()
+        disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
+        visible_ids = list_profile_ids(base_only=bool(state.get("base_only")))
+        if "pepako_puppet" in visible_ids:
+            p_kami = get_profile("pepako_puppet")
+            dot = "● " if state["app_id"] == "pepako_puppet" else "   "
+            mi_k = Gtk.MenuItem(label=f"{dot}{p_kami['display_name']} — {p_kami['mascot_name']} (Core)")
+            mi_k.connect("activate", lambda _i: _switch_app("pepako_puppet", sync_combo=True))
+            comp_sub.append(mi_k)
+        other_ids = [
+            pid for pid in visible_ids
+            if pid != "pepako_puppet" and (pid == state["app_id"] or pid not in disabled_set)
         ]
-        for fid, flabel in featured:
-            prefix = "● " if state["app_id"] == fid else "   "
-            mi = Gtk.MenuItem(label=f"{prefix}{flabel}")
-            mi.connect("activate", lambda _i, target=fid: _switch_app(target, sync_combo=True))
-            menu.append(mi)
+        if other_ids:
+            comp_sub.append(Gtk.SeparatorMenuItem())
+            for pid in other_ids:
+                p_info = get_profile(pid)
+                prefix = "● " if state["app_id"] == pid else "   "
+                sub_i = Gtk.MenuItem(label=f"{prefix}{p_info['display_name']} — {p_info['mascot_name']}")
+                sub_i.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
+                comp_sub.append(sub_i)
+        comp_sub.append(Gtk.SeparatorMenuItem())
+        m_studio_q = Gtk.MenuItem(label="Companion Studio & Manager...")
+        m_studio_q.connect("activate", lambda _i: _open_companion_studio_dialog())
+        m_forge_q = Gtk.MenuItem(label="Companion Forge & Packs...")
+        m_forge_q.connect("activate", lambda _i: _open_forge_packs_dialog())
+        comp_sub.append(m_studio_q)
+        comp_sub.append(m_forge_q)
+        m_comps = Gtk.MenuItem(label="Companions")
+        m_comps.set_submenu(comp_sub)
+        menu.append(m_comps)
 
-        more_sub = Gtk.Menu()
-        for pid in list_profile_ids():
-            if pid in ("gimp", "krita", "kde_kori", "antigravity_tan", "antigravity"):
-                continue
-            p_info = get_profile(pid)
-            prefix = "● " if state["app_id"] == pid else "   "
-            sub_i = Gtk.MenuItem(label=f"{prefix}{p_info['display_name']} — {p_info['mascot_name']}")
-            sub_i.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
-            more_sub.append(sub_i)
-        m_more = Gtk.MenuItem(label="More Companions")
-        m_more.set_submenu(more_sub)
-        menu.append(m_more)
+        # 4. Appearance & Rig submenu
+        app_sub = Gtk.Menu()
+        dm_sub = Gtk.Menu()
+        cur_dm = str(state.get("display_mode") or "auto")
+        for dm_id, dm_label in DISPLAY_MODES.items():
+            dot = "● " if cur_dm == dm_id else "   "
+            di = Gtk.MenuItem(label=f"{dot}{dm_label}")
+            di.connect("activate", lambda _i, mid=dm_id: _set_display_mode(mid))
+            dm_sub.append(di)
+        m_dm = Gtk.MenuItem(label="Display Mode")
+        m_dm.set_submenu(dm_sub)
+        app_sub.append(m_dm)
 
-        mode_sub = Gtk.Menu()
-        for mid in list_mode_ids():
-            prefix = "● " if state["mode_id"] == mid else "   "
-            mi = Gtk.MenuItem(label=f"{prefix}{COMPANION_MODES[mid]['label']}")
-            mi.connect(
-                "activate",
-                lambda _i, m=mid: (
-                    state.__setitem__("mode_id", m),
-                    mode_combo.set_active_id(m),
-                ),
-            )
-            mode_sub.append(mi)
-        m_tone = Gtk.MenuItem(label="Tone Mode")
-        m_tone.set_submenu(mode_sub)
-        menu.append(m_tone)
+        acc_sub = Gtk.Menu()
+        cur_acc = str(state.get("accessory_id") or "")
+        for acc_id, acc_label in ACCESSORY_CATALOG.items():
+            dot = "● " if cur_acc == acc_id else "   "
+            aci = Gtk.MenuItem(label=f"{dot}{acc_label}")
+            aci.connect("activate", lambda _i, aid=acc_id: _set_accessory(aid))
+            acc_sub.append(aci)
+        m_acc = Gtk.MenuItem(label="Hats & Masks")
+        m_acc.set_submenu(acc_sub)
+        app_sub.append(m_acc)
 
-        voice_sub = Gtk.Menu()
-        for vm in VOICE_MODES:
-            prefix = "● " if state["voice_mode"] == vm else "   "
-            vi = Gtk.MenuItem(label=f"{prefix}{VOICE_MODE_LABELS.get(vm, vm)}")
-            vi.connect("activate", lambda _i, mode_name=vm: _set_voice_mode(mode_name))
-            voice_sub.append(vi)
-        m_voice = Gtk.MenuItem(label="Voice Mode")
-        m_voice.set_submenu(voice_sub)
-        menu.append(m_voice)
-
-        m_snd_dlg = Gtk.MenuItem(label="Sound Settings...")
-        m_snd_dlg.connect("activate", lambda _i: _open_voice_opts_dialog())
-        menu.append(m_snd_dlg)
-
-        m_test_v = Gtk.MenuItem(label="Test Gibberish Voice")
-        m_test_v.connect("activate", _on_test_voice)
-        menu.append(m_test_v)
-        menu.append(Gtk.SeparatorMenuItem())
-
-        m_top = Gtk.MenuItem(label="Toggle Always on Top")
-        m_top.connect(
-            "activate",
-            lambda _i: (
-                state.__setitem__("always_on_top", not state["always_on_top"]),
-                mascot_win.set_keep_above(state["always_on_top"]),
-            ),
-        )
-        m_roam = Gtk.MenuItem(
-            label="Roam Around: On" if state["roam_enabled"] else "Roam Around: Off"
-        )
-        m_roam.connect("activate", lambda _i: _set_roam_enabled(not state["roam_enabled"]))
-        m_auto_link = Gtk.MenuItem(
-            label="Auto-Link Open Apps: On" if auto_link_check.get_active() else "Auto-Link Open Apps: Off"
-        )
-        m_auto_link.connect("activate", lambda _i: auto_link_check.set_active(not auto_link_check.get_active()))
-        m_bridge_ovr = Gtk.MenuItem(
-            label="Bridge Auto-Overrides: On" if bridge_override_check.get_active() else "Bridge Auto-Overrides: Off"
-        )
-        m_bridge_ovr.connect(
-            "activate",
-            lambda _i: bridge_override_check.set_active(not bridge_override_check.get_active()),
-        )
-        m_qbar = Gtk.MenuItem(
-            label="Hide Quick Input Bar" if state["show_quick_input"] else "Show Quick Input Bar"
-        )
-        m_qbar.connect(
-            "activate",
-            lambda _i: (
-                state.__setitem__("show_quick_input", not state["show_quick_input"]),
-                _refresh_mascot_visibility(),
-                mascot_win.resize(1, 1),
-            ),
-        )
         styles = list_character_styles(state["app_id"])
         if len(styles) > 1:
-            m_style = Gtk.MenuItem(label="Sprite Style")
             style_sub = Gtk.Menu()
             active_sid = str(state.get("sprite_style") or "")
             valid_sids = {s["id"] for s in styles}
@@ -4951,10 +4973,10 @@ def run_companion_app(
                 si = Gtk.MenuItem(label=f"{dot}{st['label']}")
                 si.connect("activate", lambda _i, sid=st["id"]: _set_sprite_style(sid))
                 style_sub.append(si)
+            m_style = Gtk.MenuItem(label="Sprite Style")
             m_style.set_submenu(style_sub)
-            menu.append(m_style)
+            app_sub.append(m_style)
 
-        m_fx = Gtk.MenuItem(label="Sprite FX")
         fx_sub = Gtk.Menu()
         cur_fx = str(state.get("sprite_fx") or "none")
         for fx_id, fx_label in SPRITE_FX_CATALOG.items():
@@ -4962,10 +4984,10 @@ def run_companion_app(
             fi = Gtk.MenuItem(label=f"{dot}{fx_label}")
             fi.connect("activate", lambda _i, fid=fx_id: _set_sprite_fx(fid))
             fx_sub.append(fi)
+        m_fx = Gtk.MenuItem(label="Sprite FX")
         m_fx.set_submenu(fx_sub)
-        menu.append(m_fx)
+        app_sub.append(m_fx)
 
-        m_stage = Gtk.MenuItem(label="Stage Frame")
         stage_sub = Gtk.Menu()
         cur_frame = str(state.get("stage_frame") or "none")
         for sf_id, sf_label in STAGE_FRAMES.items():
@@ -4973,10 +4995,10 @@ def run_companion_app(
             sfi = Gtk.MenuItem(label=f"{dot}{sf_label}")
             sfi.connect("activate", lambda _i, fid=sf_id: _set_stage_frame(fid))
             stage_sub.append(sfi)
+        m_stage = Gtk.MenuItem(label="Stage Frame")
         m_stage.set_submenu(stage_sub)
-        menu.append(m_stage)
+        app_sub.append(m_stage)
 
-        m_motion = Gtk.MenuItem(label="Motion Style")
         motion_sub = Gtk.Menu()
         cur_mot = str(state.get("motion_style") or "smooth")
         for ms_id, ms_label in MOTION_STYLES.items():
@@ -5011,28 +5033,11 @@ def run_companion_app(
 
         m_build_rig.connect("activate", _on_build_rig)
         motion_sub.append(m_build_rig)
+        m_motion = Gtk.MenuItem(label="Motion Style")
         m_motion.set_submenu(motion_sub)
-        menu.append(m_motion)
+        app_sub.append(m_motion)
 
-        m_ws = Gtk.MenuItem(
-            label="Switch to Clean UI Mode" if state.get("ui_mode") == "workshop" else "Switch to Workshop / Debug UI"
-        )
-        m_ws.connect(
-            "activate",
-            lambda _i: _apply_ui_mode("clean" if state.get("ui_mode") == "workshop" else "workshop"),
-        )
-        m_settings = Gtk.MenuItem(label="Memory, Models & Sensor Settings...")
-        m_settings.connect("activate", _open_settings_window)
-        m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
-        m_hub.connect("activate", lambda _i: _open_room_hub_dialog())
-        m_kami = Gtk.MenuItem(label="Kami Orchestrator & Inbox...")
-        m_kami.connect("activate", lambda _i: _open_kami_hub_dialog())
-        m_practice = Gtk.MenuItem(label="Practice & Roadmap...")
-        m_practice.connect("activate", lambda _i: _open_practice_dialog())
-        m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
-        m_decor.connect("activate", lambda _i: _open_decor_dialog())
-        m_forge = Gtk.MenuItem(label="Companion Forge & Packs...")
-        m_forge.connect("activate", lambda _i: _open_forge_packs_dialog())
+        app_sub.append(Gtk.SeparatorMenuItem())
         m_reload = Gtk.MenuItem(label="Reload Sprites")
         m_reload.connect(
             "activate",
@@ -5040,14 +5045,126 @@ def run_companion_app(
                 load_character_pack(state["pack"]["pack_dir"], auto_create_starter=False)
             ),
         )
+        app_sub.append(m_reload)
+        m_appearance = Gtk.MenuItem(label="Appearance & Rig")
+        m_appearance.set_submenu(app_sub)
+        menu.append(m_appearance)
+
+        # 5. Voice & Mode submenu
+        vm_sub = Gtk.Menu()
+        mode_sub = Gtk.Menu()
+        for mid in list_mode_ids():
+            prefix = "● " if state["mode_id"] == mid else "   "
+            mi = Gtk.MenuItem(label=f"{prefix}{COMPANION_MODES[mid]['label']}")
+            mi.connect(
+                "activate",
+                lambda _i, m=mid: (
+                    state.__setitem__("mode_id", m),
+                    mode_combo.set_active_id(m),
+                ),
+            )
+            mode_sub.append(mi)
+        m_tone = Gtk.MenuItem(label="Tone Mode")
+        m_tone.set_submenu(mode_sub)
+        vm_sub.append(m_tone)
+
+        voice_sub = Gtk.Menu()
+        for vm in VOICE_MODES:
+            prefix = "● " if state["voice_mode"] == vm else "   "
+            vi = Gtk.MenuItem(label=f"{prefix}{VOICE_MODE_LABELS.get(vm, vm)}")
+            vi.connect("activate", lambda _i, mode_name=vm: _set_voice_mode(mode_name))
+            voice_sub.append(vi)
+        m_voice = Gtk.MenuItem(label="Voice Mode")
+        m_voice.set_submenu(voice_sub)
+        vm_sub.append(m_voice)
+
+        m_snd_dlg = Gtk.MenuItem(label="Sound Settings...")
+        m_snd_dlg.connect("activate", lambda _i: _open_voice_opts_dialog())
+        m_test_v = Gtk.MenuItem(label="Test Gibberish Voice")
+        m_test_v.connect("activate", _on_test_voice)
+        vm_sub.append(m_snd_dlg)
+        vm_sub.append(m_test_v)
+        m_vm = Gtk.MenuItem(label="Voice & Mode")
+        m_vm.set_submenu(vm_sub)
+        menu.append(m_vm)
+
+        # 6. Behavior & Window submenu
+        beh_sub = Gtk.Menu()
+        m_top = Gtk.MenuItem(label="Always on Top: On" if state["always_on_top"] else "Always on Top: Off")
+        m_top.connect(
+            "activate",
+            lambda _i: (
+                state.__setitem__("always_on_top", not state["always_on_top"]),
+                mascot_win.set_keep_above(state["always_on_top"]),
+            ),
+        )
+        m_roam = Gtk.MenuItem(label="Roam Around: On" if state["roam_enabled"] else "Roam Around: Off")
+        m_roam.connect("activate", lambda _i: _set_roam_enabled(not state["roam_enabled"]))
+        m_auto_link = Gtk.MenuItem(
+            label="Auto-Link Open Apps: On" if auto_link_check.get_active() else "Auto-Link Open Apps: Off"
+        )
+        m_auto_link.connect("activate", lambda _i: auto_link_check.set_active(not auto_link_check.get_active()))
+        m_bridge_ovr = Gtk.MenuItem(
+            label="Bridge Auto-Overrides: On" if bridge_override_check.get_active() else "Bridge Auto-Overrides: Off"
+        )
+        m_bridge_ovr.connect(
+            "activate",
+            lambda _i: bridge_override_check.set_active(not bridge_override_check.get_active()),
+        )
+        m_qbar = Gtk.MenuItem(
+            label="Hide Quick Input Bar" if state["show_quick_input"] else "Show Quick Input Bar"
+        )
+        m_qbar.connect(
+            "activate",
+            lambda _i: (
+                state.__setitem__("show_quick_input", not state["show_quick_input"]),
+                _refresh_mascot_visibility(),
+                mascot_win.resize(1, 1),
+            ),
+        )
+        m_ws = Gtk.MenuItem(
+            label="Switch to Clean UI Mode" if state.get("ui_mode") == "workshop" else "Switch to Workshop / Debug UI"
+        )
+        m_ws.connect(
+            "activate",
+            lambda _i: _apply_ui_mode("clean" if state.get("ui_mode") == "workshop" else "workshop"),
+        )
+        for bi in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, Gtk.SeparatorMenuItem(), m_ws):
+            beh_sub.append(bi)
+        m_beh = Gtk.MenuItem(label="Behavior & Window")
+        m_beh.set_submenu(beh_sub)
+        menu.append(m_beh)
+
+        # 7. Workshops & Rooms submenu
+        ws_sub = Gtk.Menu()
+        m_studio = Gtk.MenuItem(label="Companion Studio & Editor...")
+        m_studio.connect("activate", lambda _i: _open_companion_studio_dialog())
+        m_kami = Gtk.MenuItem(label="Kami Orchestrator & Inbox...")
+        m_kami.connect("activate", lambda _i: _open_kami_hub_dialog())
+        m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
+        m_hub.connect("activate", lambda _i: _open_room_hub_dialog())
+        m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
+        m_decor.connect("activate", lambda _i: _open_decor_dialog())
+        m_practice = Gtk.MenuItem(label="Practice & Roadmap...")
+        m_practice.connect("activate", lambda _i: _open_practice_dialog())
         m_copy_assets = Gtk.MenuItem(label="Copy Sprites to Room Assets")
         m_copy_assets.connect("activate", _on_copy_sprites_to_room)
         m_room = Gtk.MenuItem(label="Open Room Folder")
         m_room.connect("activate", _on_open_room)
-        m_quit = Gtk.MenuItem(label="Quit Companion")
+        for wi in (m_studio, m_kami, m_hub, m_decor, m_practice, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
+            ws_sub.append(wi)
+        m_ws_root = Gtk.MenuItem(label="Workshops & Rooms")
+        m_ws_root.set_submenu(ws_sub)
+        menu.append(m_ws_root)
+
+        # 8. Settings & Quit
+        m_settings = Gtk.MenuItem(label="Settings...")
+        m_settings.connect("activate", _open_settings_window)
+        menu.append(m_settings)
+        menu.append(Gtk.SeparatorMenuItem())
+        m_quit = Gtk.MenuItem(label="Quit Figures")
         m_quit.connect("activate", _quit)
-        for item in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, m_settings, m_ws, m_kami, m_hub, m_practice, m_decor, m_forge, m_reload, m_copy_assets, m_room, Gtk.SeparatorMenuItem(), m_quit):
-            menu.append(item)
+        menu.append(m_quit)
 
         menu.attach_to_widget(mascot_win, None)
         menu.show_all()
@@ -5142,6 +5259,265 @@ def run_companion_app(
         if persist:
             _save_voice_decor()
         status_lbl.set_text(f"Motion style: {MOTION_STYLES.get(clean, clean)}")
+
+    def _set_display_mode(mode_id, persist=True):
+        clean = str(mode_id or "auto").strip().lower()
+        if clean not in DISPLAY_MODES:
+            clean = "auto"
+        state["display_mode"] = clean
+        prof_here = get_profile(state["app_id"])
+        badge_lbl = (
+            state["app_id"].upper()[:10]
+            if (state["app_id"] != "pepako_puppet" and (prof_here.get("character_dir") is None or clean == "placeholder"))
+            else ""
+        )
+        canvas.set_accessory(state.get("accessory_id", ""), badge_label=badge_lbl)
+        _refresh_mascot_visibility()
+        if persist:
+            _save_voice_decor()
+        status_lbl.set_text(f"Display mode: {DISPLAY_MODES.get(clean, clean)}")
+
+    def _set_accessory(acc_id, persist=True):
+        clean = str(acc_id or "").strip().lower()
+        if clean not in ACCESSORY_CATALOG:
+            clean = ""
+        state["accessory_id"] = clean
+        prof_here = get_profile(state["app_id"])
+        badge_lbl = (
+            state["app_id"].upper()[:10]
+            if (
+                state["app_id"] != "pepako_puppet"
+                and (prof_here.get("character_dir") is None or state.get("display_mode") == "placeholder")
+            )
+            else ""
+        )
+        canvas.set_accessory(clean, badge_label=badge_lbl)
+        if persist:
+            _save_voice_decor()
+        status_lbl.set_text(f"Hat / Mask: {ACCESSORY_CATALOG.get(clean, clean or 'None')}")
+
+    def _open_companion_studio_dialog(_btn=None):
+        dlg = Gtk.Dialog(
+            title="Companion Studio & Manager",
+            transient_for=chat_win,
+            flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
+        )
+        dlg.set_default_size(760, 520)
+        dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+        area = dlg.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(10)
+        dlg_status = Gtk.Label(label="Manage, hand-craft, edit, and validate companions (zero AI calls required).", xalign=0.0)
+        dlg_status.set_line_wrap(True)
+        nb = Gtk.Notebook()
+
+        # Tab 1: Manager
+        m_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        m_box.set_border_width(8)
+        mgr_list = Gtk.ListBox()
+        mgr_scroll = Gtk.ScrolledWindow()
+        mgr_scroll.set_vexpand(True)
+        mgr_scroll.add(mgr_list)
+        m_box.pack_start(mgr_scroll, True, True, 0)
+
+        def _refresh_manager():
+            for ch in list(mgr_list.get_children()):
+                mgr_list.remove(ch)
+            items = list_managed_companions(
+                base_only=bool(state.get("base_only")),
+                disabled_ids=cfg.get("disabled_companions") or [],
+            )
+            for item in items:
+                row = Gtk.ListBoxRow()
+                hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                tags = [item["source"]]
+                if item["has_rig"]:
+                    tags.append("rig")
+                if item["has_custom_engine"]:
+                    tags.append("engine")
+                if not item["has_sprites"]:
+                    tags.append("placeholder")
+                lbl = Gtk.Label(
+                    label=f"{item['mascot_name']} ({item['app_id']})  [{', '.join(tags)}] · mode={item['display_mode']}",
+                    xalign=0.0,
+                )
+                lbl.set_hexpand(True)
+                hb.pack_start(lbl, True, True, 0)
+                if item["app_id"] != "pepako_puppet":
+                    en_cb = Gtk.CheckButton(label="Enabled")
+                    en_cb.set_active(bool(item["enabled"]))
+
+                    def _on_en_toggled(cb, aid=item["app_id"]):
+                        res = set_companion_enabled(aid, cb.get_active(), cfg=cfg)
+                        if res.get("ok"):
+                            try:
+                                save_config(cfg)
+                            except Exception:
+                                pass
+                            _populate_app_combo(state["app_id"])
+                            dlg_status.set_text(f"{aid}: {'enabled' if cb.get_active() else 'disabled'}.")
+                        else:
+                            dlg_status.set_text(str(res.get("error") or "Toggle failed."))
+
+                    en_cb.connect("toggled", _on_en_toggled)
+                    hb.pack_start(en_cb, False, False, 0)
+                val_b = Gtk.Button(label="Validate")
+
+                def _on_val(_b, aid=item["app_id"]):
+                    vr = validate_companion(aid)
+                    dlg_status.set_text(vr["summary"])
+
+                val_b.connect("clicked", _on_val)
+                use_b = Gtk.Button(label="Switch")
+                use_b.connect("clicked", lambda _b, aid=item["app_id"]: _switch_app(aid, sync_combo=True))
+                hb.pack_start(val_b, False, False, 0)
+                hb.pack_start(use_b, False, False, 0)
+                row.add(hb)
+                mgr_list.add(row)
+            mgr_list.show_all()
+
+        _refresh_manager()
+        nb.append_page(m_box, Gtk.Label(label="Manager"))
+
+        # Tab 2: Create by Hand
+        c_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        c_box.set_border_width(8)
+        id_entry = Gtk.Entry()
+        id_entry.set_placeholder_text("app_id (e.g. godot, blender, libtas, my_bot)")
+        name_entry = Gtk.Entry()
+        name_entry.set_placeholder_text("Mascot name (e.g. Gearhead)")
+        disp_entry = Gtk.Entry()
+        disp_entry.set_placeholder_text("Display label (optional, e.g. Godot 4)")
+        pats_entry = Gtk.Entry()
+        pats_entry.set_placeholder_text("Process patterns comma-separated (optional, e.g. godot,godot4)")
+        dm_combo = Gtk.ComboBoxText()
+        for did, dlbl in DISPLAY_MODES.items():
+            dm_combo.append(did, dlbl)
+        dm_combo.set_active_id("placeholder")
+        acc_combo = Gtk.ComboBoxText()
+        for aid, albl in ACCESSORY_CATALOG.items():
+            acc_combo.append(aid, albl)
+        acc_combo.set_active_id("hardhat")
+        eng_cb = Gtk.CheckButton(label="Include starter custom sprite_engine.py")
+        mini_cb = Gtk.CheckButton(label="Include starter mini_app.json")
+        mini_cb.set_active(True)
+        inter_cb = Gtk.CheckButton(label="Include starter interactions.json")
+        inter_cb.set_active(True)
+        create_btn = Gtk.Button(label="Create Companion Pack & Room")
+        for lbl_txt, widget in (
+            ("App ID:", id_entry),
+            ("Mascot Name:", name_entry),
+            ("Display Name:", disp_entry),
+            ("Process Patterns:", pats_entry),
+            ("Display Mode:", dm_combo),
+            ("Hat / Mask:", acc_combo),
+        ):
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            l = Gtk.Label(label=lbl_txt, xalign=0.0)
+            l.set_width_chars(16)
+            r.pack_start(l, False, False, 0)
+            r.pack_start(widget, True, True, 0)
+            c_box.pack_start(r, False, False, 0)
+        for cb_w in (eng_cb, mini_cb, inter_cb, create_btn):
+            c_box.pack_start(cb_w, False, False, 0)
+
+        def _on_create(_b):
+            raw_id = id_entry.get_text().strip()
+            raw_name = name_entry.get_text().strip()
+            if not raw_id:
+                dlg_status.set_text("Enter an app_id first.")
+                return
+            pats = [p.strip() for p in pats_entry.get_text().split(",") if p.strip()]
+            res = create_handcrafted_companion(
+                app_id=raw_id,
+                mascot_name=raw_name or raw_id.replace("_", " ").title(),
+                display_name=disp_entry.get_text().strip(),
+                process_patterns=pats,
+                display_mode=dm_combo.get_active_id() or "placeholder",
+                accessory_id=acc_combo.get_active_id() or "",
+                include_custom_engine=eng_cb.get_active(),
+                include_mini_app=mini_cb.get_active(),
+                include_interactions=inter_cb.get_active(),
+            )
+            if res.get("ok"):
+                _populate_app_combo(res["app_id"])
+                _refresh_manager()
+                _refresh_editor_apps(res["app_id"])
+                _switch_app(res["app_id"], sync_combo=True)
+                dlg_status.set_text(f"Created '{res['app_id']}' ({len(res['files'])} files) in {res['pack_dir']}")
+            else:
+                dlg_status.set_text(str(res.get("error") or "Create failed."))
+
+        create_btn.connect("clicked", _on_create)
+        nb.append_page(c_box, Gtk.Label(label="Create by Hand"))
+
+        # Tab 3: Hand Editor
+        e_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        e_box.set_border_width(8)
+        top_ed = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ed_app_combo = Gtk.ComboBoxText()
+        ed_file_combo = Gtk.ComboBoxText()
+        for fn in STUDIO_EDITABLE_FILES:
+            ed_file_combo.append(fn, fn)
+        ed_file_combo.set_active_id("mini_app.json")
+        ed_load_btn = Gtk.Button(label="Load")
+        ed_save_btn = Gtk.Button(label="Save")
+        ed_val_btn = Gtk.Button(label="Validate")
+        for w in (ed_app_combo, ed_file_combo, ed_load_btn, ed_save_btn, ed_val_btn):
+            top_ed.pack_start(w, w is ed_app_combo, w is ed_app_combo, 0)
+        e_box.pack_start(top_ed, False, False, 0)
+        ed_buf = Gtk.TextBuffer()
+        ed_view = Gtk.TextView(buffer=ed_buf)
+        ed_view.set_monospace(True)
+        ed_scroll = Gtk.ScrolledWindow()
+        ed_scroll.set_vexpand(True)
+        ed_scroll.add(ed_view)
+        e_box.pack_start(ed_scroll, True, True, 0)
+
+        def _refresh_editor_apps(select_id=None):
+            ed_app_combo.remove_all()
+            for pid in list_profile_ids(base_only=bool(state.get("base_only"))):
+                ed_app_combo.append(pid, pid)
+            ed_app_combo.set_active_id(select_id or state["app_id"])
+
+        def _load_editor_file(_w=None):
+            aid = ed_app_combo.get_active_id() or state["app_id"]
+            fn = ed_file_combo.get_active_id() or "mini_app.json"
+            res = load_companion_file(aid, fn)
+            ed_buf.set_text(res.get("content") or "")
+            dlg_status.set_text(f"{'Loaded' if res.get('exists') else 'New file'}: {res.get('path')}")
+
+        def _save_editor_file(_b=None):
+            aid = ed_app_combo.get_active_id() or state["app_id"]
+            fn = ed_file_combo.get_active_id() or "mini_app.json"
+            start, end = ed_buf.get_bounds()
+            txt = ed_buf.get_text(start, end, True)
+            res = save_companion_file(aid, fn, txt)
+            if res.get("ok"):
+                _refresh_mini_app_bar()
+                if aid == state["app_id"]:
+                    _sync_voice_ui_from_room(aid)
+                    _refresh_mascot_visibility()
+                dlg_status.set_text(f"Saved {fn} ({res['bytes']} bytes) -> {res['path']}")
+            else:
+                dlg_status.set_text(str(res.get("error") or "Save failed."))
+
+        def _validate_editor_app(_b=None):
+            aid = ed_app_combo.get_active_id() or state["app_id"]
+            vr = validate_companion(aid)
+            dlg_status.set_text(vr["summary"])
+
+        _refresh_editor_apps(state["app_id"])
+        ed_load_btn.connect("clicked", _load_editor_file)
+        ed_save_btn.connect("clicked", _save_editor_file)
+        ed_val_btn.connect("clicked", _validate_editor_app)
+        _load_editor_file()
+        nb.append_page(e_box, Gtk.Label(label="Hand Editor"))
+
+        area.pack_start(nb, True, True, 0)
+        area.pack_start(dlg_status, False, False, 0)
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.show_all()
 
     def _on_style_changed(_combo):
         if state["syncing_ui"]:

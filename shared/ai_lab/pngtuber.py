@@ -27,6 +27,25 @@ STAGE_FRAMES = {
     "portal": "Portal Window",
 }
 
+DISPLAY_MODES = {
+    "auto": "Auto (Sprites / Placeholder)",
+    "placeholder": "Placeholder + Hat/Mask",
+    "spriteless": "Spriteless (Chat + Mini-App)",
+}
+
+ACCESSORY_CATALOG = {
+    "": "None",
+    "headphones": "Studio Headphones",
+    "hardhat": "Builder Hardhat",
+    "wizard_hat": "Dev Wizard Hat",
+    "visor": "Cyber Visor",
+    "palette_beret": "Artist Beret",
+    "stopwatch": "TAS Stopwatch Band",
+    "clapperboard": "Editor Clapper Pin",
+    "code_glasses": "IDE Code Glasses",
+    "fox_mask": "Kitsune Paper Mask",
+}
+
 MOTION_STYLES = {
     "smooth": "Smooth Spring",
     "paper_doll": "Paper-Doll Cutout (Brass Brads)",
@@ -1425,6 +1444,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             self._auto_rig = None
             self._auto_rig_pils = {}
             self._last_has_decor = False
+            self.accessory_id = ""
+            self.placeholder_badge = ""
             from .sprite_engines import create_sprite_engine
 
             self._sprite_engine = create_sprite_engine(getattr(sm, "motion_style", "smooth"))
@@ -1444,6 +1465,14 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
         def set_look_target(self, nx, ny):
             if getattr(self, "_sprite_engine", None) is not None and hasattr(self._sprite_engine, "set_look_target"):
                 self._sprite_engine.set_look_target(nx, ny)
+
+        def set_accessory(self, accessory_id="", badge_label=""):
+            clean_acc = str(accessory_id or "").strip().lower()
+            if clean_acc not in ACCESSORY_CATALOG:
+                clean_acc = ""
+            self.accessory_id = clean_acc
+            self.placeholder_badge = str(badge_label or "").strip().upper()[:12]
+            self.queue_draw()
 
         def set_stage_frame(self, frame_id="none"):
             clean = (frame_id or "none").strip().lower()
@@ -2116,6 +2145,189 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 cr.stroke()
                 cr.restore()
 
+        def _draw_accessory_overlay(self, cr, anchor_x, anchor_y, pw, ph):
+            acc = getattr(self, "accessory_id", "") or ""
+            badge = getattr(self, "placeholder_badge", "") or ""
+            if not acc and not badge:
+                return
+            head_x = anchor_x
+            head_top_y = anchor_y - ph * 0.88
+            eye_y = anchor_y - ph * 0.68
+            hw = pw * 0.34
+
+            if acc == "headphones":
+                cr.save()
+                cr.set_line_width(max(3.0, pw * 0.032))
+                cr.set_source_rgba(0.18, 0.22, 0.30, 0.96)
+                cr.arc(head_x, head_top_y + ph * 0.14, hw * 0.82, math.pi, 0.0)
+                cr.stroke()
+                for sx in (-1.0, 1.0):
+                    cx = head_x + sx * hw * 0.80
+                    cy = eye_y + ph * 0.02
+                    cr.set_source_rgba(0.95, 0.50, 0.18, 0.96)
+                    cr.arc(cx, cy, pw * 0.068, 0, math.tau)
+                    cr.fill()
+                    cr.set_source_rgba(0.14, 0.16, 0.22, 0.95)
+                    cr.set_line_width(2.0)
+                    cr.arc(cx, cy, pw * 0.068, 0, math.tau)
+                    cr.stroke()
+                cr.restore()
+            elif acc == "hardhat":
+                cr.save()
+                cr.set_source_rgba(0.98, 0.78, 0.16, 0.97)
+                cr.arc(head_x, head_top_y + ph * 0.07, hw * 0.72, math.pi, 0.0)
+                cr.close_path()
+                cr.fill()
+                cr.rectangle(head_x - hw * 0.90, head_top_y + ph * 0.05, hw * 1.80, ph * 0.048)
+                cr.fill()
+                cr.set_source_rgba(0.38, 0.26, 0.05, 0.85)
+                cr.set_line_width(1.6)
+                cr.move_to(head_x, head_top_y - ph * 0.13)
+                cr.line_to(head_x, head_top_y + ph * 0.05)
+                cr.stroke()
+                cr.restore()
+            elif acc == "wizard_hat":
+                cr.save()
+                cr.set_source_rgba(0.24, 0.20, 0.56, 0.96)
+                cr.move_to(head_x - hw * 0.82, head_top_y + ph * 0.08)
+                cr.line_to(head_x + hw * 0.14, head_top_y - ph * 0.26)
+                cr.line_to(head_x + hw * 0.82, head_top_y + ph * 0.08)
+                cr.close_path()
+                cr.fill()
+                cr.set_source_rgba(0.98, 0.84, 0.30, 0.95)
+                cr.set_line_width(max(3.0, ph * 0.022))
+                cr.move_to(head_x - hw * 1.05, head_top_y + ph * 0.08)
+                cr.line_to(head_x + hw * 1.05, head_top_y + ph * 0.08)
+                cr.stroke()
+                cr.arc(head_x + hw * 0.06, head_top_y - ph * 0.04, pw * 0.022, 0, math.tau)
+                cr.fill()
+                cr.restore()
+            elif acc == "visor":
+                cr.save()
+                vw = hw * 1.24
+                vh = ph * 0.085
+                cr.set_source_rgba(0.10, 0.92, 0.98, 0.62)
+                cr.rectangle(head_x - vw * 0.5, eye_y - vh * 0.5, vw, vh)
+                cr.fill()
+                cr.set_source_rgba(0.05, 0.36, 0.48, 0.94)
+                cr.set_line_width(2.0)
+                cr.rectangle(head_x - vw * 0.5, eye_y - vh * 0.5, vw, vh)
+                cr.stroke()
+                cr.restore()
+            elif acc == "palette_beret":
+                cr.save()
+                cr.translate(head_x - hw * 0.12, head_top_y + ph * 0.03)
+                cr.rotate(-0.18)
+                cr.scale(1.25, 0.46)
+                cr.set_source_rgba(0.76, 0.24, 0.34, 0.96)
+                cr.arc(0, 0, hw * 0.70, 0, math.tau)
+                cr.fill()
+                cr.restore()
+                cr.save()
+                cr.set_source_rgba(0.95, 0.78, 0.34, 0.95)
+                cr.arc(head_x - hw * 0.16, head_top_y - ph * 0.06, pw * 0.022, 0, math.tau)
+                cr.fill()
+                cr.restore()
+            elif acc == "stopwatch":
+                cr.save()
+                cr.set_source_rgba(0.90, 0.26, 0.24, 0.90)
+                cr.set_line_width(max(3.5, ph * 0.028))
+                cr.move_to(head_x - hw * 0.74, head_top_y + ph * 0.11)
+                cr.line_to(head_x + hw * 0.74, head_top_y + ph * 0.11)
+                cr.stroke()
+                cx, cy = head_x + hw * 0.46, head_top_y + ph * 0.10
+                r = pw * 0.058
+                cr.set_source_rgba(0.96, 0.97, 0.99, 0.98)
+                cr.arc(cx, cy, r, 0, math.tau)
+                cr.fill()
+                cr.set_source_rgba(0.18, 0.20, 0.26, 0.96)
+                cr.set_line_width(1.8)
+                cr.arc(cx, cy, r, 0, math.tau)
+                cr.stroke()
+                cr.move_to(cx, cy)
+                cr.line_to(cx, cy - r * 0.65)
+                cr.move_to(cx, cy)
+                cr.line_to(cx + r * 0.45, cy + r * 0.18)
+                cr.stroke()
+                cr.restore()
+            elif acc == "clapperboard":
+                cr.save()
+                bw, bh = pw * 0.19, ph * 0.11
+                bx, by = head_x + hw * 0.30, head_top_y + ph * 0.02
+                cr.set_source_rgba(0.14, 0.16, 0.20, 0.96)
+                cr.rectangle(bx, by, bw, bh)
+                cr.fill()
+                cr.set_source_rgba(0.95, 0.96, 0.98, 0.95)
+                for sx in (0.12, 0.46, 0.78):
+                    cr.move_to(bx + bw * sx, by)
+                    cr.line_to(bx + bw * (sx + 0.14), by + bh * 0.32)
+                    cr.set_line_width(2.2)
+                    cr.stroke()
+                cr.restore()
+            elif acc == "code_glasses":
+                cr.save()
+                r = pw * 0.068
+                gap = pw * 0.036
+                cr.set_source_rgba(0.14, 0.18, 0.26, 0.96)
+                cr.set_line_width(2.6)
+                for sx in (-1.0, 1.0):
+                    cx = head_x + sx * (r + gap * 0.5)
+                    cr.set_source_rgba(0.32, 0.78, 1.0, 0.28)
+                    cr.arc(cx, eye_y, r, 0, math.tau)
+                    cr.fill()
+                    cr.set_source_rgba(0.16, 0.20, 0.28, 0.96)
+                    cr.arc(cx, eye_y, r, 0, math.tau)
+                    cr.stroke()
+                cr.move_to(head_x - gap * 0.5, eye_y)
+                cr.line_to(head_x + gap * 0.5, eye_y)
+                cr.stroke()
+                cr.restore()
+            elif acc == "fox_mask":
+                cr.save()
+                mx, my = head_x + hw * 0.52, head_top_y + ph * 0.06
+                ms = pw * 0.085
+                cr.set_source_rgba(0.98, 0.96, 0.92, 0.97)
+                cr.move_to(mx, my + ms * 0.85)
+                cr.line_to(mx - ms * 0.75, my - ms * 0.15)
+                cr.line_to(mx - ms * 0.52, my - ms * 0.95)
+                cr.line_to(mx - ms * 0.12, my - ms * 0.36)
+                cr.line_to(mx + ms * 0.12, my - ms * 0.36)
+                cr.line_to(mx + ms * 0.52, my - ms * 0.95)
+                cr.line_to(mx + ms * 0.75, my - ms * 0.15)
+                cr.close_path()
+                cr.fill()
+                cr.set_source_rgba(0.86, 0.26, 0.18, 0.94)
+                cr.set_line_width(1.6)
+                cr.stroke()
+                cr.restore()
+
+            if badge:
+                cr.save()
+                cr.select_font_face("Sans", 0, 1)
+                cr.set_font_size(max(9.0, min(12.5, pw * 0.055)))
+                ext = cr.text_extents(badge)
+                pad_x = 8.0
+                pill_w = ext.width + pad_x * 2.0
+                pill_h = max(16.0, ext.height + 7.0)
+                px = anchor_x - pill_w * 0.5
+                py = anchor_y - pill_h - 6.0
+                r = pill_h * 0.45
+                cr.new_sub_path()
+                cr.arc(px + pill_w - r, py + r, r, -math.pi * 0.5, 0.0)
+                cr.arc(px + pill_w - r, py + pill_h - r, r, 0.0, math.pi * 0.5)
+                cr.arc(px + r, py + pill_h - r, r, math.pi * 0.5, math.pi)
+                cr.arc(px + r, py + r, r, math.pi, math.pi * 1.5)
+                cr.close_path()
+                cr.set_source_rgba(0.11, 0.13, 0.18, 0.90)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.95, 0.78, 0.36, 0.92)
+                cr.set_line_width(1.4)
+                cr.stroke()
+                cr.set_source_rgba(0.98, 0.98, 0.99, 0.98)
+                cr.move_to(px + pad_x - ext.x_bearing, py + (pill_h - ext.height) * 0.5 - ext.y_bearing)
+                cr.show_text(badge)
+                cr.restore()
+
         def _draw_mini_agents(self, cr, agents):
             for ag in agents:
                 ax, ay = ag["x"], ag["y"]
@@ -2372,6 +2584,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 cr.paint()
             cr.restore()
 
+            self._draw_accessory_overlay(cr, anchor_x, anchor_y, pw, ph)
             self._draw_stage_front(cr, anchor_x, anchor_y, pw, ph)
 
             if decor_plan is not None:

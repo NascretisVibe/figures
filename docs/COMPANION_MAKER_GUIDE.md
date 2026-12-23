@@ -178,3 +178,24 @@ python3 scripts/install_desktop_launcher.py --install
 ```
 
 Uninstall anytime with `--uninstall`. Share individual companions as small **`.companionpack.zip`** files rather than bundling Python/GTK/1GB voice libraries.
+
+---
+
+## 7. Companion Studio, Placeholder Hats & Kami-Only Sandbox
+
+- **Companion Studio & Manager (`companion/studio.py`):** Open via right-click **Companions → Companion Studio & Manager...** (or Kami's mini-app bar button **Companion Studio**). Manage enabled/disabled companions, hand-craft new placeholder/spriteless companions (with optional `mini_app.json`, `interactions.json`, and starter `sprite_engine.py`), edit manifests/engines directly with syntax validation, and verify custom engines load cleanly.
+- **Placeholder + Hats/Masks & Spriteless Modes:** Any companion can switch between `auto` (sprites if installed, else placeholder), `placeholder` (avatar + procedural Cairo hat/mask overlay + badge pill), and `spriteless` (chat + mini-app bar only, mascot window hidden) via **Appearance & Rig → Display Mode / Hats & Masks**.
+- **Available Hats & Masks:** `headphones`, `hardhat`, `wizard_hat`, `visor`, `palette_beret`, `stopwatch`, `clapperboard`, `code_glasses`, `fox_mask`.
+- **Figures Maker Practice Roadmap:** Open **Practice & Roadmap...** while on Kami (`pepako_puppet`) to follow the 8-drill **Figures Maker: Build Your Own Companion** track (desk/motion → placeholder → `mini_app.json` → `interactions.json` → `rig.json` → custom `sprite_engine.py` → HTTP bridge → `.companionpack.zip`).
+- **Kami-Only Base Sandbox (`scripts/figures_base.py`):** Test adding companions and custom engines cleanly without touching `~/.config/ai_gimp_addons`:
+
+```bash
+# Headless self-check (Kami-only -> handcraft demo_bot -> validate custom sprite_engine.py)
+python3 scripts/figures_base.py --check
+
+# Launch clean Kami-only sandbox with a demo custom-engine companion
+python3 scripts/figures_base.py --reset --seed-demo
+
+# KDE Plasma 6 Wayland tip: force XWayland for always-on-top & roaming window moves
+python3 scripts/figures_base.py --xwayland
+```

@@ -42,6 +42,7 @@ DEFAULT_CONFIG = {
     "companion_use_thread_embeddings": False,
     "companion_pack_server_url": "",
     "companion_pack_server_token": "",
+    "disabled_companions": [],
     "openai_compat_base_url": "http://127.0.0.1:11434/v1",
     "companion_mode": "auto",
     "companion_port": 18421,

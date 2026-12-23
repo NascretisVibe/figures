@@ -130,7 +130,19 @@ GENERIC_STARTER_TRACK: List[Dict[str, Any]] = [
     {"id": "gen_t3_review", "tier": 3, "title": "Critique & Iterate Twice", "goal": "Save Version A, note one specific flaw, and ship an improved Version B.", "hint": "Record lessons learned in this room's memory."},
 ]
 
+FIGURES_MAKER_TRACK: List[Dict[str, Any]] = [
+    {"id": "fig_t1_desk_motion", "tier": 1, "title": "Set Up Kami's Desk & Motion", "goal": "Turn on the Workdesk Ledge stage and compare Smooth Spring vs 2.5D Puppet motion.", "hint": "Right-click mascot -> Appearance & Rig -> Stage Frame / Motion Style."},
+    {"id": "fig_t1_placeholder", "tier": 1, "title": "Hand-Craft a Placeholder Companion", "goal": "Create a new companion in Companion Studio using Placeholder + Hat/Mask or Spriteless mode.", "hint": "Open Companion Studio -> Create by Hand, pick an accessory (e.g. hardhat or visor)."},
+    {"id": "fig_t2_miniapp", "tier": 2, "title": "Author a Custom mini_app.json", "goal": "Add or customize a quick-action button on your companion's mini_app_bar.", "hint": "Companion Studio -> Hand Editor -> mini_app.json, then Validate."},
+    {"id": "fig_t2_interactions", "tier": 2, "title": "Create Gated Interactions", "goal": "Add one non-intrusive idle check and one intrusive: true gag in interactions.json.", "hint": "Intrusive gags stay disabled until opted in per room."},
+    {"id": "fig_t3_rig", "tier": 3, "title": "Hand-Edit a Multi-Part rig.json", "goal": "Inspect or adjust pivots, z-order, and 2.5D parallax depth on a cutout rig.", "hint": "See docs/COMPANION_MAKER_GUIDE.md section 3 for the rig.json schema."},
+    {"id": "fig_t3_engine", "tier": 3, "title": "Write & Validate a Custom sprite_engine.py", "goal": "Create a custom SpriteEngineBase subclass exposing create_engine() and pass Studio validation.", "hint": "Check 'Include starter sprite_engine.py' in Companion Studio -> Create by Hand."},
+    {"id": "fig_t4_bridge", "tier": 4, "title": "Connect an App or Script Bridge", "goal": "Send a live /state or /event payload to http://127.0.0.1:18421 and see it reflected in Figures.", "hint": "Try: python3 -m bridges.common --state --app pepako_puppet --summary 'Hello!'"},
+    {"id": "fig_t4_pack", "tier": 4, "title": "Export & Install a .companionpack.zip", "goal": "Package your handcrafted companion and install it cleanly inside a Kami-only sandbox.", "hint": "Use Companion Forge & Packs -> Export & Server, then test with scripts/figures_base.py."},
+]
+
 TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
+    ("pepako_puppet", "Figures Maker: Build Your Own Companion (8 drills)"),
     ("gimp", "GIMP 3.2 Mastery (18 drills)"),
     ("godot", "Godot: 30-Day Steep Challenge"),
     ("krita", "Krita Digital Painting (6 drills)"),
@@ -139,6 +151,7 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
 )
 
 CURRICULA: Dict[str, List[Dict[str, Any]]] = {
+    "pepako_puppet": FIGURES_MAKER_TRACK,
     "gimp": GIMP_MASTERY_TRACK,
     "godot": GODOT_30_DAY_TRACK,
     "krita": KRITA_TRACK,

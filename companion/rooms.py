@@ -80,6 +80,8 @@ DEFAULT_DECOR = {
     "allow_agent_tools": False,
     "model_override": "",
     "escalate_model_override": "",
+    "display_mode": "auto",
+    "accessory_id": "",
 }
 
 ROOM_DECOR_OVERRIDES = {

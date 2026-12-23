@@ -420,7 +420,7 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "openai_compat_base_url",
     }
 )
-_ALLOWED_DIALOGS = frozenset({"settings", "kami_hub", "room_hub", "decor", "practice", "forge"})
+_ALLOWED_DIALOGS = frozenset({"settings", "kami_hub", "room_hub", "decor", "practice", "forge", "companion_studio"})
 _ALLOWED_PROVIDERS = frozenset({"gemini", "openrouter", "groq", "anthropic", "deepseek", "openai_compat"})
 _ALLOWED_THINKING_LEVELS = frozenset({"auto", "none", "minimal", "low", "medium", "high", "xhigh"})
 
