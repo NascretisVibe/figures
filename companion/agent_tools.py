@@ -395,9 +395,10 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
 
 
 def rollback_edit_snapshots(journal: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Restore files touched in a recorded edit_journal in reverse order."""
+    """Restore files touched in a recorded edit_journal in reverse order, returning a redo_journal."""
     restored: List[str] = []
     errors: List[str] = []
+    redo_entries: List[Dict[str, Any]] = []
     for entry in reversed(list(journal or ())):
         if not isinstance(entry, dict):
             continue
@@ -406,6 +407,13 @@ def rollback_edit_snapshots(journal: List[Dict[str, Any]]) -> Dict[str, Any]:
             continue
         p = Path(raw_p)
         try:
+            redo_entries.append(
+                {
+                    "path": raw_p,
+                    "existed": p.is_file(),
+                    "previous_content": p.read_text(encoding="utf-8") if p.is_file() else "",
+                }
+            )
             if entry.get("existed"):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(str(entry.get("previous_content") or ""), encoding="utf-8")
@@ -414,7 +422,12 @@ def rollback_edit_snapshots(journal: List[Dict[str, Any]]) -> Dict[str, Any]:
             restored.append(raw_p)
         except OSError as exc:
             errors.append(f"{raw_p}: {exc}")
-    return {"ok": not errors, "restored_files": restored, "errors": errors}
+    return {
+        "ok": not errors,
+        "restored_files": restored,
+        "errors": errors,
+        "redo_journal": list(reversed(redo_entries)),
+    }
 
 
 def execute_agent_tool(

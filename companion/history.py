@@ -24,6 +24,10 @@ def _history_file(app_id, history_dir=None, rooms_dir=None, thread_id=None):
     return ensure_room(app_id, rooms_dir=rooms_dir)["history_path"]
 
 
+def _redo_file(path):
+    return Path(path).with_name(f"{Path(path).name}.redo.jsonl")
+
+
 def append_chat_turn(app_id, role, text, history_dir=None, rooms_dir=None, thread_id=None):
     """Append a single chat turn to room/thread JSONL (or legacy history_dir/<app_id>.jsonl)."""
     clean = (text or "").strip()
@@ -38,6 +42,13 @@ def append_chat_turn(app_id, role, text, history_dir=None, rooms_dir=None, threa
     }
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    # Forking timeline with a new message clears pending rollforward batches & stale rewind backup.
+    for stale in (_redo_file(path), path.with_name(f"{path.name}.rewind.bak")):
+        if stale.is_file():
+            try:
+                stale.unlink()
+            except OSError:
+                pass
     if history_dir is None:
         touch_thread_updated(app_id, thread_id, rooms_dir=rooms_dir)
     return path
@@ -164,6 +175,15 @@ def rewind_chat_history(app_id, drop_turns=2, history_dir=None, rooms_dir=None, 
     shutil.copy2(path, bak_path)
     drop_n = max(1, int(drop_turns))
     kept = raw_lines[:-drop_n] if drop_n < len(raw_lines) else []
+    removed = raw_lines[len(kept) :]
+    redo_path = _redo_file(path)
+    existing_redo = []
+    if redo_path.is_file():
+        existing_redo = [ln for ln in redo_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    existing_redo.append(json.dumps({"removed": removed}, ensure_ascii=False))
+    tmp_redo = redo_path.with_name(f".{redo_path.name}.tmp")
+    tmp_redo.write_text("\n".join(existing_redo) + "\n", encoding="utf-8")
+    os.replace(tmp_redo, redo_path)
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
     os.replace(tmp, path)
@@ -171,8 +191,97 @@ def rewind_chat_history(app_id, drop_turns=2, history_dir=None, rooms_dir=None, 
         "rewound": True,
         "before_turns": len(raw_lines),
         "after_turns": len(kept),
-        "removed_turns": len(raw_lines) - len(kept),
+        "removed_turns": len(removed),
         "backup_path": str(bak_path),
+        "redo_depth": len(existing_redo),
+    }
+
+
+def has_chat_rollforward(app_id, history_dir=None, rooms_dir=None, thread_id=None):
+    """Return True if at least one rewound batch (or longer legacy .rewind.bak) can be restored."""
+    path = _history_file(app_id, history_dir=history_dir, rooms_dir=rooms_dir, thread_id=thread_id)
+    redo_path = _redo_file(path)
+    if redo_path.is_file():
+        try:
+            if any(ln.strip() for ln in redo_path.read_text(encoding="utf-8").splitlines()):
+                return True
+        except OSError:
+            pass
+    bak_path = path.with_name(f"{path.name}.rewind.bak")
+    if bak_path.is_file():
+        try:
+            cur_n = len([ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]) if path.is_file() else 0
+            bak_n = len([ln for ln in bak_path.read_text(encoding="utf-8").splitlines() if ln.strip()])
+            return bak_n > cur_n
+        except OSError:
+            return False
+    return False
+
+
+def rollforward_chat_history(app_id, history_dir=None, rooms_dir=None, thread_id=None):
+    """Undo the last chat rewind by popping the newest redo batch (or legacy .rewind.bak)."""
+    import os
+    import shutil
+
+    path = _history_file(app_id, history_dir=history_dir, rooms_dir=rooms_dir, thread_id=thread_id)
+    redo_path = _redo_file(path)
+    cur_lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()] if path.is_file() else []
+    if redo_path.is_file():
+        redo_lines = [ln for ln in redo_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if redo_lines:
+            last_raw = redo_lines.pop()
+            try:
+                batch = list((json.loads(last_raw) or {}).get("removed") or ())
+            except (json.JSONDecodeError, TypeError, AttributeError):
+                batch = []
+            if redo_lines:
+                tmp_redo = redo_path.with_name(f".{redo_path.name}.tmp")
+                tmp_redo.write_text("\n".join(redo_lines) + "\n", encoding="utf-8")
+                os.replace(tmp_redo, redo_path)
+            else:
+                redo_path.unlink()
+            if batch:
+                merged = cur_lines + [str(ln) for ln in batch if str(ln).strip()]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f".{path.name}.tmp")
+                tmp.write_text("\n".join(merged) + "\n", encoding="utf-8")
+                os.replace(tmp, path)
+                return {
+                    "rolled_forward": True,
+                    "restored_turns": len(batch),
+                    "after_turns": len(merged),
+                    "remaining_redo": len(redo_lines),
+                }
+            return {
+                "rolled_forward": False,
+                "restored_turns": 0,
+                "after_turns": len(cur_lines),
+                "remaining_redo": len(redo_lines),
+            }
+
+    bak_path = path.with_name(f"{path.name}.rewind.bak")
+    if bak_path.is_file():
+        bak_lines = [ln for ln in bak_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if len(bak_lines) > len(cur_lines):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.tmp")
+            shutil.copy2(bak_path, tmp)
+            os.replace(tmp, path)
+            try:
+                bak_path.unlink()
+            except OSError:
+                pass
+            return {
+                "rolled_forward": True,
+                "restored_turns": len(bak_lines) - len(cur_lines),
+                "after_turns": len(bak_lines),
+                "remaining_redo": 0,
+            }
+    return {
+        "rolled_forward": False,
+        "restored_turns": 0,
+        "after_turns": len(cur_lines),
+        "remaining_redo": 0,
     }
 
 

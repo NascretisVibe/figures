@@ -31,9 +31,11 @@ from companion.extensions import (  # noqa: E402
 )
 from companion.history import (  # noqa: E402
     append_chat_turn,
+    has_chat_rollforward,
     load_recent_chat,
     restore_chat_rewind_backup,
     rewind_chat_history,
+    rollforward_chat_history,
 )
 from companion.pack_manager import export_clean_figures_repo, export_companion_pack  # noqa: E402
 
@@ -217,6 +219,43 @@ class TestCoreControlTrio(unittest.TestCase):
             self.assertTrue(rb["ok"])
             self.assertEqual(existing.read_text(encoding="utf-8"), "alpha beta\n")
             self.assertFalse((repo / "created.txt").exists())
+
+            # Redo edit via returned redo_journal restores the reverted changes cleanly
+            redo = rollback_edit_snapshots(rb["redo_journal"])
+            self.assertTrue(redo["ok"])
+            self.assertEqual(existing.read_text(encoding="utf-8"), "alpha gamma\n")
+            self.assertTrue((repo / "created.txt").is_file())
+
+            # Multi-step chat rewind -> rollforward -> fork clears redo
+            hist_dir = Path(tmp) / "hist"
+            for i in range(1, 5):
+                append_chat_turn("pepako_puppet", "You" if i % 2 else "Kami", f"msg {i}", history_dir=hist_dir)
+            self.assertFalse(has_chat_rollforward("pepako_puppet", history_dir=hist_dir))
+            rw1 = rewind_chat_history("pepako_puppet", drop_turns=2, history_dir=hist_dir)
+            self.assertEqual(rw1["redo_depth"], 1)
+            rw2 = rewind_chat_history("pepako_puppet", drop_turns=2, history_dir=hist_dir)
+            self.assertEqual(rw2["redo_depth"], 2)
+            self.assertTrue(has_chat_rollforward("pepako_puppet", history_dir=hist_dir))
+            self.assertEqual(load_recent_chat("pepako_puppet", history_dir=hist_dir), [])
+
+            rf1 = rollforward_chat_history("pepako_puppet", history_dir=hist_dir)
+            self.assertTrue(rf1["rolled_forward"])
+            self.assertEqual([t["text"] for t in load_recent_chat("pepako_puppet", history_dir=hist_dir)], ["msg 1", "msg 2"])
+            self.assertEqual(rf1["remaining_redo"], 1)
+
+            rf2 = rollforward_chat_history("pepako_puppet", history_dir=hist_dir)
+            self.assertTrue(rf2["rolled_forward"])
+            self.assertEqual(
+                [t["text"] for t in load_recent_chat("pepako_puppet", history_dir=hist_dir)],
+                ["msg 1", "msg 2", "msg 3", "msg 4"],
+            )
+            self.assertFalse(has_chat_rollforward("pepako_puppet", history_dir=hist_dir))
+
+            # New turn after rewind clears pending redo stack
+            rewind_chat_history("pepako_puppet", drop_turns=2, history_dir=hist_dir)
+            self.assertTrue(has_chat_rollforward("pepako_puppet", history_dir=hist_dir))
+            append_chat_turn("pepako_puppet", "You", "branch msg", history_dir=hist_dir)
+            self.assertFalse(has_chat_rollforward("pepako_puppet", history_dir=hist_dir))
 
             # companion_studio extension actions are accessible to Kami
             ext_list = execute_agent_tool(

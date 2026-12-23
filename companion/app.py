@@ -108,8 +108,10 @@ from .history import (  # noqa: E402
     append_chat_turn,
     clear_chat_history,
     compact_chat_history_local,
+    has_chat_rollforward,
     load_recent_chat,
     rewind_chat_history,
+    rollforward_chat_history,
 )
 from .interactions import AutonomyScheduler  # noqa: E402
 from .media import (  # noqa: E402
@@ -470,6 +472,7 @@ def run_companion_app(
         "safe_mode": bool(safe_mode),
         "cancel_event": None,
         "last_edit_journal": [],
+        "last_redo_edit_journal": [],
         "mascot_scale": 1.0,
         "tts_req_seq": 0,
         "app_states": {},
@@ -834,11 +837,15 @@ def run_companion_app(
     opts_box.pack_start(bridge_override_check, False, False, 0)
     opts_box.pack_start(link_now_btn, False, False, 0)
     rewind_btn = Gtk.Button(label="Rewind")
-    rewind_btn.set_tooltip_text("Undo the last user/companion exchange (saved to .rewind.bak)")
+    rewind_btn.set_tooltip_text("Undo the last user/companion exchange (saved to .rewind.bak & redo stack)")
+    rollforward_btn = Gtk.Button(label="Rollforward")
+    rollforward_btn.set_tooltip_text("Redo / restore the last rewound chat exchange")
+    rollforward_btn.set_sensitive(has_chat_rollforward(state["app_id"], thread_id=state.get("thread_id")))
     undo_edit_btn = Gtk.Button(label="Undo Edit")
-    undo_edit_btn.set_tooltip_text("Restore files touched during the last Kami turn")
+    undo_edit_btn.set_tooltip_text("Restore files touched during the last Kami turn (toggles to Redo Edit after rollback)")
     undo_edit_btn.set_sensitive(False)
     opts_box.pack_start(rewind_btn, False, False, 0)
+    opts_box.pack_start(rollforward_btn, False, False, 0)
     opts_box.pack_start(undo_edit_btn, False, False, 0)
     hold_btn = Gtk.ToggleButton(label="Hold")
     hold_btn.set_tooltip_text("DND / Hold: pause unprompted interactions & proactive check-ins while typing or busy")
@@ -2918,6 +2925,7 @@ def run_companion_app(
         else:
             prof = get_profile(app_id)
             _append_chat(prof["mascot_name"], prof["greeting"])
+        rollforward_btn.set_sensitive(has_chat_rollforward(app_id, thread_id=tid))
 
     def _trigger_walkout(reason_text=""):
         sound_engine.play_crash(state["app_id"])
@@ -3191,6 +3199,7 @@ def run_companion_app(
             _append_chat("You", user_display)
             state["history"].append({"role": "user", "text": user_display})
             append_chat_turn(cur_app, "You", user_display, thread_id=cur_thread)
+            rollforward_btn.set_sensitive(False)
         state["busy"] = True
         cancel_ev = threading.Event()
         turn_journal = []
@@ -3269,6 +3278,8 @@ def run_companion_app(
                 send_btn.show()
                 if turn_journal:
                     state["last_edit_journal"] = list(turn_journal)
+                    state["last_redo_edit_journal"] = []
+                    undo_edit_btn.set_label("Undo Edit")
                     undo_edit_btn.set_sensitive(True)
                 _set_msg_sensitive(True)
                 attach_btn.set_sensitive(True)
@@ -3427,26 +3438,56 @@ def run_companion_app(
             ev.set()
             status_lbl.set_text("Cancelling active turn...")
 
+    def _refresh_rollforward_btn():
+        rollforward_btn.set_sensitive(has_chat_rollforward(state["app_id"], thread_id=state.get("thread_id")))
+
     def _on_rewind_clicked(_btn=None):
         res = rewind_chat_history(state["app_id"], drop_turns=2, thread_id=state.get("thread_id"))
         if res.get("rewound"):
             _load_app_chat_history(state["app_id"])
             status_lbl.set_text(
-                f"Rewound {res['removed_turns']} message(s) (backup: {Path(res['backup_path']).name})."
+                f"Rewound {res['removed_turns']} message(s) (redo stack: {res.get('redo_depth', 1)})."
             )
         else:
             status_lbl.set_text("Nothing to rewind in this thread.")
+        _refresh_rollforward_btn()
+
+    def _on_rollforward_clicked(_btn=None):
+        res = rollforward_chat_history(state["app_id"], thread_id=state.get("thread_id"))
+        if res.get("rolled_forward"):
+            _load_app_chat_history(state["app_id"])
+            status_lbl.set_text(
+                f"Rolled forward {res['restored_turns']} message(s) (remaining redo: {res.get('remaining_redo', 0)})."
+            )
+        else:
+            status_lbl.set_text("Nothing to roll forward in this thread.")
+        _refresh_rollforward_btn()
 
     def _on_undo_edit_clicked(_btn=None):
         journal = list(state.get("last_edit_journal") or ())
-        if not journal:
+        redo_j = list(state.get("last_redo_edit_journal") or ())
+        if journal:
+            res = rollback_edit_snapshots(journal)
+            state["last_edit_journal"] = []
+            state["last_redo_edit_journal"] = list(res.get("redo_journal") or ())
+            if state["last_redo_edit_journal"]:
+                undo_edit_btn.set_label("Redo Edit")
+                undo_edit_btn.set_sensitive(True)
+            else:
+                undo_edit_btn.set_sensitive(False)
+            n = len(res.get("restored_files") or ())
+            msg = f"Rolled back {n} file edit(s) from the last Kami turn."
+        elif redo_j:
+            res = rollback_edit_snapshots(redo_j)
+            state["last_redo_edit_journal"] = []
+            state["last_edit_journal"] = list(res.get("redo_journal") or ())
+            undo_edit_btn.set_label("Undo Edit")
+            undo_edit_btn.set_sensitive(bool(state["last_edit_journal"]))
+            n = len(res.get("restored_files") or ())
+            msg = f"Redid {n} file edit(s) from the last Kami turn."
+        else:
             undo_edit_btn.set_sensitive(False)
             return
-        res = rollback_edit_snapshots(journal)
-        state["last_edit_journal"] = []
-        undo_edit_btn.set_sensitive(False)
-        n = len(res.get("restored_files") or ())
-        msg = f"Rolled back {n} file edit(s) from the last Kami turn."
         if res.get("errors"):
             msg += f" ({len(res['errors'])} error(s))"
         status_lbl.set_text(msg)
@@ -7974,6 +8015,7 @@ def run_companion_app(
     canvas.connect("drag-data-received", _on_mascot_drag_data)
     stop_btn.connect("clicked", _on_stop_clicked)
     rewind_btn.connect("clicked", _on_rewind_clicked)
+    rollforward_btn.connect("clicked", _on_rollforward_clicked)
     undo_edit_btn.connect("clicked", _on_undo_edit_clicked)
     hold_btn.connect(
         "toggled",
