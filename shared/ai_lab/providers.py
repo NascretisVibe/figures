@@ -1114,6 +1114,8 @@ def gemini_agent_turn(
                     "ok": bool(res.get("ok", False)),
                     "step": len(tool_calls_log) + 1,
                 }
+                if fn_name == "call_companion":
+                    ev["result"] = res
                 tool_calls_log.append(ev)
                 if callable(on_tool_event):
                     try:

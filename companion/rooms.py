@@ -82,6 +82,13 @@ DEFAULT_DECOR = {
     "escalate_model_override": "",
     "display_mode": "auto",
     "accessory_id": "",
+    "auto_tone_lean": "balanced",
+    "fresh_maturity_mode": False,
+    "proactive_enabled": False,
+    "proactive_idle_s": 180,
+    "narrator_interval_s": 0,
+    "corridor_partner": "",
+    "voice_ipa_enabled": False,
 }
 
 ROOM_DECOR_OVERRIDES = {
@@ -112,6 +119,9 @@ ROOM_DECOR_OVERRIDES = {
     },
     "cachyos": {
         "allow_agent_tools": True,
+    },
+    "firefox": {
+        "auto_tone_lean": "lean_casual",
     },
 }
 
@@ -700,3 +710,169 @@ def list_rooms(rooms_dir=None):
             }
         )
     return out
+
+
+STARTER_EMERGENT_PERSONA = (
+    "# Emergent Self-Notes\n\n"
+    "- Quirks, inside jokes, and personality notes developed over time.\n"
+)
+
+_SOUL_FILES = (
+    "memory.md",
+    "medium_term.md",
+    "emergent_persona.md",
+    "room_decor.json",
+    "interactions.json",
+    "mini_app.json",
+    "learning_progress.json",
+)
+_SOUL_FORBIDDEN_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg", ".wav", ".ogg", ".oga", ".flac", ".mp3"})
+
+
+def _emergent_persona_path(app_id, rooms_dir=None):
+    return get_room_dir(app_id, rooms_dir=rooms_dir) / "emergent_persona.md"
+
+
+def load_emergent_persona(app_id, rooms_dir=None):
+    """Read rooms/<app_id>/emergent_persona.md (returning empty string if absent)."""
+    path = _emergent_persona_path(app_id, rooms_dir=rooms_dir)
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def save_emergent_persona(app_id, text, rooms_dir=None):
+    """Atomically write rooms/<app_id>/emergent_persona.md."""
+    path = _emergent_persona_path(app_id, rooms_dir=rooms_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(str(text or ""), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+def append_emergent_persona_note(app_id, note, max_notes=24, rooms_dir=None):
+    """Deduplicate and append a short emergent self-note bullet, capped at max_notes newest entries."""
+    clean = " ".join(str(note or "").strip().split())
+    if not clean:
+        return False
+    if clean.startswith("- "):
+        clean = clean[2:].strip()
+    if not clean:
+        return False
+    current = load_emergent_persona(app_id, rooms_dir=rooms_dir) or STARTER_EMERGENT_PERSONA
+    header_lines = []
+    bullets = []
+    for ln in current.splitlines():
+        s = ln.strip()
+        if s.startswith("- "):
+            bullets.append(s[2:].strip())
+        elif not bullets:
+            header_lines.append(ln)
+    norm_new = clean.lower()
+    if any(b.lower() == norm_new for b in bullets):
+        return False
+    bullets.append(clean[:180])
+    cap = max(1, int(max_notes))
+    if len(bullets) > cap:
+        bullets = bullets[-cap:]
+    header = "\n".join(header_lines).strip() or "# Emergent Self-Notes"
+    body = header + "\n\n" + "\n".join(f"- {b}" for b in bullets) + "\n"
+    save_emergent_persona(app_id, body, rooms_dir=rooms_dir)
+    return True
+
+
+def reset_emergent_persona(app_id, rooms_dir=None):
+    """Reset rooms/<app_id>/emergent_persona.md to the clean starter template."""
+    return save_emergent_persona(app_id, STARTER_EMERGENT_PERSONA, rooms_dir=rooms_dir)
+
+
+def export_companion_soul(app_id, out_zip_path, rooms_dir=None):
+    """Export portable companion soul (memories, emergent notes, decor, mini-app, notes) — zero sprites."""
+    cid = sanitize_room_id(app_id)
+    room_dir = get_room_dir(cid, rooms_dir=rooms_dir)
+    target = Path(out_zip_path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    included = []
+    tmp_zip = target.with_name(f".{target.name}.tmp")
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for fname in _SOUL_FILES:
+                fpath = room_dir / fname
+                if fpath.is_file():
+                    zf.write(fpath, arcname=fname)
+                    included.append(fname)
+            notes_dir = room_dir / "notes"
+            if notes_dir.is_dir():
+                for nfile in sorted(notes_dir.rglob("*")):
+                    if not nfile.is_file():
+                        continue
+                    if nfile.suffix.lower() in _SOUL_FORBIDDEN_EXTS:
+                        continue
+                    rel = nfile.relative_to(room_dir).as_posix()
+                    zf.write(nfile, arcname=rel)
+                    included.append(rel)
+            manifest = {
+                "schema": "figures-companion-soul/v1",
+                "app_id": cid,
+                "files": included,
+            }
+            zf.writestr("soul_manifest.json", json.dumps(manifest, indent=2) + "\n")
+        os.replace(tmp_zip, target)
+    except Exception:
+        tmp_zip.unlink(missing_ok=True)
+        raise
+    return {"zip_path": target, "app_id": cid, "files": included, "size_bytes": int(target.stat().st_size)}
+
+
+def import_companion_soul(zip_path, rooms_dir=None, target_app_id=None):
+    """Safely import a .soul.zip bundle (zip-slip protected, rejects binary sprite/audio assets)."""
+    from pathlib import PurePosixPath
+
+    src = Path(zip_path).expanduser().resolve()
+    if not src.is_file():
+        raise FileNotFoundError(f"Soul archive not found: {src}")
+    with zipfile.ZipFile(src, "r") as zf:
+        infos = zf.infolist()
+        manifest = {}
+        if "soul_manifest.json" in zf.namelist():
+            try:
+                manifest = json.loads(zf.read("soul_manifest.json").decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                manifest = {}
+        app_id = sanitize_room_id(target_app_id or manifest.get("app_id") or src.stem.replace(".soul", ""))
+        dest_room = get_room_dir(app_id, rooms_dir=rooms_dir).resolve()
+        dest_room.mkdir(parents=True, exist_ok=True)
+
+        extracted = 0
+        for info in infos:
+            if info.is_dir():
+                continue
+            raw_name = info.filename
+            if not raw_name or "\x00" in raw_name or raw_name.startswith(("/", "\\")):
+                raise ValueError(f"Unsafe soul archive path: {raw_name!r}")
+            rel = PurePosixPath(raw_name.replace("\\", "/"))
+            if rel.is_absolute() or ".." in rel.parts:
+                raise ValueError(f"Unsafe soul traversal path: {raw_name!r}")
+            if raw_name == "soul_manifest.json":
+                continue
+            if rel.parts[0] in ("assets", "styles", "sounds", "engines"):
+                raise ValueError(f"Soul archive must not contain asset/code folder: {raw_name!r}")
+            if rel.suffix.lower() in _SOUL_FORBIDDEN_EXTS:
+                raise ValueError(f"Soul archive must not contain binary media asset: {raw_name!r}")
+            allowed = (len(rel.parts) == 1 and rel.parts[0] in _SOUL_FILES) or (
+                len(rel.parts) >= 2 and rel.parts[0] == "notes"
+            )
+            if not allowed:
+                continue
+            out_path = (dest_room / Path(*rel.parts)).resolve()
+            if not str(out_path).startswith(str(dest_room) + os.sep):
+                raise ValueError(f"Soul archive escapes room dir: {raw_name!r}")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as rfh, out_path.open("wb") as wfh:
+                shutil.copyfileobj(rfh, wfh)
+            extracted += 1
+    return {"app_id": app_id, "files_extracted": extracted, "room_dir": dest_room}

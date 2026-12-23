@@ -418,6 +418,7 @@ _ALLOWED_CONFIG_KEYS = frozenset(
         "companion_use_thread_embeddings",
         "companion_pack_server_url",
         "openai_compat_base_url",
+        "figures_theme",
     }
 )
 _ALLOWED_DIALOGS = frozenset({"settings", "kami_hub", "room_hub", "decor", "practice", "forge", "companion_studio"})

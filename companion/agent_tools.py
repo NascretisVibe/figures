@@ -375,6 +375,21 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 "required": ["action"],
             },
         },
+        {
+            "name": "call_companion",
+            "description": (
+                "Call another companion into the room for one bounded guest reply (depth 1). "
+                "The target companion may respond visibly or choose silent=true to just listen."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "target_app_id": {"type": "STRING", "description": "Companion ID to call (e.g. 'gimp', 'krita', 'inkscape', 'firefox', 'pepako_puppet')."},
+                    "question": {"type": "STRING", "description": "Focused question or handoff note for the guest companion."},
+                },
+                "required": ["target_app_id", "question"],
+            },
+        },
     ]
     return read_tools + write_tools
 
@@ -870,6 +885,22 @@ def execute_agent_tool(
                 ext_id = str(a.get("app_id") or a.get("filename") or "").strip()
                 return approve_extension_for_core(ext_id)
             return {"ok": False, "error": f"Unknown companion_studio action: {action!r}"}
+
+        if tname == "call_companion":
+            if clean_app == "cachyos":
+                return {"ok": False, "error": "call_companion is disabled in cachyos read-only mode."}
+            from ai_lab.config import load_config
+            from .corridor import call_companion_friend
+
+            return call_companion_friend(
+                from_app_id=clean_app,
+                target_app_id=str(a.get("target_app_id") or ""),
+                question=str(a.get("question") or ""),
+                config=load_config(),
+                rooms_dir=rooms_dir,
+                depth=0,
+                max_depth=1,
+            )
 
         if tname == "run_shell":
             cmd = str(a.get("command") or "")

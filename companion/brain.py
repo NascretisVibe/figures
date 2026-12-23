@@ -30,7 +30,13 @@ from .media import format_media_badges  # noqa: E402
 from .profiles import classify_auto_mode, get_mode, get_profile, list_character_styles  # noqa: E402
 from .practice import format_practice_context_snippet  # noqa: E402
 from .rag import retrieve_scoped_context  # noqa: E402
-from .rooms import default_decor_for, default_privacy_for, get_room_dir, load_combined_memory  # noqa: E402
+from .rooms import (  # noqa: E402
+    default_decor_for,
+    default_privacy_for,
+    get_room_dir,
+    load_combined_memory,
+    load_emergent_persona,
+)
 from .threads import load_effective_medium_term_memory  # noqa: E402
 
 _NOISY_HISTORY_ROLES = frozenset({"tools used", "kami action"})
@@ -410,6 +416,9 @@ def ask_companion(
     max_tool_steps=None,
     cancel_event=None,
     edit_journal=None,
+    tone_lean=None,
+    allow_silent=False,
+    extra_context="",
 ):
     """Ask the scoped Companion LLM, routing general chat, escalation/vision, or opt-in Orchestrator."""
     profile = get_profile(app_id)
@@ -481,21 +490,6 @@ def ask_companion(
         }
     )
 
-    if raw_mode == "auto":
-        if decision_res.get("used") and decision_res.get("reply_mode") in ("buddy", "critic", "guide"):
-            effective_mode = decision_res["reply_mode"]
-        else:
-            effective_mode = classify_auto_mode(user_message, has_snapshot=use_vision)
-    else:
-        effective_mode = raw_mode
-    mode_info = get_mode(effective_mode)
-
-    general_model = cfg.get("companion_general_model") or "gemma-4-31b-it"
-    escalate_model = cfg.get("companion_escalate_model") or "gemini-helium"
-    orch_provider = cfg.get("companion_orchestrator_provider") or "gemini"
-    orch_model = cfg.get("companion_orchestrator_model") or "gemini-4-neon"
-    base_provider = cfg.get("companion_provider") or "gemini"
-
     decor_cfg = default_decor_for(profile["app_id"])
     dfile = get_room_dir(profile["app_id"], rooms_dir=rooms_dir) / "room_decor.json"
     if dfile.is_file():
@@ -505,6 +499,22 @@ def ask_companion(
                 decor_cfg.update(loaded_d)
         except (OSError, json.JSONDecodeError):
             pass
+
+    eff_tone_lean = str(tone_lean if tone_lean is not None else decor_cfg.get("auto_tone_lean", "balanced")).strip().lower()
+    if raw_mode == "auto":
+        if decision_res.get("used") and decision_res.get("reply_mode") in ("buddy", "critic", "guide"):
+            effective_mode = decision_res["reply_mode"]
+        else:
+            effective_mode = classify_auto_mode(user_message, has_snapshot=use_vision, tone_lean=eff_tone_lean)
+    else:
+        effective_mode = raw_mode
+    mode_info = get_mode(effective_mode)
+
+    general_model = cfg.get("companion_general_model") or "gemma-4-31b-it"
+    escalate_model = cfg.get("companion_escalate_model") or "gemini-helium"
+    orch_provider = cfg.get("companion_orchestrator_provider") or "gemini"
+    orch_model = cfg.get("companion_orchestrator_model") or "gemini-4-neon"
+    base_provider = cfg.get("companion_provider") or "gemini"
 
     if use_orchestrator is None:
         use_orch = bool(decor_cfg.get("use_orchestrator", False))
@@ -648,24 +658,33 @@ def ask_companion(
         else '"always empty string"'
     )
     can_emit_actions = bool(profile["app_id"] == "pepako_puppet" or use_orch)
+    silent_hint = ',"silent":false' if allow_silent else ""
+    silent_rule = (
+        ' Set "silent":true (or text "[SILENT]") if you prefer to just listen quietly without chiming in.'
+        if allow_silent
+        else ""
+    )
     if effective_mode == "roast" and allow_walkout:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},"choices":[],'
-            '"terminate_session":false}'
+            f'"memory_note":{mem_hint},"persona_note":"rare short quirk/inside-joke self-note or empty","choices":[]'
+            f'{silent_hint},"terminate_session":false}}'
         )
         walkout_rule = (
             " Set terminate_session=true ONLY if the canvas/edit is hilariously catastrophic or eye-bleeding."
+            + silent_rule
         )
     elif can_emit_actions:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},"choices":[],"actions":[]}}'
+            f'"memory_note":{mem_hint},"persona_note":"rare short quirk/inside-joke self-note or empty","choices":[]'
+            f'{silent_hint},"actions":[]}}'
         )
         walkout_rule = (
             " Optionally include 0-4 clickable follow-up options in 'choices' as "
             '[{"label":"short button","reply":"message sent when clicked"}]. '
-            "When the user explicitly asks to change Figures settings/UI/companion/engine, add a provider preset, "
+            + silent_rule
+            + " When the user explicitly asks to change Figures settings/UI/companion/engine, add a provider preset, "
             "clean memory, compact chat, add an interaction, or open a tool, include allowlisted entries in 'actions' "
             "(types: set_ui_mode{mode:clean|workshop}, switch_app{app_id}, set_motion_style{motion_style}, "
             "set_sprite_style{style_id}, set_sprite_fx{fx_id}, update_config{updates:{companion_provider,"
@@ -673,7 +692,7 @@ def ask_companion(
             "companion_orchestrator_model,companion_thinking_level,companion_use_decision_router,"
             "companion_decision_controls_mood,companion_autostart_kami,companion_autolink_follow_focus,"
             "companion_max_tool_steps,companion_auto_continue_turns,companion_use_thread_embeddings,"
-            "companion_pack_server_url,openai_compat_base_url,add_model_preset:{provider,model}}}, "
+            "companion_pack_server_url,openai_compat_base_url,figures_theme,add_model_preset:{provider,model}}}, "
             "cleanup_memory{app_id}, compact_chat{app_id}, add_interaction{app_id,interaction}, "
             "open_dialog{dialog:settings|kami_hub|room_hub|decor|practice|forge|companion_studio}, "
             "submit_request{from_app_id,kind,title,details}). "
@@ -682,11 +701,13 @@ def ask_companion(
     else:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},"choices":[]}}'
+            f'"memory_note":{mem_hint},"persona_note":"rare short quirk/inside-joke self-note or empty","choices":[]'
+            f'{silent_hint}}}'
         )
         walkout_rule = (
             " Optionally include 0-4 clickable follow-up options in 'choices' as "
             '[{"label":"short button","reply":"message sent when clicked"}].'
+            + silent_rule
         )
 
     can_use_tools_with_media = (not has_media) or (multimodal_fn is None)
@@ -741,13 +762,24 @@ def ask_companion(
     )
 
     # Prefix-cache-friendly ordering: static persona & output contract FIRST, dynamic mode/state/message LAST.
+    active_persona = (
+        f"You are {profile['mascot_name']}, a freshly initialized desktop companion for {profile['display_name']} "
+        "developing your own voice over time."
+        if bool(decor_cfg.get("fresh_maturity_mode", False))
+        else profile["persona_prompt"]
+    )
     system_prompt = (
-        f"{profile['persona_prompt']}\n"
+        f"{active_persona}\n"
         f"Output valid JSON ONLY (no markdown fences) matching:\n{schema_line}\n"
         f"{walkout_rule}{tool_rule}\n"
         f"{mode_info['prompt']}\n"
         f"{length_rule}"
     )
+
+    emergent_txt = load_emergent_persona(profile["app_id"], rooms_dir=rooms_dir).strip()
+    emergent_section = f"Emergent Self-Notes:\n{emergent_txt}\n\n" if emergent_txt else ""
+    extra_ctx_clean = str(extra_context or "").strip()
+    extra_section = f"{extra_ctx_clean}\n\n" if extra_ctx_clean else ""
 
     media_badge_txt = format_media_badges(media_attachments)
     media_section = f"Attached Media:\n{media_badge_txt}\n\n" if media_badge_txt else ""
@@ -758,6 +790,7 @@ def ask_companion(
     user_prompt = (
         f"Active App: {profile['display_name']} (Mascot: {profile['mascot_name']})\n\n"
         f"Persistent User Memory:\n{mem_block}\n\n"
+        f"{emergent_section}"
         f"{med_section}"
         f"{practice_section}"
         f"{rag_section}"
@@ -765,6 +798,7 @@ def ask_companion(
         f"Recent Action History:\n{act_block}\n\n"
         f"Mode: {mode_info['label']}\n\n"
         f"Live App State:\n{state_block}\n\n"
+        f"{extra_section}"
         f"{media_section}"
         f"User message: {clean_user_msg}"
     )
@@ -774,6 +808,8 @@ def ask_companion(
             "mood": "idle",
             "text": "(Turn cancelled by user.)",
             "memory_note": "",
+            "persona_note": "",
+            "silent": False,
             "terminate_session": False,
             "actions": [],
             "choices": [],
@@ -873,6 +909,8 @@ def ask_companion(
     mood = "idle"
     reply_text = raw_text.strip()
     memory_note = ""
+    persona_note = ""
+    is_silent = False
     terminate_session = False
     actions = []
     choices = []
@@ -880,13 +918,17 @@ def ask_companion(
 
     try:
         parsed = extract_json_block(raw_text)
-        if isinstance(parsed, dict) and parsed.get("text"):
+        if isinstance(parsed, dict) and (parsed.get("text") is not None or parsed.get("silent")):
             cand_mood = str(parsed.get("mood") or "idle").strip().lower()
             mood = cand_mood if cand_mood in VALID_MOODS else "idle"
             reply_text = str(parsed.get("text") or "").strip()
             memory_note = str(parsed.get("memory_note") or "").strip()
+            persona_note = str(parsed.get("persona_note") or "").strip()
             terminate_session = bool(parsed.get("terminate_session", False)) and allow_walkout
             choices = sanitize_companion_choices(parsed.get("choices"))
+            is_silent = bool(parsed.get("silent", False)) or (reply_text.upper() == "[SILENT]")
+            if is_silent and reply_text.upper() == "[SILENT]":
+                reply_text = ""
             if can_emit_actions and parsed.get("actions"):
                 from .orchestrator import validate_kami_actions
 
@@ -896,6 +938,10 @@ def ask_companion(
     except ValueError:
         mood, reply_text = _salvage_partial_json_text(raw_text)
 
+    if allow_silent and reply_text.strip().upper() == "[SILENT]":
+        is_silent = True
+        reply_text = ""
+
     if decision_res.get("used") and controls_mood:
         dec_mood = decision_res.get("mood")
         if dec_mood in VALID_MOODS:
@@ -903,6 +949,7 @@ def ask_companion(
 
     if not allow_memory_write:
         memory_note = ""
+        persona_note = ""
 
     norm_usage, usage_summary = format_usage_summary(resp.get("usage"))
 
@@ -910,6 +957,8 @@ def ask_companion(
         "mood": mood,
         "text": reply_text,
         "memory_note": memory_note,
+        "persona_note": persona_note,
+        "silent": is_silent,
         "terminate_session": terminate_session,
         "actions": actions,
         "choices": choices,

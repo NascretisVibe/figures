@@ -198,22 +198,35 @@ from .practice import (  # noqa: E402
     toggle_challenge_done,
 )
 from .rooms import (  # noqa: E402
+    append_emergent_persona_note,
     append_room_memory_note,
     copy_pack_assets_to_room,
     ensure_room,
+    export_companion_soul,
     export_room_bundle,
+    import_companion_soul,
     import_room_bundle,
     list_rooms,
+    load_emergent_persona,
     load_room_decor,
     load_room_memory,
     load_room_privacy,
     load_shared_memory,
+    reset_emergent_persona,
+    save_emergent_persona,
     save_room_decor,
     save_room_memory,
     save_room_privacy,
     save_shared_memory,
     summarize_room,
 )
+from .corridor import call_companion_friend  # noqa: E402
+from .proactive import (  # noqa: E402
+    ProactiveController,
+    is_fullscreen_window_active,
+    run_screen_narrator,
+)
+from .theming import build_gtk_theme_css, list_themes, resolve_theme  # noqa: E402
 from .server import CompanionIPCServer  # noqa: E402
 from .roaming import MascotRoamer  # noqa: E402
 from .threads import (  # noqa: E402
@@ -355,6 +368,7 @@ def run_companion_app(
     app_linker = AppAutoLinker()
     bridge_overrides = BridgeOverrideController()
     autonomy = AutonomyScheduler()
+    proactive_ctrl = ProactiveController()
     watcher = VisualChangeWatcher(
         threshold_pct=float(cfg.get("companion_watch_threshold_pct", 6.0)),
         min_cooldown_s=45.0,
@@ -444,57 +458,22 @@ def run_companion_app(
     }
     typewriter = TypewriterSpeechController()
 
-    # --- CSS for mascot speech bubble & inline quick-chat bar ---
+    # --- CSS for mascot speech bubble & inline quick-chat bar (semantic theming) ---
     css = Gtk.CssProvider()
-    css.load_from_data(
-        b"""
-        .companion-bubble,
-        .companion-bubble:backdrop {
-            background-color: rgba(20, 24, 34, 0.94);
-            color: #f4f6fa;
-            border: 2px solid #4cc9f0;
-            border-radius: 14px;
-            padding: 9px 13px;
-        }
-        .companion-bubble label,
-        .companion-bubble label:backdrop {
-            color: #f4f6fa;
-        }
-        .companion-bubble scrolledwindow,
-        .companion-bubble viewport {
-            background-color: transparent;
-            border: none;
-        }
-        .companion-quickbar {
-            background-color: rgba(20, 24, 34, 0.92);
-            border: 1.5px solid rgba(76, 201, 240, 0.72);
-            border-radius: 14px;
-            padding: 3px 6px;
-        }
-        .companion-quick-entry {
-            background: transparent;
-            background-color: rgba(12, 15, 22, 0.65);
-            color: #f4f6fa;
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 10px;
-            padding: 3px 8px;
-            font-size: 11px;
-        }
-        .companion-quick-btn {
-            background-color: rgba(76, 201, 240, 0.18);
-            color: #eaf6ff;
-            border: 1px solid rgba(76, 201, 240, 0.45);
-            border-radius: 9px;
-            padding: 2px 7px;
-            min-height: 0;
-            min-width: 0;
-            font-size: 11px;
-        }
-        .companion-quick-btn:hover {
-            background-color: rgba(76, 201, 240, 0.35);
-        }
-        """
-    )
+
+    def _apply_theme(theme_id="default", persist=False):
+        theme_doc = resolve_theme(theme_id)
+        css.load_from_data(build_gtk_theme_css(theme_doc).encode("utf-8"))
+        state["figures_theme"] = theme_doc["id"]
+        if persist:
+            cfg["figures_theme"] = theme_doc["id"]
+            try:
+                save_config(cfg)
+            except Exception:
+                pass
+
+    state["figures_theme"] = str(cfg.get("figures_theme") or "default").strip().lower()
+    _apply_theme(state["figures_theme"], persist=False)
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER
     )
@@ -693,8 +672,12 @@ def run_companion_app(
     new_thread_btn.set_tooltip_text("Start a new split conversation thread (chat/dev/research)")
     groups_recall_btn = Gtk.Button(label="Groups & Recall...")
     groups_recall_btn.set_tooltip_text("Manage thread groups, edit medium-term memory, and search past threads")
+    corridor_combo = Gtk.ComboBoxText()
+    corridor_combo.set_tooltip_text("Optional Corridor partner (max 1 sequential guest reply per prompt)")
     thread_bar.pack_start(Gtk.Label(label="Thread:"), False, False, 0)
     thread_bar.pack_start(thread_combo, True, True, 0)
+    thread_bar.pack_start(Gtk.Label(label="Corridor:"), False, False, 0)
+    thread_bar.pack_start(corridor_combo, False, False, 0)
     thread_bar.pack_start(new_thread_btn, False, False, 0)
     thread_bar.pack_start(groups_recall_btn, False, False, 0)
     root.pack_start(thread_bar, False, False, 0)
@@ -824,6 +807,9 @@ def run_companion_app(
     undo_edit_btn.set_sensitive(False)
     opts_box.pack_start(rewind_btn, False, False, 0)
     opts_box.pack_start(undo_edit_btn, False, False, 0)
+    hold_btn = Gtk.ToggleButton(label="Hold")
+    hold_btn.set_tooltip_text("DND / Hold: pause unprompted interactions & proactive check-ins while typing or busy")
+    opts_box.pack_start(hold_btn, False, False, 0)
     opts_box.pack_start(call_back_btn, False, False, 0)
     root.pack_start(opts_box, False, False, 0)
 
@@ -1281,6 +1267,49 @@ def run_companion_app(
     comp_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
     comp_grid.set_border_width(8)
 
+    # Global Core theme selector + Active Companion Milestone 2 controls
+    theme_combo = _compact_combo(Gtk.ComboBoxText())
+    for _th_id, _th_lbl in list_themes().items():
+        theme_combo.append(_th_id, _th_lbl)
+    theme_combo.set_active_id(state["figures_theme"])
+    theme_combo.connect(
+        "changed",
+        lambda c: (
+            None if state.get("syncing_ui") else (
+                _apply_theme(c.get_active_id() or "default", persist=True),
+                status_lbl.set_text(f"Theme -> {c.get_active_id() or 'default'}"),
+            )
+        ),
+    )
+
+    tone_lean_combo = _compact_combo(Gtk.ComboBoxText())
+    for _tl_id, _tl_lbl in (
+        ("lean_casual", "Lean Casual"),
+        ("balanced", "Balanced"),
+        ("lean_guide", "Lean Guide"),
+    ):
+        tone_lean_combo.append(_tl_id, _tl_lbl)
+    tone_lean_combo.set_active_id(str(initial_decor.get("auto_tone_lean") or "balanced"))
+    tone_lean_combo.set_tooltip_text("Bias Auto mode toward casual banter or guiding answers for this companion")
+
+    proactive_check = Gtk.CheckButton(label="Proactive Check-Ins")
+    proactive_check.set_active(bool(initial_decor.get("proactive_enabled", False)))
+    proactive_check.set_tooltip_text("Allow this companion to start a conversation when idle (pauses on Hold, typing, or fullscreen)")
+
+    narrator_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    narrator_spin = Gtk.SpinButton.new_with_range(0, 300, 15)
+    narrator_spin.set_value(int(initial_decor.get("narrator_interval_s", 0) or 0))
+    narrator_box.pack_start(Gtk.Label(label="Narrator (s):"), False, False, 0)
+    narrator_box.pack_start(narrator_spin, False, False, 0)
+
+    ipa_check = Gtk.CheckButton(label="IPA Phoneme Layer")
+    ipa_check.set_active(bool(initial_decor.get("voice_ipa_enabled", False)))
+    ipa_check.set_tooltip_text("Run speech text through the composable rule-based IPA/phoneme front-end layer")
+
+    fresh_maturity_check = Gtk.CheckButton(label="Fresh Maturity Mode")
+    fresh_maturity_check.set_active(bool(initial_decor.get("fresh_maturity_mode", False)))
+    fresh_maturity_check.set_tooltip_text("Start from a minimal neutral persona to test emergent self-notes growth")
+
     # Re-home rows cleanly into Global Core vs Active Companion
     for _row_widgets, _target_grid, _ridx in (
         ([(Gtk.Label(label="Provider:", xalign=1.0), 0, 1), (provider_row, 1, 1), (orch_box, 2, 1)], global_grid, 0),
@@ -1291,15 +1320,19 @@ def run_companion_app(
         ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], global_grid, 5),
         ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], global_grid, 6),
         ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], global_grid, 7),
-        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], global_grid, 8),
+        ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_combo, 1, 2)], global_grid, 8),
+        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], global_grid, 9),
         ([(Gtk.Label(label="Room Model Override:", xalign=1.0), 0, 1), (room_model_entry, 1, 1), (room_esc_model_entry, 2, 1)], comp_grid, 0),
         ([(use_orch_check, 1, 1), (agent_tools_check, 2, 1)], comp_grid, 1),
         ([(Gtk.Label(label="Voice Mode:", xalign=1.0), 0, 1), (voice_mode_combo, 1, 1), (stride_box, 2, 1)], comp_grid, 2),
         ([(Gtk.Label(label="Animalese Bank:", xalign=1.0), 0, 1), (bank_combo, 1, 1), (voice_opts_btn, 2, 1)], comp_grid, 3),
         ([(Gtk.Label(label="Bubble Font:", xalign=1.0), 0, 1), (font_combo, 1, 1), (fx_box, 2, 1)], comp_grid, 4),
         ([(Gtk.Label(label="Sprite Style:", xalign=1.0), 0, 1), (style_combo, 1, 1), (roam_check, 2, 1)], comp_grid, 5),
-        ([(paid_only_check, 1, 1), (auto_react_check, 2, 1)], comp_grid, 6),
-        ([(walkout_check, 1, 1), (sgrid_btns, 2, 1)], comp_grid, 7),
+        ([(Gtk.Label(label="Auto-Tone Lean:", xalign=1.0), 0, 1), (tone_lean_combo, 1, 1), (ipa_check, 2, 1)], comp_grid, 6),
+        ([(proactive_check, 1, 1), (narrator_box, 2, 1)], comp_grid, 7),
+        ([(fresh_maturity_check, 1, 1), (paid_only_check, 2, 1)], comp_grid, 8),
+        ([(auto_react_check, 1, 1), (walkout_check, 2, 1)], comp_grid, 9),
+        ([(sgrid_btns, 1, 2)], comp_grid, 10),
     ):
         for _w, _col, _span in _row_widgets:
             _par = _w.get_parent()
@@ -1344,6 +1377,12 @@ def run_companion_app(
     mem_tools_bar.pack_start(practice_btn, False, False, 0)
     mem_tools_bar.pack_start(decor_btn, False, False, 0)
     mem_tools_bar.pack_start(copy_room_assets_btn, False, False, 0)
+    export_soul_btn = Gtk.Button(label="Export Soul...")
+    export_soul_btn.set_tooltip_text("Export portable memories, emergent self-notes, decor, and mini-app (zero sprites)")
+    import_soul_btn = Gtk.Button(label="Import Soul...")
+    import_soul_btn.set_tooltip_text("Import a .soul.zip bundle into this companion's room")
+    mem_tools_bar.pack_start(export_soul_btn, False, False, 0)
+    mem_tools_bar.pack_start(import_soul_btn, False, False, 0)
 
     mem_nb = Gtk.Notebook()
 
@@ -1364,6 +1403,23 @@ def run_companion_app(
     shared_mem_buf.set_text(load_shared_memory())
     shared_mem_scroll.add(shared_mem_view)
     mem_nb.append_page(shared_mem_scroll, Gtk.Label(label="Shared Hallway"))
+
+    emg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    emg_scroll = Gtk.ScrolledWindow()
+    emg_scroll.set_min_content_height(95)
+    emg_view = Gtk.TextView()
+    emg_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    emg_buf = emg_view.get_buffer()
+    emg_buf.set_text(load_emergent_persona(profile["app_id"]))
+    emg_scroll.add(emg_view)
+    emg_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    save_emg_btn = Gtk.Button(label="Save Self-Notes")
+    reset_emg_btn = Gtk.Button(label="Reset Self-Notes")
+    emg_btns.pack_end(save_emg_btn, False, False, 0)
+    emg_btns.pack_end(reset_emg_btn, False, False, 0)
+    emg_box.pack_start(emg_scroll, True, True, 0)
+    emg_box.pack_start(emg_btns, False, False, 0)
+    mem_nb.append_page(emg_box, Gtk.Label(label="Emergent Self-Notes"))
 
     hist_scroll = Gtk.ScrolledWindow()
     hist_scroll.set_min_content_height(90)
@@ -1798,6 +1854,12 @@ def run_companion_app(
         decor["motion_style"] = str(state.get("motion_style") or "smooth")
         decor["display_mode"] = str(state.get("display_mode") or "auto")
         decor["accessory_id"] = str(state.get("accessory_id") or "")
+        decor["auto_tone_lean"] = str(tone_lean_combo.get_active_id() or "balanced")
+        decor["proactive_enabled"] = bool(proactive_check.get_active())
+        decor["narrator_interval_s"] = int(narrator_spin.get_value())
+        decor["voice_ipa_enabled"] = bool(ipa_check.get_active())
+        decor["fresh_maturity_mode"] = bool(fresh_maturity_check.get_active())
+        decor["corridor_partner"] = str(corridor_combo.get_active_id() or "")
         decor["charms"] = list(decor_stage.pinned_charms)
         decor["furniture"] = list(decor_stage.pinned_furniture)
         decor["orbiting_helpers"] = list(decor_stage.pinned_agents)
@@ -1955,6 +2017,21 @@ def run_companion_app(
             else ""
         )
         canvas.set_accessory(acc_id, badge_label=_badge_lbl)
+        state["syncing_ui"] = True
+        try:
+            tone_lean_combo.set_active_id(str(decor.get("auto_tone_lean") or "balanced"))
+            proactive_check.set_active(bool(decor.get("proactive_enabled", False)))
+            narrator_spin.set_value(int(decor.get("narrator_interval_s", 0) or 0))
+            ipa_check.set_active(bool(decor.get("voice_ipa_enabled", False)))
+            fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
+            corridor_combo.remove_all()
+            corridor_combo.append("", "Solo")
+            for _cp in list_profile_ids(base_only=bool(state.get("base_only"))):
+                if _cp != app_id:
+                    corridor_combo.append(_cp, get_profile(_cp)["mascot_name"])
+            corridor_combo.set_active_id(str(decor.get("corridor_partner") or ""))
+        finally:
+            state["syncing_ui"] = False
         roam_en = bool(decor.get("roam_enabled", False))
         state["roam_enabled"] = roam_en
         roamer.set_enabled(roam_en)
@@ -2596,6 +2673,7 @@ def run_companion_app(
         info = ensure_room(app_id)
         room_path_lbl.set_text(f"Room: {info['room_dir']}/")
         room_mem_buf.set_text(load_room_memory(app_id))
+        emg_buf.set_text(load_emergent_persona(app_id))
 
     def _refresh_thread_combo(app_id, select_tid=None):
         prev_sync = state.get("syncing_ui", False)
@@ -3010,10 +3088,21 @@ def run_companion_app(
                 tag = f"{prof['mascot_name']} · {meta['model']}"
                 if meta.get("used_vision"):
                     tag += f" + {len(media_list)} media" if media_list else " + vision"
-                _append_chat(tag, res["text"])
-                state["history"].append({"role": prof["mascot_name"], "text": res["text"]})
-                append_chat_turn(cur_app, prof["mascot_name"], res["text"], thread_id=cur_thread)
-                _speak_in_bubble(res["text"], mood=res["mood"])
+                if res.get("silent"):
+                    status_lbl.set_text(f"{prof['mascot_name']} listened quietly.")
+                    sm.set_mood(res.get("mood") or "idle")
+                    canvas.poke_puppet(fx=12.0, fy=-40.0)
+                else:
+                    _append_chat(tag, res["text"])
+                    state["history"].append({"role": prof["mascot_name"], "text": res["text"]})
+                    append_chat_turn(cur_app, prof["mascot_name"], res["text"], thread_id=cur_thread)
+                    _speak_in_bubble(res["text"], mood=res["mood"])
+                for tc in t_calls:
+                    if tc.get("name") == "call_companion" and isinstance(tc.get("result"), dict):
+                        gr = tc["result"]
+                        if gr.get("ok") and not gr.get("silent") and gr.get("text"):
+                            _append_chat(f"Guest · {gr.get('mascot_name')}", gr["text"])
+                            append_chat_turn(cur_app, f"Guest · {gr.get('mascot_name')}", gr["text"], thread_id=cur_thread)
                 dec_style = meta.get("decision_sprite_style")
                 if dec_style is not None and state["app_id"] == cur_app:
                     _set_sprite_style(dec_style, persist=False)
@@ -3029,6 +3118,41 @@ def run_companion_app(
                     if append_room_memory_note(cur_app, res["memory_note"]):
                         if state["app_id"] == cur_app:
                             room_mem_buf.set_text(load_room_memory(cur_app))
+                if res.get("persona_note"):
+                    if append_emergent_persona_note(cur_app, res["persona_note"]):
+                        if state["app_id"] == cur_app:
+                            emg_buf.set_text(load_emergent_persona(cur_app))
+
+                partner_id = str(corridor_combo.get_active_id() or "").strip()
+                if partner_id and partner_id != cur_app and not res.get("silent") and res.get("text"):
+                    _prim_txt = res["text"]
+                    _prim_name = prof["mascot_name"]
+
+                    def _corridor_worker():
+                        try:
+                            gr = call_companion_friend(
+                                from_app_id=cur_app,
+                                target_app_id=partner_id,
+                                question=f"React briefly (or stay silent) to this exchange. User: {user_text[:200]} | {_prim_name}: {_prim_txt[:220]}",
+                                config=cur_cfg,
+                                depth=0,
+                                max_depth=1,
+                            )
+                        except Exception:
+                            gr = {"ok": False}
+
+                        def _corridor_done():
+                            if gr.get("ok"):
+                                if gr.get("silent"):
+                                    status_lbl.set_text(f"{gr.get('mascot_name', partner_id)} listened quietly in Corridor.")
+                                elif gr.get("text"):
+                                    _append_chat(f"Corridor · {gr['mascot_name']}", gr["text"])
+                                    append_chat_turn(cur_app, f"Corridor · {gr['mascot_name']}", gr["text"], thread_id=cur_thread)
+                            return False
+
+                        GLib.idle_add(_corridor_done)
+
+                    threading.Thread(target=_corridor_worker, daemon=True).start()
 
                 eff_lbl = get_mode(meta.get("effective_mode", cur_mode))["label"]
                 status_parts = [
@@ -7202,6 +7326,59 @@ def run_companion_app(
     stop_btn.connect("clicked", _on_stop_clicked)
     rewind_btn.connect("clicked", _on_rewind_clicked)
     undo_edit_btn.connect("clicked", _on_undo_edit_clicked)
+    hold_btn.connect(
+        "toggled",
+        lambda b: (
+            proactive_ctrl.set_hold(b.get_active()),
+            status_lbl.set_text("Hold / DND ON (proactive check-ins paused)." if b.get_active() else "Hold / DND OFF."),
+        ),
+    )
+    msg_buf.connect("changed", lambda _b: proactive_ctrl.note_user_typing())
+    for _m2_cb in (proactive_check, ipa_check, fresh_maturity_check):
+        _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    corridor_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    narrator_spin.connect("value-changed", lambda _s: None if state.get("syncing_ui") else _save_voice_decor())
+
+    def _on_save_emg(_b=None):
+        s_it, e_it = emg_buf.get_bounds()
+        save_emergent_persona(state["app_id"], emg_buf.get_text(s_it, e_it, True))
+        settings_status_lbl.set_text(f"Saved emergent self-notes for {state['app_id']}.")
+
+    def _on_reset_emg(_b=None):
+        reset_emergent_persona(state["app_id"])
+        emg_buf.set_text(load_emergent_persona(state["app_id"]))
+        settings_status_lbl.set_text(f"Reset emergent self-notes for {state['app_id']}.")
+
+    def _on_export_soul(_b=None):
+        fc = Gtk.FileChooserDialog(title="Export Companion Soul (.soul.zip)", parent=settings_win, action=Gtk.FileChooserAction.SAVE)
+        fc.set_current_name(f"{state['app_id']}.soul.zip")
+        fc.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Export", Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK and fc.get_filename():
+            try:
+                res = export_companion_soul(state["app_id"], fc.get_filename())
+                settings_status_lbl.set_text(f"Exported soul ({len(res['files'])} files, zero sprites) -> {res['zip_path']}")
+            except Exception as exc:
+                settings_status_lbl.set_text(f"Soul export failed: {exc}")
+        fc.destroy()
+
+    def _on_import_soul(_b=None):
+        fc = Gtk.FileChooserDialog(title="Import Companion Soul (.soul.zip)", parent=settings_win, action=Gtk.FileChooserAction.OPEN)
+        fc.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Import", Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK and fc.get_filename():
+            try:
+                res = import_companion_soul(fc.get_filename(), target_app_id=state["app_id"])
+                _load_app_room_memory(state["app_id"])
+                _sync_voice_ui_from_room(state["app_id"])
+                settings_status_lbl.set_text(f"Imported soul ({res['files_extracted']} files) into {res['app_id']}.")
+            except Exception as exc:
+                settings_status_lbl.set_text(f"Soul import failed: {exc}")
+        fc.destroy()
+
+    save_emg_btn.connect("clicked", _on_save_emg)
+    reset_emg_btn.connect("clicked", _on_reset_emg)
+    export_soul_btn.connect("clicked", _on_export_soul)
+    import_soul_btn.connect("clicked", _on_import_soul)
 
     settings_btn.connect("clicked", _open_settings_window)
     settings_close_btn.connect("clicked", _hide_settings_window)
@@ -7434,15 +7611,42 @@ def run_companion_app(
             or sm.speaking
             or typewriter.active
             or state["walked_out"]
+            or proactive_ctrl.hold_enabled
             or _get_msg_text().strip()
             or quick_entry.get_text().strip()
         ):
             return True
+        now_m = time.monotonic()
         try:
             decor = load_room_decor(state["app_id"])
+            if decor.get("proactive_enabled"):
+                idle_s = (now_m - proactive_ctrl.last_typing_ts) if proactive_ctrl.last_typing_ts > 0 else float(decor.get("proactive_idle_s", 180))
+                ok_p, _reason = proactive_ctrl.should_trigger(
+                    now_m,
+                    idle_s=idle_s,
+                    proactive_enabled=True,
+                    cooldown_s=float(decor.get("proactive_idle_s", 180) or 180),
+                    fullscreen_active=is_fullscreen_window_active(),
+                )
+                narr_iv = int(decor.get("narrator_interval_s", 0) or 0)
+                if ok_p and narr_iv > 0 and (now_m - proactive_ctrl.last_narrator_ts) >= narr_iv:
+                    proactive_ctrl.note_narrator_fired(now_m)
+                    cur_app = state["app_id"]
+                    cur_cfg = dict(cfg)
+                    acts = action_history.recent(8)
+                    astate = state["app_states"].get(cur_app)
+
+                    def _narr_worker():
+                        nr = run_screen_narrator(cur_app, cur_cfg, acts, app_state=astate, interval_s=narr_iv)
+                        if nr.get("speak") and nr.get("opener"):
+                            proactive_ctrl.note_proactive_fired()
+                            GLib.idle_add(lambda: (_speak_in_bubble(nr["opener"], mood=nr.get("mood") or "idle"), _append_chat(get_profile(cur_app)["mascot_name"], nr["opener"]), False)[-1])
+
+                    threading.Thread(target=_narr_worker, daemon=True).start()
+                    return True
             picked = autonomy.pick_unprompted(
                 state["app_id"],
-                time.monotonic(),
+                now_m,
                 decor,
                 available_states=(state.get("pack") or {}).get("available_states"),
             )
