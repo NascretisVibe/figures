@@ -1320,6 +1320,61 @@ def run_companion_app(
     tab_global.pack_start(global_grid, False, False, 0)
     settings_nb.append_page(tab_global, Gtk.Label(label="Global Core"))
 
+    mem_hdr_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    room_path_lbl = Gtk.Label(
+        label=f"Room: {initial_room['room_dir']}/",
+        xalign=0.0,
+    )
+    room_path_lbl.set_ellipsize(2)
+    mem_hdr_bar.pack_start(room_path_lbl, True, True, 0)
+    open_room_btn = Gtk.Button(label="Open Room Folder")
+    save_mem_btn = Gtk.Button(label="Save Memory")
+    mem_hdr_bar.pack_start(open_room_btn, False, False, 0)
+    mem_hdr_bar.pack_start(save_mem_btn, False, False, 0)
+
+    mem_tools_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    test_voice_btn = Gtk.Button(label="Test Voice")
+    practice_btn = Gtk.Button(label="Practice & Roadmap...")
+    decor_btn = Gtk.Button(label="Decor & Mini-Agents...")
+    copy_room_assets_btn = Gtk.Button(label="Copy Sprites to Room")
+    copy_room_assets_btn.set_tooltip_text(
+        "Copy the active sprite pack into rooms/<app_id>/assets/ and switch to 'Room Assets (Custom)' for isolated editing"
+    )
+    mem_tools_bar.pack_start(test_voice_btn, False, False, 0)
+    mem_tools_bar.pack_start(practice_btn, False, False, 0)
+    mem_tools_bar.pack_start(decor_btn, False, False, 0)
+    mem_tools_bar.pack_start(copy_room_assets_btn, False, False, 0)
+
+    mem_nb = Gtk.Notebook()
+
+    room_mem_scroll = Gtk.ScrolledWindow()
+    room_mem_scroll.set_min_content_height(110)
+    room_mem_view = Gtk.TextView()
+    room_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    room_mem_buf = room_mem_view.get_buffer()
+    room_mem_buf.set_text(load_room_memory(profile["app_id"]))
+    room_mem_scroll.add(room_mem_view)
+    mem_nb.append_page(room_mem_scroll, Gtk.Label(label="Room Memory"))
+
+    shared_mem_scroll = Gtk.ScrolledWindow()
+    shared_mem_scroll.set_min_content_height(110)
+    shared_mem_view = Gtk.TextView()
+    shared_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    shared_mem_buf = shared_mem_view.get_buffer()
+    shared_mem_buf.set_text(load_shared_memory())
+    shared_mem_scroll.add(shared_mem_view)
+    mem_nb.append_page(shared_mem_scroll, Gtk.Label(label="Shared Hallway"))
+
+    hist_scroll = Gtk.ScrolledWindow()
+    hist_scroll.set_min_content_height(90)
+    hist_view = Gtk.TextView()
+    hist_view.set_editable(False)
+    hist_view.set_cursor_visible(False)
+    hist_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    hist_buf = hist_view.get_buffer()
+    hist_buf.set_text("(no synced actions yet)")
+    hist_scroll.add(hist_view)
+
     tab_companion = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     tab_companion.set_border_width(8)
     tab_companion.pack_start(comp_grid, False, False, 0)
