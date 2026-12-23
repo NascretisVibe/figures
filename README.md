@@ -47,8 +47,13 @@
 ## Setup & Usage
 
 ```bash
-# Install portable XDG launcher (`figures` + legacy `ai-companion`) with SVG app icon
+# Install portable XDG launcher (`figures` pointing to scripts/figures.py) with SVG app icon
 python3 scripts/install_desktop_launcher.py --install
+
+# Launch Figures (clean primary entrypoint)
+python3 scripts/figures.py                            # Default launch
+python3 scripts/figures.py --safe-mode                # Pause all extensions for recovery
+python3 scripts/figures.py --base-only --sandbox /tmp/figures_kami_sandbox --xwayland
 
 # Symlink & validate the live Antigravity hook bridge plugin
 ./scripts/install_antigravity_bridge.sh

@@ -1,15 +1,22 @@
 """Multi-app X-tan / Wilber Companion core modules."""
 
-from .agy_tools import (
-    copy_to_clipboard,
-    fetch_agy_plugins,
-    fetch_agy_usage,
-    format_agy_live_state,
-    manage_agy_plugin,
-    merge_antigravity_hook_event,
-    parse_agy_usage_output,
-    recommend_slash_commands,
-)
+try:
+    from .agy_tools import (
+        copy_to_clipboard,
+        fetch_agy_plugins,
+        fetch_agy_usage,
+        format_agy_live_state,
+        manage_agy_plugin,
+        merge_antigravity_hook_event,
+        parse_agy_usage_output,
+        recommend_slash_commands,
+    )
+    _HAS_AGY_TOOLS = True
+except ImportError:
+    _HAS_AGY_TOOLS = False
+    copy_to_clipboard = fetch_agy_plugins = fetch_agy_usage = None  # type: ignore[assignment]
+    format_agy_live_state = manage_agy_plugin = merge_antigravity_hook_event = None  # type: ignore[assignment]
+    parse_agy_usage_output = recommend_slash_commands = None  # type: ignore[assignment]
 from .audio import SENTENCE_VOICE_MODES, SoundEngine, generate_blip_wav, list_sound_styles
 from .brain import ask_companion, format_app_state
 from .decor import (
@@ -28,15 +35,22 @@ from .fonts import (
 )
 from .heuristics import HeuristicEngine
 from .history import append_chat_turn, clear_chat_history, load_recent_chat
-from .kameleon_tools import (
-    fetch_kameleon_doctor,
-    fetch_kameleon_profiles,
-    format_kameleon_live_state,
-    launch_kameleon_gui,
-    load_kameleon_profile,
-    rollback_kameleon_latest,
-    save_kameleon_profile,
-)
+try:
+    from .kameleon_tools import (
+        fetch_kameleon_doctor,
+        fetch_kameleon_profiles,
+        format_kameleon_live_state,
+        launch_kameleon_gui,
+        load_kameleon_profile,
+        rollback_kameleon_latest,
+        save_kameleon_profile,
+    )
+    _HAS_KAMELEON_TOOLS = True
+except ImportError:
+    _HAS_KAMELEON_TOOLS = False
+    fetch_kameleon_doctor = fetch_kameleon_profiles = format_kameleon_live_state = None  # type: ignore[assignment]
+    launch_kameleon_gui = load_kameleon_profile = rollback_kameleon_latest = None  # type: ignore[assignment]
+    save_kameleon_profile = None  # type: ignore[assignment]
 from .memory import append_memory_note, load_memory, save_memory
 from .practice import (
     AUDACITY_TRACK,

@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-APP_ENTRY = REPO_ROOT / "scripts" / "wilber_companion.py"
+APP_ENTRY = REPO_ROOT / "scripts" / "figures.py"
 ICON_CANDIDATES = (
     REPO_ROOT / "assets" / "icons" / "ai-desktop-companion.svg",
     REPO_ROOT / "assets" / "wilber_custom" / "idle.png",
@@ -35,7 +35,9 @@ def _pick_icon() -> str:
 
 
 def _build_wrapper_script(repo_root: Path, python_bin: str) -> str:
-    target = repo_root / "scripts" / "wilber_companion.py"
+    target = repo_root / "scripts" / "figures.py"
+    if not target.is_file():
+        target = repo_root / "scripts" / "wilber_companion.py"
     if not target.is_file():
         target = repo_root / "companion" / "app.py"
     return (

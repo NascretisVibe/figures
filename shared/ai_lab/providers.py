@@ -924,6 +924,7 @@ def gemini_agent_turn(
     thinking_level=None,
     auto_continue_segments=0,
     media_items=None,
+    cancel_event=None,
 ):
     """Run a multi-step Gemini native function-calling loop (preserving thoughtSignature parts)."""
     if not api_key:
@@ -1021,7 +1022,33 @@ def gemini_agent_turn(
             )
         seg_finished = False
         for _step in range(steps_per_seg):
+            if cancel_event is not None and cancel_event.is_set():
+                return {
+                    "text": "(Turn cancelled by user.)",
+                    "thinking": "\n\n".join(thought_chunks).strip(),
+                    "tool_calls": tool_calls_log,
+                    "tool_summary": _summarize_tool_calls(tool_calls_log),
+                    "hit_step_limit": False,
+                    "cancelled": True,
+                    "usage": {k: v for k, v in usage_totals.items() if v},
+                    "latency_ms": int((time.monotonic() - start) * 1000),
+                    "model": model,
+                    "provider": "gemini",
+                }
             data = _post(allow_tools=True)
+            if cancel_event is not None and cancel_event.is_set():
+                return {
+                    "text": "(Turn cancelled by user.)",
+                    "thinking": "\n\n".join(thought_chunks).strip(),
+                    "tool_calls": tool_calls_log,
+                    "tool_summary": _summarize_tool_calls(tool_calls_log),
+                    "hit_step_limit": False,
+                    "cancelled": True,
+                    "usage": {k: v for k, v in usage_totals.items() if v},
+                    "latency_ms": int((time.monotonic() - start) * 1000),
+                    "model": model,
+                    "provider": "gemini",
+                }
             _accum_usage(data)
             candidates = data.get("candidates") or []
             if not candidates:
@@ -1063,6 +1090,19 @@ def gemini_agent_turn(
 
             resp_parts = []
             for fc in fn_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return {
+                        "text": "(Turn cancelled by user.)",
+                        "thinking": "\n\n".join(thought_chunks).strip(),
+                        "tool_calls": tool_calls_log,
+                        "tool_summary": _summarize_tool_calls(tool_calls_log),
+                        "hit_step_limit": False,
+                        "cancelled": True,
+                        "usage": {k: v for k, v in usage_totals.items() if v},
+                        "latency_ms": int((time.monotonic() - start) * 1000),
+                        "model": model,
+                        "provider": "gemini",
+                    }
                 fn_name = str(fc.get("name") or "")
                 fn_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
                 res = tool_executor(fn_name, fn_args)

@@ -45,6 +45,35 @@ _CLEAN_SKIP_DIRS = frozenset(
     {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "dist", "build", "node_modules", ".mypy_cache"}
 )
 _CLEAN_SKIP_FILES = frozenset({"config.json", ".env", "HANDOFF.md"})
+_CLEAN_SKIP_TOP_DIRS = frozenset({"antigravity_plugin", "bridges"})
+_CLEAN_SKIP_REL_PATHS = frozenset(
+    {
+        "companion/cachyos_tools.py",
+        "companion/kameleon_tools.py",
+        "companion/theme_generator.py",
+        "companion/agy_tools.py",
+        "scripts/wilber_companion.py",
+        "scripts/install_antigravity_bridge.sh",
+        "scripts/install_bridges.py",
+        "tests/test_cachyos_tools.py",
+        "tests/test_kameleon_kompanion.py",
+        "tests/test_kompanion_theme_generator.py",
+        "tests/test_agy_tools.py",
+        "tests/test_bridges_and_polish.py",
+        "tests/test_wilber_demo_ipc.py",
+    }
+)
+_COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
+    "cachyos": ("companion/cachyos_tools.py",),
+    "kde_konqi": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),
+    "kde_kori": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),
+    "kde_katie": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),
+    "antigravity_tan": ("companion/agy_tools.py", "antigravity_plugin/antigravity-companion-bridge"),
+    "krita": ("bridges/krita",),
+    "inkscape": ("bridges/inkscape",),
+    "audacity": ("bridges/audacity",),
+    "firefox": ("bridges/firefox",),
+}
 
 
 def sanitize_pack_id(raw_id: str) -> str:
@@ -200,6 +229,18 @@ def export_companion_pack(
                         if _should_skip_asset(rel) or rel.as_posix() == "pack.json":
                             continue
                         zf.write(item, arcname=f"{cid}/{rel.as_posix()}")
+                for extra_rel in _COMPANION_EXTRA_PATHS.get(cid, ()):
+                    extra_src = _REPO_ROOT / extra_rel
+                    if extra_src.is_file():
+                        zf.write(extra_src, arcname=f"{cid}/extras/{extra_rel}")
+                    elif extra_src.is_dir():
+                        for e_item in sorted(extra_src.rglob("*")):
+                            if not e_item.is_file():
+                                continue
+                            e_rel = e_item.relative_to(_REPO_ROOT)
+                            if any(p in _CLEAN_SKIP_DIRS for p in e_rel.parts):
+                                continue
+                            zf.write(e_item, arcname=f"{cid}/extras/{e_rel.as_posix()}")
         os.replace(tmp_zip, target)
     except Exception:
         tmp_zip.unlink(missing_ok=True)
@@ -633,6 +674,10 @@ def export_clean_figures_repo(
         rel = item.relative_to(src_root)
         parts = rel.parts
         if any(p in _CLEAN_SKIP_DIRS for p in parts):
+            continue
+        if parts and parts[0] in _CLEAN_SKIP_TOP_DIRS:
+            continue
+        if rel.as_posix() in _CLEAN_SKIP_REL_PATHS:
             continue
         if item.name in _CLEAN_SKIP_FILES or item.name.startswith(".env."):
             continue

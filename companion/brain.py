@@ -121,6 +121,27 @@ def selected_names_str(selected_layers):
     return out
 
 
+def sanitize_companion_choices(raw_choices):
+    """Normalize up to 4 optional clickable follow-up choice pills."""
+    if not isinstance(raw_choices, list):
+        return []
+    out = []
+    for item in raw_choices:
+        if isinstance(item, str):
+            lbl = item.strip()[:48]
+            rep = item.strip()
+        elif isinstance(item, dict):
+            lbl = str(item.get("label") or item.get("text") or item.get("reply") or "").strip()[:48]
+            rep = str(item.get("reply") or item.get("text") or item.get("label") or "").strip()
+        else:
+            continue
+        if lbl and rep:
+            out.append({"label": lbl, "reply": rep})
+        if len(out) >= 4:
+            break
+    return out
+
+
 def _accepts_kwarg(fn, name):
     try:
         sig = inspect.signature(fn)
@@ -387,6 +408,8 @@ def ask_companion(
     chat_fn=None,
     multimodal_fn=None,
     max_tool_steps=None,
+    cancel_event=None,
+    edit_journal=None,
 ):
     """Ask the scoped Companion LLM, routing general chat, escalation/vision, or opt-in Orchestrator."""
     profile = get_profile(app_id)
@@ -628,7 +651,7 @@ def ask_companion(
     if effective_mode == "roast" and allow_walkout:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},'
+            f'"memory_note":{mem_hint},"choices":[],'
             '"terminate_session":false}'
         )
         walkout_rule = (
@@ -637,10 +660,12 @@ def ask_companion(
     elif can_emit_actions:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},"actions":[]}}'
+            f'"memory_note":{mem_hint},"choices":[],"actions":[]}}'
         )
         walkout_rule = (
-            " When the user explicitly asks to change Figures settings/UI/companion/engine, add a provider preset, "
+            " Optionally include 0-4 clickable follow-up options in 'choices' as "
+            '[{"label":"short button","reply":"message sent when clicked"}]. '
+            "When the user explicitly asks to change Figures settings/UI/companion/engine, add a provider preset, "
             "clean memory, compact chat, add an interaction, or open a tool, include allowlisted entries in 'actions' "
             "(types: set_ui_mode{mode:clean|workshop}, switch_app{app_id}, set_motion_style{motion_style}, "
             "set_sprite_style{style_id}, set_sprite_fx{fx_id}, update_config{updates:{companion_provider,"
@@ -650,15 +675,19 @@ def ask_companion(
             "companion_max_tool_steps,companion_auto_continue_turns,companion_use_thread_embeddings,"
             "companion_pack_server_url,openai_compat_base_url,add_model_preset:{provider,model}}}, "
             "cleanup_memory{app_id}, compact_chat{app_id}, add_interaction{app_id,interaction}, "
-            "open_dialog{dialog:settings|kami_hub|room_hub|decor|practice|forge}, submit_request{from_app_id,kind,title,details}). "
+            "open_dialog{dialog:settings|kami_hub|room_hub|decor|practice|forge|companion_studio}, "
+            "submit_request{from_app_id,kind,title,details}). "
             "Never include secrets/api_keys. Leave actions=[] for normal chat."
         )
     else:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint}}}'
+            f'"memory_note":{mem_hint},"choices":[]}}'
         )
-        walkout_rule = ""
+        walkout_rule = (
+            " Optionally include 0-4 clickable follow-up options in 'choices' as "
+            '[{"label":"short button","reply":"message sent when clicked"}].'
+        )
 
     can_use_tools_with_media = (not has_media) or (multimodal_fn is None)
     tool_decls = (
@@ -740,6 +769,40 @@ def ask_companion(
         f"User message: {clean_user_msg}"
     )
 
+    if cancel_event is not None and cancel_event.is_set():
+        return {
+            "mood": "idle",
+            "text": "(Turn cancelled by user.)",
+            "memory_note": "",
+            "terminate_session": False,
+            "actions": [],
+            "choices": [],
+            "cancelled": True,
+            "meta": {
+                "provider": active_provider,
+                "model": model,
+                "effective_mode": effective_mode,
+                "escalated": is_escalated,
+                "used_orchestrator": use_orch,
+                "used_vision": use_vision,
+                "media_count": len(media_list),
+                "latency_ms": 0,
+                "thinking_stripped": False,
+                "rag_count": len(rag_snippets),
+                "paid_only_enforced": paid_only_enforced,
+                "thinking_level": resolved_thinking,
+                "usage": {},
+                "usage_summary": "",
+                "decision_routed": bool(decision_res.get("used")),
+                "decision_sprite_style": None,
+                "decision_motion_trigger": None,
+                "hit_step_limit": False,
+                "tool_summary": "",
+                "tool_calls": [],
+                "cancelled": True,
+            },
+        }
+
     if tool_decls:
         loop_fn = agent_loop_fn or gemini_agent_turn
         loop_kwargs = {
@@ -749,7 +812,12 @@ def ask_companion(
             "user_prompt": user_prompt,
             "tool_declarations": tool_decls,
             "tool_executor": lambda n, a: execute_agent_tool(
-                n, a, app_id=profile["app_id"], rooms_dir=rooms_dir, allow_git_push=bool(allow_git_push)
+                n,
+                a,
+                app_id=profile["app_id"],
+                rooms_dir=rooms_dir,
+                allow_git_push=bool(allow_git_push),
+                edit_journal=edit_journal,
             ),
             "temperature": 0.25,
             "max_tokens": 16384,
@@ -764,6 +832,8 @@ def ask_companion(
             loop_kwargs["on_tool_event"] = on_tool_event
         if agent_loop_fn is None or _accepts_kwarg(loop_fn, "auto_continue_segments"):
             loop_kwargs["auto_continue_segments"] = eff_auto_continue
+        if agent_loop_fn is None or _accepts_kwarg(loop_fn, "cancel_event"):
+            loop_kwargs["cancel_event"] = cancel_event
         resp = loop_fn(**loop_kwargs)
     elif has_media:
         call_mm = multimodal_fn or chat_complete_multimodal
@@ -805,6 +875,8 @@ def ask_companion(
     memory_note = ""
     terminate_session = False
     actions = []
+    choices = []
+    was_cancelled = bool(resp.get("cancelled", False) or (cancel_event is not None and cancel_event.is_set()))
 
     try:
         parsed = extract_json_block(raw_text)
@@ -814,6 +886,7 @@ def ask_companion(
             reply_text = str(parsed.get("text") or "").strip()
             memory_note = str(parsed.get("memory_note") or "").strip()
             terminate_session = bool(parsed.get("terminate_session", False)) and allow_walkout
+            choices = sanitize_companion_choices(parsed.get("choices"))
             if can_emit_actions and parsed.get("actions"):
                 from .orchestrator import validate_kami_actions
 
@@ -839,6 +912,8 @@ def ask_companion(
         "memory_note": memory_note,
         "terminate_session": terminate_session,
         "actions": actions,
+        "choices": choices,
+        "cancelled": was_cancelled,
         "meta": {
             "provider": active_provider,
             "model": model,
@@ -864,5 +939,6 @@ def ask_companion(
             "hit_step_limit": bool(resp.get("hit_step_limit", False)),
             "tool_summary": str(resp.get("tool_summary") or ""),
             "tool_calls": list(resp.get("tool_calls") or []),
+            "cancelled": was_cancelled,
         },
     }

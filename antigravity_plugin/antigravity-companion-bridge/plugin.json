@@ -1,9 +1,0 @@
-{
-  "name": "antigravity-companion-bridge",
-  "version": "0.1.0",
-  "description": "Streams live Antigravity App 2.0 telemetry (model, plan/execution mode, workspace, step count, and turn lifecycle) to the Desktop Companion.",
-  "logo": "logo.svg",
-  "author": {
-    "name": "AI GIMP Addons"
-  }
-}

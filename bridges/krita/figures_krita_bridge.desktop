@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Service
-ServiceTypes=Krita/PythonPlugin
-X-KDE-Library=figures_krita_bridge
-X-Python-2-Compatible=false
-X-Krita-Manual=Manual.html
-Name=Figures Companion Bridge (Kiki)
-Comment=Sync active Krita document dimensions, color model, layers, and saves to Figures (Kiki) over localhost IPC.

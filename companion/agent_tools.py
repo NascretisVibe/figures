@@ -349,7 +349,10 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "description": "'list', 'create', 'read_file', 'write_file', 'validate', or 'set_appearance'.",
+                        "description": (
+                            "'list', 'create', 'read_file', 'write_file', 'validate', 'set_appearance', "
+                            "'extensions_list', 'extensions_check', or 'extensions_approve'."
+                        ),
                     },
                     "app_id": {"type": "STRING", "description": "Target companion ID."},
                     "mascot_name": {"type": "STRING", "description": "Mascot name (for 'create')."},
@@ -376,6 +379,29 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
     return read_tools + write_tools
 
 
+def rollback_edit_snapshots(journal: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Restore files touched in a recorded edit_journal in reverse order."""
+    restored: List[str] = []
+    errors: List[str] = []
+    for entry in reversed(list(journal or ())):
+        if not isinstance(entry, dict):
+            continue
+        raw_p = str(entry.get("path") or "").strip()
+        if not raw_p:
+            continue
+        p = Path(raw_p)
+        try:
+            if entry.get("existed"):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(str(entry.get("previous_content") or ""), encoding="utf-8")
+            elif p.is_file():
+                p.unlink()
+            restored.append(raw_p)
+        except OSError as exc:
+            errors.append(f"{raw_p}: {exc}")
+    return {"ok": not errors, "restored_files": restored, "errors": errors}
+
+
 def execute_agent_tool(
     name: str,
     args: Optional[Dict[str, Any]],
@@ -383,6 +409,7 @@ def execute_agent_tool(
     repo_root: Optional[Path] = None,
     rooms_dir: Optional[Path] = None,
     allow_git_push: bool = False,
+    edit_journal: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Safely execute a single local tool call for Kami or read-only CachyOS-tan."""
     clean_app = sanitize_room_id(app_id)
@@ -527,6 +554,8 @@ def execute_agent_tool(
                 updated = text
                 for start_idx, end_idx, new_s in reversed(spans):
                     updated = updated[:start_idx] + new_s + updated[end_idx:]
+                if edit_journal is not None:
+                    edit_journal.append({"path": str(target), "existed": True, "previous_content": text})
                 target.write_text(updated, encoding="utf-8")
                 return {
                     "ok": True,
@@ -546,6 +575,8 @@ def execute_agent_tool(
             if count > 1 and not replace_all:
                 return {"ok": False, "error": f"target snippet matched {count} times; provide more context or set replace_all=true."}
             updated = text.replace(old_s, new_s) if replace_all else text.replace(old_s, new_s, 1)
+            if edit_journal is not None:
+                edit_journal.append({"path": str(target), "existed": True, "previous_content": text})
             target.write_text(updated, encoding="utf-8")
             return {"ok": True, "path": str(target), "replacements": count if replace_all else 1, "edits_applied": 1}
 
@@ -559,6 +590,10 @@ def execute_agent_tool(
                 return {"ok": False, "error": f"File already exists (set overwrite=true): {target}"}
             target.parent.mkdir(parents=True, exist_ok=True)
             content = str(a.get("content") if a.get("content") is not None else "")
+            if edit_journal is not None:
+                existed_before = target.is_file()
+                prev_txt = target.read_text(encoding="utf-8", errors="replace") if existed_before else ""
+                edit_journal.append({"path": str(target), "existed": existed_before, "previous_content": prev_txt})
             target.write_text(content, encoding="utf-8")
             return {"ok": True, "path": str(target), "bytes_written": len(content.encode("utf-8"))}
 
@@ -820,6 +855,20 @@ def execute_agent_tool(
                     "accessory_id": decor["accessory_id"],
                     "motion_style": decor["motion_style"],
                 }
+            if action == "extensions_list":
+                from .extensions import discover_extensions
+
+                return {"ok": True, "extensions": discover_extensions()}
+            if action == "extensions_check":
+                from .extensions import check_extension_compatibility
+
+                ext_id = str(a.get("app_id") or a.get("filename") or "").strip()
+                return check_extension_compatibility(ext_id)
+            if action == "extensions_approve":
+                from .extensions import approve_extension_for_core
+
+                ext_id = str(a.get("app_id") or a.get("filename") or "").strip()
+                return approve_extension_for_core(ext_id)
             return {"ok": False, "error": f"Unknown companion_studio action: {action!r}"}
 
         if tname == "run_shell":

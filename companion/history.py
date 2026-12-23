@@ -147,3 +147,45 @@ def compact_chat_history_local(app_id, keep_recent=4, history_dir=None, rooms_di
         "backup_path": str(bak_path),
         "mode": "local",
     }
+
+
+def rewind_chat_history(app_id, drop_turns=2, history_dir=None, rooms_dir=None, thread_id=None):
+    """Remove the last N chat records from history JSONL after saving a .rewind.bak backup."""
+    import os
+    import shutil
+
+    path = _history_file(app_id, history_dir=history_dir, rooms_dir=rooms_dir, thread_id=thread_id)
+    if not path.is_file():
+        return {"rewound": False, "before_turns": 0, "after_turns": 0, "removed_turns": 0, "backup_path": ""}
+    raw_lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not raw_lines:
+        return {"rewound": False, "before_turns": 0, "after_turns": 0, "removed_turns": 0, "backup_path": ""}
+    bak_path = path.with_name(f"{path.name}.rewind.bak")
+    shutil.copy2(path, bak_path)
+    drop_n = max(1, int(drop_turns))
+    kept = raw_lines[:-drop_n] if drop_n < len(raw_lines) else []
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+    os.replace(tmp, path)
+    return {
+        "rewound": True,
+        "before_turns": len(raw_lines),
+        "after_turns": len(kept),
+        "removed_turns": len(raw_lines) - len(kept),
+        "backup_path": str(bak_path),
+    }
+
+
+def restore_chat_rewind_backup(app_id, history_dir=None, rooms_dir=None, thread_id=None):
+    """Restore history JSONL from <name>.rewind.bak if present."""
+    import os
+    import shutil
+
+    path = _history_file(app_id, history_dir=history_dir, rooms_dir=rooms_dir, thread_id=thread_id)
+    bak_path = path.with_name(f"{path.name}.rewind.bak")
+    if not bak_path.is_file():
+        return {"restored": False, "path": str(path), "backup_path": str(bak_path)}
+    tmp = path.with_name(f".{path.name}.tmp")
+    shutil.copy2(bak_path, tmp)
+    os.replace(tmp, path)
+    return {"restored": True, "path": str(path), "backup_path": str(bak_path)}

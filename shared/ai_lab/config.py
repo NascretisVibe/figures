@@ -5,7 +5,19 @@ import json
 import os
 from pathlib import Path
 
-CONFIG_DIR = Path.home() / ".config" / "ai_gimp_addons"
+def resolve_figures_config_dir(home=None):
+    """Resolve Figures config dir: FIGURES_CONFIG_DIR -> ~/.config/figures -> legacy ~/.config/ai_gimp_addons."""
+    env_dir = (os.environ.get("FIGURES_CONFIG_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    base_home = Path(home).expanduser().resolve() if home is not None else Path.home()
+    fig_dir = base_home / ".config" / "figures"
+    if fig_dir.exists():
+        return fig_dir
+    return base_home / ".config" / "ai_gimp_addons"
+
+
+CONFIG_DIR = resolve_figures_config_dir()
 CONFIG_PATH = CONFIG_DIR / "config.json"
 CACHE_DIR = Path.home() / ".cache" / "ai_gimp_addons"
 
@@ -43,6 +55,7 @@ DEFAULT_CONFIG = {
     "companion_pack_server_url": "",
     "companion_pack_server_token": "",
     "disabled_companions": [],
+    "force_enabled_extensions": [],
     "openai_compat_base_url": "http://127.0.0.1:11434/v1",
     "companion_mode": "auto",
     "companion_port": 18421,

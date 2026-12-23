@@ -31,27 +31,48 @@ from ai_lab.providers import GEMINI_TTS_MODELS, GEMINI_TTS_VOICES, ProviderError
 from ai_lab.segmentation import prepare_image_for_api  # noqa: E402
 from ai_lab.sprite_engines import load_custom_pack_engine  # noqa: E402
 
-from .agy_tools import (  # noqa: E402
-    ALLOWED_PLUGIN_ACTIONS,
-    copy_to_clipboard,
-    create_agy_theme_plugin,
-    fetch_agy_plugins,
-    fetch_agy_usage,
-    format_agy_live_state,
-    launch_agy_in_terminal,
-    list_agy_themes,
-    manage_agy_plugin,
-    merge_antigravity_hook_event,
-    recommend_slash_commands,
-)
+try:
+    from .agy_tools import (  # noqa: E402
+        ALLOWED_PLUGIN_ACTIONS,
+        copy_to_clipboard,
+        create_agy_theme_plugin,
+        fetch_agy_plugins,
+        fetch_agy_usage,
+        format_agy_live_state,
+        launch_agy_in_terminal,
+        list_agy_themes,
+        manage_agy_plugin,
+        merge_antigravity_hook_event,
+        recommend_slash_commands,
+    )
+    _HAS_AGY_TOOLS = True
+except ImportError:
+    _HAS_AGY_TOOLS = False
+    ALLOWED_PLUGIN_ACTIONS = ()
+    copy_to_clipboard = create_agy_theme_plugin = fetch_agy_plugins = None
+    fetch_agy_usage = format_agy_live_state = launch_agy_in_terminal = None
+    list_agy_themes = manage_agy_plugin = merge_antigravity_hook_event = None
+    recommend_slash_commands = None
+from .agent_tools import rollback_edit_snapshots  # noqa: E402
 from .audio import SoundEngine  # noqa: E402
 from .brain import ask_companion  # noqa: E402
-from .cachyos_tools import (  # noqa: E402
-    BUILTIN_SENSITIVE_PATHS,
-    collect_disk_usage,
-    collect_failed_services,
-    collect_pending_updates,
-    collect_system_summary,
+try:
+    from .cachyos_tools import (  # noqa: E402
+        BUILTIN_SENSITIVE_PATHS,
+        collect_disk_usage,
+        collect_failed_services,
+        collect_pending_updates,
+        collect_system_summary,
+    )
+    _HAS_CACHYOS_TOOLS = True
+except ImportError:
+    _HAS_CACHYOS_TOOLS = False
+    BUILTIN_SENSITIVE_PATHS = ()
+    collect_disk_usage = collect_failed_services = collect_pending_updates = collect_system_summary = None
+from .extensions import (  # noqa: E402
+    CORE_API_VERSION,
+    approve_extension_for_core,
+    discover_extensions,
 )
 from .decor import (  # noqa: E402
     CHARM_CATALOG,
@@ -88,6 +109,7 @@ from .history import (  # noqa: E402
     clear_chat_history,
     compact_chat_history_local,
     load_recent_chat,
+    rewind_chat_history,
 )
 from .interactions import AutonomyScheduler  # noqa: E402
 from .media import (  # noqa: E402
@@ -118,23 +140,37 @@ from .orchestrator import (  # noqa: E402
     submit_companion_request,
     triage_requests_with_kami,
 )
-from .kameleon_tools import (  # noqa: E402
-    fetch_kameleon_doctor,
-    fetch_kameleon_profiles,
-    format_kameleon_live_state,
-    install_kameleon_store_addon,
-    launch_kameleon_gui,
-    load_kameleon_profile,
-    rollback_kameleon_latest,
-    save_kameleon_profile,
-)
-from .theme_generator import (  # noqa: E402
-    DEFAULT_WALLPAPER_MODEL,
-    generate_theme_set_blueprint,
-    generate_wallpaper_with_nano_banana,
-    materialize_theme_set_in_kameleon,
-    search_store_for_blueprint,
-)
+try:
+    from .kameleon_tools import (  # noqa: E402
+        fetch_kameleon_doctor,
+        fetch_kameleon_profiles,
+        format_kameleon_live_state,
+        install_kameleon_store_addon,
+        launch_kameleon_gui,
+        load_kameleon_profile,
+        rollback_kameleon_latest,
+        save_kameleon_profile,
+    )
+    _HAS_KAMELEON_TOOLS = True
+except ImportError:
+    _HAS_KAMELEON_TOOLS = False
+    fetch_kameleon_doctor = fetch_kameleon_profiles = format_kameleon_live_state = None
+    install_kameleon_store_addon = launch_kameleon_gui = load_kameleon_profile = None
+    rollback_kameleon_latest = save_kameleon_profile = None
+try:
+    from .theme_generator import (  # noqa: E402
+        DEFAULT_WALLPAPER_MODEL,
+        generate_theme_set_blueprint,
+        generate_wallpaper_with_nano_banana,
+        materialize_theme_set_in_kameleon,
+        search_store_for_blueprint,
+    )
+    _HAS_THEME_GENERATOR = True
+except ImportError:
+    _HAS_THEME_GENERATOR = False
+    DEFAULT_WALLPAPER_MODEL = ""
+    generate_theme_set_blueprint = generate_wallpaper_with_nano_banana = None
+    materialize_theme_set_in_kameleon = search_store_for_blueprint = None
 from .profiles import (  # noqa: E402
     APP_PROFILES,
     COMPANION_MODES,
@@ -242,6 +278,7 @@ def run_companion_app(
     character_dir=None,
     base_only=False,
     sandbox_dir=None,
+    safe_mode=False,
 ):
     """Launch the GTK3 Companion chat window, PNGTuber overlay, and IPC server."""
     import gi
@@ -389,6 +426,10 @@ def run_companion_app(
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
         "base_only": bool(base_only),
         "sandbox_dir": str(sb_root) if sb_root is not None else "",
+        "safe_mode": bool(safe_mode),
+        "cancel_event": None,
+        "last_edit_journal": [],
+        "mascot_scale": 1.0,
         "tts_req_seq": 0,
         "app_states": {},
         "snapshots": {},
@@ -579,7 +620,9 @@ def run_companion_app(
     mascot_win.add(mascot_vbox)
 
     # --- Companion Chat & Control Window ---
-    chat_win = Gtk.Window(title="Figures — AI Desktop Companion")
+    chat_win = Gtk.Window(
+        title="Figures — AI Desktop Companion [SAFE MODE]" if safe_mode else "Figures — AI Desktop Companion"
+    )
     chat_win.set_default_size(740, 620)
     if app_icon_path.is_file():
         try:
@@ -688,6 +731,12 @@ def run_companion_app(
     attach_bar.hide()
     root.pack_start(attach_bar, False, False, 0)
 
+    # Clickable follow-up choices bar (hidden unless companion emits choices)
+    choices_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    choices_bar.set_no_show_all(True)
+    choices_bar.hide()
+    root.pack_start(choices_bar, False, False, 0)
+
     # Multiline Input bar (Enter to send, Shift+Enter for newline, Ctrl+V paste image)
     input_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     msg_scroll = Gtk.ScrolledWindow()
@@ -711,9 +760,16 @@ def run_companion_app(
     send_btn = Gtk.Button(label="Send")
     send_btn.get_style_context().add_class("suggested-action")
     send_btn.set_valign(Gtk.Align.END)
+    stop_btn = Gtk.Button(label="Stop")
+    stop_btn.get_style_context().add_class("destructive-action")
+    stop_btn.set_valign(Gtk.Align.END)
+    stop_btn.set_tooltip_text("Cancel the active companion turn")
+    stop_btn.set_no_show_all(True)
+    stop_btn.hide()
     input_box.pack_start(msg_scroll, True, True, 0)
     input_box.pack_start(attach_btn, False, False, 0)
     input_box.pack_start(send_btn, False, False, 0)
+    input_box.pack_start(stop_btn, False, False, 0)
     root.pack_start(input_box, False, False, 0)
 
     def _get_msg_text():
@@ -761,6 +817,13 @@ def run_companion_app(
     opts_box.pack_start(auto_link_check, False, False, 0)
     opts_box.pack_start(bridge_override_check, False, False, 0)
     opts_box.pack_start(link_now_btn, False, False, 0)
+    rewind_btn = Gtk.Button(label="Rewind")
+    rewind_btn.set_tooltip_text("Undo the last user/companion exchange (saved to .rewind.bak)")
+    undo_edit_btn = Gtk.Button(label="Undo Edit")
+    undo_edit_btn.set_tooltip_text("Restore files touched during the last Kami turn")
+    undo_edit_btn.set_sensitive(False)
+    opts_box.pack_start(rewind_btn, False, False, 0)
+    opts_box.pack_start(undo_edit_btn, False, False, 0)
     opts_box.pack_start(call_back_btn, False, False, 0)
     root.pack_start(opts_box, False, False, 0)
 
@@ -1212,80 +1275,160 @@ def run_companion_app(
 
     fetch_models_btn.connect("clicked", _on_fetch_models)
 
-    exp_vbox.pack_start(sgrid, False, False, 0)
+    # Organize Settings into 3 crisp buckets: Global Core | Active Companion | Extensions & Bridges
+    global_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+    global_grid.set_border_width(8)
+    comp_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+    comp_grid.set_border_width(8)
 
-    mem_hdr_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    room_path_lbl = Gtk.Label(
-        label=f"Room: {initial_room['room_dir']}/",
-        xalign=0.0,
-    )
-    room_path_lbl.set_ellipsize(2)
-    mem_hdr_bar.pack_start(room_path_lbl, True, True, 0)
-    open_room_btn = Gtk.Button(label="Open Room Folder")
-    save_mem_btn = Gtk.Button(label="Save Memory")
-    mem_hdr_bar.pack_start(open_room_btn, False, False, 0)
-    mem_hdr_bar.pack_start(save_mem_btn, False, False, 0)
-    exp_vbox.pack_start(mem_hdr_bar, False, False, 0)
+    # Re-home rows cleanly into Global Core vs Active Companion
+    for _row_widgets, _target_grid, _ridx in (
+        ([(Gtk.Label(label="Provider:", xalign=1.0), 0, 1), (provider_row, 1, 1), (orch_box, 2, 1)], global_grid, 0),
+        ([(api_key_lbl, 0, 1), (api_key_entry, 1, 1), (key_src_lbl, 2, 1)], global_grid, 1),
+        ([(Gtk.Label(label="General Model:", xalign=1.0), 0, 1), (gen_model_entry, 1, 2)], global_grid, 2),
+        ([(Gtk.Label(label="Escalate / Vision Model:", xalign=1.0), 0, 1), (esc_model_entry, 1, 2)], global_grid, 3),
+        ([(Gtk.Label(label="Custom Base URL:", xalign=1.0), 0, 1), (base_url_entry, 1, 2)], global_grid, 4),
+        ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], global_grid, 5),
+        ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], global_grid, 6),
+        ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], global_grid, 7),
+        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], global_grid, 8),
+        ([(Gtk.Label(label="Room Model Override:", xalign=1.0), 0, 1), (room_model_entry, 1, 1), (room_esc_model_entry, 2, 1)], comp_grid, 0),
+        ([(use_orch_check, 1, 1), (agent_tools_check, 2, 1)], comp_grid, 1),
+        ([(Gtk.Label(label="Voice Mode:", xalign=1.0), 0, 1), (voice_mode_combo, 1, 1), (stride_box, 2, 1)], comp_grid, 2),
+        ([(Gtk.Label(label="Animalese Bank:", xalign=1.0), 0, 1), (bank_combo, 1, 1), (voice_opts_btn, 2, 1)], comp_grid, 3),
+        ([(Gtk.Label(label="Bubble Font:", xalign=1.0), 0, 1), (font_combo, 1, 1), (fx_box, 2, 1)], comp_grid, 4),
+        ([(Gtk.Label(label="Sprite Style:", xalign=1.0), 0, 1), (style_combo, 1, 1), (roam_check, 2, 1)], comp_grid, 5),
+        ([(paid_only_check, 1, 1), (auto_react_check, 2, 1)], comp_grid, 6),
+        ([(walkout_check, 1, 1), (sgrid_btns, 2, 1)], comp_grid, 7),
+    ):
+        for _w, _col, _span in _row_widgets:
+            _par = _w.get_parent()
+            if _par is not None:
+                _par.remove(_w)
+            _target_grid.attach(_w, _col, _ridx, _span, 1)
 
-    mem_tools_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    test_voice_btn = Gtk.Button(label="Test Voice")
-    practice_btn = Gtk.Button(label="Practice & Roadmap...")
-    decor_btn = Gtk.Button(label="Decor & Mini-Agents...")
-    copy_room_assets_btn = Gtk.Button(label="Copy Sprites to Room")
-    copy_room_assets_btn.set_tooltip_text(
-        "Copy the active sprite pack into rooms/<app_id>/assets/ and switch to 'Room Assets (Custom)' for isolated editing"
-    )
-    mem_tools_bar.pack_start(test_voice_btn, False, False, 0)
-    mem_tools_bar.pack_start(practice_btn, False, False, 0)
-    mem_tools_bar.pack_start(decor_btn, False, False, 0)
-    mem_tools_bar.pack_start(copy_room_assets_btn, False, False, 0)
-    exp_vbox.pack_start(mem_tools_bar, False, False, 0)
+    settings_nb = Gtk.Notebook()
 
-    mem_nb = Gtk.Notebook()
+    tab_global = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    tab_global.set_border_width(8)
+    if state.get("safe_mode"):
+        _sm_lbl = Gtk.Label(
+            label="SAFE MODE ACTIVE — all extensions paused until relaunched without --safe-mode.",
+            xalign=0.0,
+        )
+        tab_global.pack_start(_sm_lbl, False, False, 0)
+    tab_global.pack_start(global_grid, False, False, 0)
+    settings_nb.append_page(tab_global, Gtk.Label(label="Global Core"))
 
-    room_mem_scroll = Gtk.ScrolledWindow()
-    room_mem_scroll.set_min_content_height(110)
-    room_mem_view = Gtk.TextView()
-    room_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    room_mem_buf = room_mem_view.get_buffer()
-    room_mem_buf.set_text(load_room_memory(profile["app_id"]))
-    room_mem_scroll.add(room_mem_view)
-    mem_nb.append_page(room_mem_scroll, Gtk.Label(label="Room Memory"))
-
-    shared_mem_scroll = Gtk.ScrolledWindow()
-    shared_mem_scroll.set_min_content_height(110)
-    shared_mem_view = Gtk.TextView()
-    shared_mem_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    shared_mem_buf = shared_mem_view.get_buffer()
-    shared_mem_buf.set_text(load_shared_memory())
-    shared_mem_scroll.add(shared_mem_view)
-    mem_nb.append_page(shared_mem_scroll, Gtk.Label(label="Shared Hallway"))
-
-    exp_vbox.pack_start(mem_nb, True, True, 0)
-
-    exp_vbox.pack_start(
+    tab_companion = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    tab_companion.set_border_width(8)
+    tab_companion.pack_start(comp_grid, False, False, 0)
+    tab_companion.pack_start(mem_hdr_bar, False, False, 0)
+    tab_companion.pack_start(mem_tools_bar, False, False, 0)
+    tab_companion.pack_start(mem_nb, True, True, 0)
+    tab_companion.pack_start(
         Gtk.Label(label="Action History (recent state diffs & visual milestones):", xalign=0.0),
         False,
         False,
         0,
     )
-    hist_scroll = Gtk.ScrolledWindow()
-    hist_scroll.set_min_content_height(90)
-    hist_view = Gtk.TextView()
-    hist_view.set_editable(False)
-    hist_view.set_cursor_visible(False)
-    hist_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    hist_buf = hist_view.get_buffer()
-    hist_buf.set_text("(no synced actions yet)")
-    hist_scroll.add(hist_view)
-    exp_vbox.pack_start(hist_scroll, True, True, 0)
+    tab_companion.pack_start(hist_scroll, True, True, 0)
+    settings_nb.append_page(tab_companion, Gtk.Label(label="Active Companion"))
+
+    tab_ext = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    tab_ext.set_border_width(10)
+    ext_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    ext_hdr.pack_start(
+        Gtk.Label(
+            label=f"Installed extensions (Core API v{CORE_API_VERSION}; quarantined on version mismatch):",
+            xalign=0.0,
+        ),
+        True,
+        True,
+        0,
+    )
+    ext_refresh_btn = Gtk.Button(label="Refresh")
+    ext_studio_btn = Gtk.Button(label="Companion Studio...")
+    ext_forge_btn = Gtk.Button(label="Forge & Packs...")
+    ext_hdr.pack_start(ext_refresh_btn, False, False, 0)
+    ext_hdr.pack_start(ext_studio_btn, False, False, 0)
+    ext_hdr.pack_start(ext_forge_btn, False, False, 0)
+    tab_ext.pack_start(ext_hdr, False, False, 0)
+    ext_list = Gtk.ListBox()
+    ext_scroll = Gtk.ScrolledWindow()
+    ext_scroll.set_vexpand(True)
+    ext_scroll.add(ext_list)
+    tab_ext.pack_start(ext_scroll, True, True, 0)
+    settings_nb.append_page(tab_ext, Gtk.Label(label="Extensions & Bridges"))
+
+    def _refresh_extensions_list(_btn=None):
+        for ch in list(ext_list.get_children()):
+            ext_list.remove(ch)
+        exts = discover_extensions(
+            safe_mode=bool(state.get("safe_mode")),
+            force_enabled_ids=cfg.get("force_enabled_extensions") or [],
+        )
+        if not exts:
+            empty_row = Gtk.ListBoxRow()
+            empty_row.add(
+                Gtk.Label(
+                    label="No external extensions installed yet. Create or install extensions under ~/.config/figures/extensions/ (or legacy ~/.config/ai_gimp_addons/extensions/).",
+                    xalign=0.0,
+                )
+            )
+            ext_list.add(empty_row)
+            ext_list.show_all()
+            return
+        for ex in exts:
+            row = Gtk.ListBoxRow()
+            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            perms_txt = ",".join(ex.get("permissions") or ()) or "none"
+            lbl = Gtk.Label(
+                label=f"{ex['name']} ({ex['id']}) · slot={ex['slot']} · perms=[{perms_txt}] · status={ex['status']}",
+                xalign=0.0,
+            )
+            lbl.set_hexpand(True)
+            lbl.set_tooltip_text(ex.get("reason") or ex.get("description") or "")
+            hb.pack_start(lbl, True, True, 0)
+            if ex["status"] == "quarantined":
+                app_b = Gtk.Button(label="Check & Approve")
+                frc_b = Gtk.Button(label="Force Apply")
+
+                def _do_approve(_b, eid=ex["id"]):
+                    res = approve_extension_for_core(eid)
+                    settings_status_lbl.set_text(res.get("summary") or str(res))
+                    _refresh_extensions_list()
+
+                def _do_force(_b, eid=ex["id"]):
+                    cur_f = list(cfg.get("force_enabled_extensions") or [])
+                    if eid not in cur_f:
+                        cur_f.append(eid)
+                    cfg["force_enabled_extensions"] = cur_f
+                    try:
+                        save_config(cfg)
+                    except Exception:
+                        pass
+                    settings_status_lbl.set_text(f"Force-enabled '{eid}' for this core version.")
+                    _refresh_extensions_list()
+
+                app_b.connect("clicked", _do_approve)
+                frc_b.connect("clicked", _do_force)
+                hb.pack_start(app_b, False, False, 0)
+                hb.pack_start(frc_b, False, False, 0)
+            row.add(hb)
+            ext_list.add(row)
+        ext_list.show_all()
+
+    ext_refresh_btn.connect("clicked", _refresh_extensions_list)
+    ext_studio_btn.connect("clicked", lambda _b: _open_companion_studio_dialog())
+    ext_forge_btn.connect("clicked", lambda _b: _open_forge_packs_dialog())
 
     settings_root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     settings_scroll = Gtk.ScrolledWindow()
     settings_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
     settings_scroll.set_hexpand(True)
     settings_scroll.set_vexpand(True)
-    settings_scroll.add(exp_vbox)
+    settings_scroll.add(settings_nb)
     settings_root.pack_start(settings_scroll, True, True, 0)
 
     settings_footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1946,6 +2089,7 @@ def run_companion_app(
     def _open_settings_window(*_args):
         settings_win.show_all()
         _refresh_app_specific_ui()
+        _refresh_extensions_list()
         settings_win.present()
 
     def _hide_settings_window(*_args):
@@ -2699,9 +2843,15 @@ def run_companion_app(
             state["history"].append({"role": "user", "text": user_display})
             append_chat_turn(cur_app, "You", user_display, thread_id=cur_thread)
         state["busy"] = True
+        cancel_ev = threading.Event()
+        turn_journal = []
+        state["cancel_event"] = cancel_ev
+        _set_choices([])
         _set_msg_sensitive(False)
         attach_btn.set_sensitive(False)
         send_btn.set_sensitive(False)
+        send_btn.hide()
+        stop_btn.show()
         check_now_btn.set_sensitive(False)
         quick_entry.set_sensitive(False)
         quick_send_btn.set_sensitive(False)
@@ -2755,6 +2905,8 @@ def run_companion_app(
                     allow_memory_write=allow_memory_write,
                     require_paid_model=state["require_paid_model"],
                     on_tool_event=_on_tool_ev,
+                    cancel_event=cancel_ev,
+                    edit_journal=turn_journal,
                 )
                 err = ""
             except ProviderError as exc:
@@ -2763,6 +2915,12 @@ def run_companion_app(
 
             def _done():
                 state["busy"] = False
+                state["cancel_event"] = None
+                stop_btn.hide()
+                send_btn.show()
+                if turn_journal:
+                    state["last_edit_journal"] = list(turn_journal)
+                    undo_edit_btn.set_sensitive(True)
                 _set_msg_sensitive(True)
                 attach_btn.set_sensitive(True)
                 send_btn.set_sensitive(True)
@@ -2775,6 +2933,12 @@ def run_companion_app(
                     sm.set_mood("alert")
                     if mascot_win.get_visible():
                         _speak_in_bubble(f"Error: {err[:120]}", mood="alert")
+                    return False
+
+                if res.get("cancelled"):
+                    status_lbl.set_text("Turn cancelled.")
+                    _append_chat("System", "Turn cancelled.")
+                    sm.set_mood("idle")
                     return False
 
                 meta = res["meta"]
@@ -2825,6 +2989,8 @@ def run_companion_app(
                 status_lbl.set_text(" · ".join(status_parts))
                 if res.get("actions"):
                     _execute_kami_actions(res["actions"])
+                if res.get("choices"):
+                    _set_choices(res["choices"])
                 if res.get("terminate_session") and walkout_check.get_active():
                     _trigger_walkout(res["text"])
                 return False
@@ -2832,6 +2998,74 @@ def run_companion_app(
             GLib.idle_add(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _set_choices(choices):
+        for ch in list(choices_bar.get_children()):
+            choices_bar.remove(ch)
+        items = list(choices or ())
+        if not items:
+            choices_bar.hide()
+            return
+        for item in items[:4]:
+            lbl = str(item.get("label") or "").strip()
+            rep = str(item.get("reply") or lbl).strip()
+            if not lbl or not rep:
+                continue
+            cb = Gtk.Button(label=lbl)
+            cb.connect(
+                "clicked",
+                lambda _b, reply_text=rep: (
+                    _set_choices([]),
+                    _run_llm_turn(
+                        reply_text,
+                        escalate=escalate_check.get_active(),
+                        use_snapshot=attach_snap_check.get_active(),
+                    ),
+                ),
+            )
+            choices_bar.pack_start(cb, False, False, 0)
+        _show_widget_tree(choices_bar)
+
+    def _on_stop_clicked(_btn=None):
+        ev = state.get("cancel_event")
+        if ev is not None:
+            ev.set()
+            status_lbl.set_text("Cancelling active turn...")
+
+    def _on_rewind_clicked(_btn=None):
+        res = rewind_chat_history(state["app_id"], drop_turns=2, thread_id=state.get("thread_id"))
+        if res.get("rewound"):
+            _load_app_chat_history(state["app_id"])
+            status_lbl.set_text(
+                f"Rewound {res['removed_turns']} message(s) (backup: {Path(res['backup_path']).name})."
+            )
+        else:
+            status_lbl.set_text("Nothing to rewind in this thread.")
+
+    def _on_undo_edit_clicked(_btn=None):
+        journal = list(state.get("last_edit_journal") or ())
+        if not journal:
+            undo_edit_btn.set_sensitive(False)
+            return
+        res = rollback_edit_snapshots(journal)
+        state["last_edit_journal"] = []
+        undo_edit_btn.set_sensitive(False)
+        n = len(res.get("restored_files") or ())
+        msg = f"Rolled back {n} file edit(s) from the last Kami turn."
+        if res.get("errors"):
+            msg += f" ({len(res['errors'])} error(s))"
+        status_lbl.set_text(msg)
+        _append_chat("System", msg)
+
+    def _adjust_mascot_scale(delta=0.0, reset=False):
+        cur = 1.0 if reset else max(0.55, min(2.0, float(state.get("mascot_scale", 1.0)) + float(delta)))
+        state["mascot_scale"] = cur
+        base_w, base_h = (state["pack"] or {}).get("display_size") or (240, 240)
+        target_w = max(96, int(round(base_w * cur)))
+        target_h = max(96, int(round(base_h * cur)))
+        canvas.set_size_request(target_w, target_h)
+        mascot_win.resize(target_w, target_h)
+        status_lbl.set_text(f"Mascot size: {int(round(cur * 100))}%")
 
     def _refresh_attach_bar():
         for child in list(attach_chips_box.get_children()):
@@ -3509,6 +3743,8 @@ def run_companion_app(
             state["app_states"]["antigravity"] = {**base, "app": "antigravity"}
 
     def _prefetch_agy_plugins_silent():
+        if not _HAS_AGY_TOOLS or fetch_agy_plugins is None:
+            return
         def _worker():
             res = fetch_agy_plugins()
 
@@ -3538,6 +3774,8 @@ def run_companion_app(
             }
 
     def _prefetch_kameleon_silent():
+        if not _HAS_KAMELEON_TOOLS or fetch_kameleon_profiles is None:
+            return
         def _worker():
             res = fetch_kameleon_profiles()
 
@@ -4852,8 +5090,8 @@ def run_companion_app(
         m_chat.connect("activate", _toggle_chat)
         menu.append(m_chat)
 
-        # 2. Contextual App Tools (only for active app when applicable)
-        if state["app_id"].startswith("antigravity"):
+        # 2. Contextual App Tools (only when module is installed and active)
+        if state["app_id"].startswith("antigravity") and _HAS_AGY_TOOLS:
             agy_sub = Gtk.Menu()
             for alabel, acb in (
                 ("Check Quota (agy usage)", _on_check_agy_quota),
@@ -4869,7 +5107,7 @@ def run_companion_app(
             m_agy = Gtk.MenuItem(label="Antigravity Tools")
             m_agy.set_submenu(agy_sub)
             menu.append(m_agy)
-        elif state["app_id"] == "cachyos":
+        elif state["app_id"] == "cachyos" and _HAS_CACHYOS_TOOLS:
             c_sub = Gtk.Menu()
             for clabel, ccb in (
                 ("Sys Info (OS / Kernel / RAM)", _on_cachy_sys),
@@ -4884,7 +5122,7 @@ def run_companion_app(
             m_cachy = Gtk.MenuItem(label="CachyOS System Tools")
             m_cachy.set_submenu(c_sub)
             menu.append(m_cachy)
-        elif state["app_id"].startswith("kde_"):
+        elif state["app_id"].startswith("kde_") and _HAS_KAMELEON_TOOLS:
             kde_sub = Gtk.Menu()
             for klabel, kcb in (
                 ("List Kameleon Profiles", _on_kde_list_profiles),
@@ -5129,7 +5367,13 @@ def run_companion_app(
             "activate",
             lambda _i: _apply_ui_mode("clean" if state.get("ui_mode") == "workshop" else "workshop"),
         )
-        for bi in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, Gtk.SeparatorMenuItem(), m_ws):
+        m_sz_up = Gtk.MenuItem(label="Size: Larger (+15%)")
+        m_sz_up.connect("activate", lambda _i: _adjust_mascot_scale(delta=0.15))
+        m_sz_dn = Gtk.MenuItem(label="Size: Smaller (-15%)")
+        m_sz_dn.connect("activate", lambda _i: _adjust_mascot_scale(delta=-0.15))
+        m_sz_rst = Gtk.MenuItem(label="Size: Reset (100%)")
+        m_sz_rst.connect("activate", lambda _i: _adjust_mascot_scale(reset=True))
+        for bi in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, Gtk.SeparatorMenuItem(), m_sz_up, m_sz_dn, m_sz_rst, Gtk.SeparatorMenuItem(), m_ws):
             beh_sub.append(bi)
         m_beh = Gtk.MenuItem(label="Behavior & Window")
         m_beh.set_submenu(beh_sub)
@@ -5178,6 +5422,18 @@ def run_companion_app(
         )
 
     def _on_mascot_click(_widget, event):
+        alloc = canvas.get_allocation()
+        in_resize_corner = event.x >= max(0, alloc.width - 24) and event.y >= max(0, alloc.height - 24)
+        alt_held = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+        if (alt_held and event.button == 3) or (event.button == 1 and in_resize_corner):
+            mascot_win.begin_resize_drag(
+                Gdk.WindowEdge.SOUTH_EAST,
+                event.button,
+                int(event.x_root),
+                int(event.y_root),
+                event.time,
+            )
+            return True
         if event.button == 1:
             if event.type == Gdk.EventType._2BUTTON_PRESS:
                 _toggle_chat()
@@ -5194,6 +5450,51 @@ def run_companion_app(
             menu.popup_at_pointer(event)
             return True
         return False
+
+    def _on_mascot_drag_data(_widget, _ctx, _x, _y, sel_data, _info, _time):
+        raw_uris = sel_data.get_uris() or []
+        paths = [Path(p) for p in parse_file_uris("\n".join(raw_uris))]
+        if not paths:
+            return
+        handled_msgs = []
+        for p in paths:
+            low_name = p.name.lower()
+            if low_name.endswith(".companionpack.zip") or low_name.endswith(".zip"):
+                try:
+                    res = install_companion_pack_zip(p)
+                    inst = res.get("installed") or []
+                    if inst:
+                        _populate_app_combo(inst[0])
+                        _switch_app(inst[0], sync_combo=True)
+                        handled_msgs.append(f"Installed pack(s): {', '.join(inst)}")
+                except Exception as exc:
+                    handled_msgs.append(f"Pack install failed: {exc}")
+                continue
+            if p.suffix.lower() in SUPPORTED_MIME_MAP:
+                try:
+                    item = load_media_file(str(p))
+                    state["pending_media"].append(item)
+                    _refresh_attach_bar()
+                    chat_win.show_all()
+                    chat_win.present()
+                    _set_choices(
+                        [{"label": f"Inspect {p.name}", "reply": f"Please inspect the attached file: {p.name}"}]
+                    )
+                    handled_msgs.append(f"Attached {p.name}")
+                except Exception as exc:
+                    handled_msgs.append(f"Attach failed: {exc}")
+                continue
+            if p.suffix.lower() in (".py", ".json", ".svg", ".md", ".txt", ".gd", ".xml"):
+                msg_buf.set_text(f"Inspect this file: {p}")
+                chat_win.show_all()
+                chat_win.present()
+                msg_view.grab_focus()
+                _set_choices([{"label": f"Inspect {p.name}", "reply": f"Inspect this file: {p}"}])
+                handled_msgs.append(f"Ready to inspect {p.name}")
+        if handled_msgs:
+            summary = " · ".join(handled_msgs)
+            status_lbl.set_text(summary)
+            _speak_in_bubble(summary[:140], mood="happy")
 
     def _on_sound_toggled(cb):
         sound_engine.enabled = cb.get_active()
@@ -6841,6 +7142,11 @@ def run_companion_app(
     clear_snap_btn.connect("clicked", _on_clear_snap)
     bubble_event_box.connect("button-press-event", _on_bubble_click)
     canvas.connect("button-press-event", _on_mascot_click)
+    canvas.drag_dest_set(Gtk.DestDefaults.ALL, _uri_targets, Gdk.DragAction.COPY)
+    canvas.connect("drag-data-received", _on_mascot_drag_data)
+    stop_btn.connect("clicked", _on_stop_clicked)
+    rewind_btn.connect("clicked", _on_rewind_clicked)
+    undo_edit_btn.connect("clicked", _on_undo_edit_clicked)
 
     settings_btn.connect("clicked", _open_settings_window)
     settings_close_btn.connect("clicked", _hide_settings_window)
