@@ -282,6 +282,64 @@ class TestMilestone3(unittest.TestCase):
         self.assertEqual(by_id["tail"]["joint_pin"], "brass_brad")
         self.assertEqual(by_id["head"]["joint_pin"], "paper_tab")
 
+    def test_format_app_state_browser_and_generic(self):
+        from companion.brain import format_app_state
+
+        ff_state = {
+            "app": "firefox",
+            "source": "firefox_webext",
+            "privacy_mode": "naked",
+            "tab_count": 3,
+            "window_count": 2,
+            "audible_count": 1,
+            "active_title": "Programs Index",
+            "active_domain": "nnc.eeppy.me",
+            "active_url": "https://nnc.eeppy.me/programs",
+            "top_domains": [{"domain": "nnc.eeppy.me", "count": 2}],
+            "open_tabs": [
+                {
+                    "title": "Programs Index",
+                    "url": "https://nnc.eeppy.me/programs",
+                    "active": True,
+                    "focused": True,
+                    "audible": False,
+                },
+                {
+                    "title": "Radio Stream",
+                    "url": "https://example.org/radio",
+                    "active": False,
+                    "audible": True,
+                },
+            ],
+            "active_page_text": "Welcome to programs.",
+            "interaction_cue": "Pointer: center | 1 click/15s",
+        }
+        ff_txt = format_app_state(ff_state, app_id="firefox")
+        self.assertNotIn("[Untitled]", ff_txt)
+        for expected in (
+            "App=firefox",
+            "Privacy=naked",
+            "Tabs=3",
+            "Windows=2",
+            "Programs Index",
+            "nnc.eeppy.me",
+            "https://nnc.eeppy.me/programs",
+            "[FOCUSED]",
+            "[audible]",
+            "Welcome to programs.",
+            "Interaction Cue: Pointer: center | 1 click/15s",
+        ):
+            self.assertIn(expected, ff_txt)
+
+        gen_txt = format_app_state(
+            {"app": "audacity", "summary": "Recording track 1", "interaction_cue": "Pointer: left"},
+            app_id="audacity",
+        )
+        self.assertNotIn("[Untitled]", gen_txt)
+        self.assertIn("App=audacity", gen_txt)
+        self.assertIn("Recording track 1", gen_txt)
+        self.assertIn("Interaction Cue: Pointer: left", gen_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

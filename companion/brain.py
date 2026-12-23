@@ -80,7 +80,97 @@ def format_app_state(state_dict, app_id=None):
             return "Kameleon CLI ready (use ☰ -> KDE / Kameleon Tools to list, save, switch, or diagnose Plasma 6 themes)."
         return "No live app state connected yet."
 
-    app_name = state_dict.get("app") or "unknown"
+    app_name = state_dict.get("app") or app_id or "unknown"
+    app_name_low = str(app_name).strip().lower()
+    is_browser = (
+        app_name_low == "firefox"
+        or state_dict.get("source") == "firefox_webext"
+        or any(
+            k in state_dict
+            for k in ("active_domain", "active_url", "open_tabs", "tab_count", "top_domains")
+        )
+    )
+    if is_browser:
+        pm = state_dict.get("privacy_mode") or "unknown"
+        tab_count = state_dict.get("tab_count", "?")
+        audible_count = state_dict.get("audible_count", 0)
+        head = f"App={app_name} | Privacy={pm} | Tabs={tab_count} (audible={audible_count})"
+        if state_dict.get("window_count") is not None:
+            head += f" | Windows={state_dict['window_count']}"
+        lines = [head]
+
+        active_parts = []
+        if state_dict.get("active_title"):
+            active_parts.append(f"title='{state_dict['active_title']}'")
+        if state_dict.get("active_domain"):
+            active_parts.append(f"domain={state_dict['active_domain']}")
+        if state_dict.get("active_url"):
+            active_parts.append(f"url={state_dict['active_url']}")
+        if state_dict.get("active_incognito"):
+            active_parts.append("incognito=True")
+        if active_parts:
+            lines.append("Active Tab: " + " | ".join(active_parts))
+        else:
+            lines.append("Active Tab: (none or hidden by strict privacy mode)")
+
+        top_domains = state_dict.get("top_domains") or []
+        if isinstance(top_domains, list) and top_domains:
+            dom_bits = []
+            for entry in top_domains[:8]:
+                if isinstance(entry, dict) and entry.get("domain"):
+                    dom_bits.append(f"{entry['domain']} ({entry.get('count', 1)})")
+                elif isinstance(entry, str) and entry.strip():
+                    dom_bits.append(entry.strip())
+            if dom_bits:
+                lines.append("Top Domains: " + ", ".join(dom_bits))
+
+        open_tabs = state_dict.get("open_tabs") or []
+        if isinstance(open_tabs, list) and open_tabs:
+            shown = open_tabs[:30]
+            lines.append(f"Open Tabs ({len(shown)} shown):")
+            for tab in shown:
+                if not isinstance(tab, dict):
+                    continue
+                tags = []
+                if tab.get("focused"):
+                    tags.append("FOCUSED")
+                elif tab.get("active"):
+                    tags.append("ACTIVE")
+                if tab.get("audible"):
+                    tags.append("audible")
+                tag_s = f"[{'/'.join(tags)}] " if tags else ""
+                t_title = str(tab.get("title") or "").strip()
+                t_url = str(tab.get("url") or "").strip()
+                if t_title and t_url:
+                    lines.append(f"  - {tag_s}'{t_title}' — {t_url}")
+                elif t_title:
+                    lines.append(f"  - {tag_s}'{t_title}'")
+                elif t_url:
+                    lines.append(f"  - {tag_s}{t_url}")
+
+        page_txt = str(state_dict.get("active_page_text") or "").strip()
+        if page_txt:
+            lines.append(f"Active Page Text:\n{page_txt[:3500]}")
+        if state_dict.get("summary"):
+            lines.append(f"Live Status: {state_dict['summary']}")
+        if state_dict.get("interaction_cue"):
+            lines.append(f"Interaction Cue: {state_dict['interaction_cue']}")
+        return "\n".join(lines)
+
+    has_canvas_keys = any(
+        k in state_dict
+        for k in ("image_name", "doc_name", "width", "height", "layers", "selected_layers")
+    )
+    if not has_canvas_keys and (state_dict.get("summary") or state_dict.get("window_title")):
+        lines = [f"App={app_name}"]
+        if state_dict.get("window_title"):
+            lines.append(f"Window: {state_dict['window_title']}")
+        if state_dict.get("summary"):
+            lines.append(f"Live Status: {state_dict['summary']}")
+        if state_dict.get("interaction_cue"):
+            lines.append(f"Interaction Cue: {state_dict['interaction_cue']}")
+        return "\n".join(lines)
+
     doc_name = state_dict.get("image_name") or state_dict.get("doc_name") or "[Untitled]"
     width = state_dict.get("width")
     height = state_dict.get("height")
@@ -114,6 +204,8 @@ def format_app_state(state_dict, app_id=None):
                 f"  - '{ly.get('name', '?')}' [{ly.get('mode', 'normal')}, "
                 f"{float(ly.get('opacity', 100.0)):.0f}%, {vis}{mask_s}{flt_s}]"
             )
+    if state_dict.get("interaction_cue"):
+        lines.append(f"Interaction Cue: {state_dict['interaction_cue']}")
     return "\n".join(lines)
 
 
@@ -785,6 +877,11 @@ def ask_companion(
             from . import firefox_tools as _ff
 
             pm = _ff.normalize_kit_privacy_mode(decor_cfg.get("kit_privacy_mode", "strict"))
+            ext_pm = (
+                _ff.normalize_kit_privacy_mode(app_state.get("privacy_mode", "strict"))
+                if isinstance(app_state, dict)
+                else "strict"
+            )
             msg_low = str(user_message or "").lower()
             urls_seen = []
             for m in re.findall(r"https?://[^\s<>\"'`]+", str(user_message or "")):
@@ -793,7 +890,7 @@ def ask_companion(
                     urls_seen.append(cleaned_u)
             if (
                 not urls_seen
-                and pm in ("full", "naked")
+                and (pm in ("full", "naked") or ext_pm in ("full", "naked"))
                 and isinstance(app_state, dict)
                 and app_state.get("active_url")
                 and not app_state.get("active_page_text")
