@@ -228,6 +228,10 @@ from .proactive import (  # noqa: E402
     is_fullscreen_window_active,
     run_screen_narrator,
 )
+try:
+    from .firefox_tools import package_kit_webext_xpi  # noqa: E402
+except ImportError:
+    package_kit_webext_xpi = None
 from .bridge_setup import (  # noqa: E402
     build_bridge_guidance_prompt,
     inspect_bridge_setup,
@@ -7088,6 +7092,41 @@ def run_companion_app(
         feedback_lbl = Gtk.Label(label="", xalign=0.0)
         feedback_lbl.set_line_wrap(True)
         area.pack_start(feedback_lbl, False, False, 0)
+
+        if target_app == "firefox":
+            ff_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            ff_row.pack_start(Gtk.Label(label="Kit Privacy Mode:", xalign=1.0), False, False, 0)
+            pm_combo = Gtk.ComboBoxText()
+            pm_combo.append("strict", "Strict (No History/URLs)")
+            pm_combo.append("domain_only", "Domain Only (Title + Host)")
+            pm_combo.append("full", "Full History & URLs")
+            ff_decor = load_room_decor("firefox")
+            cur_pm = str(ff_decor.get("kit_privacy_mode") or "strict").strip().lower()
+            pm_combo.set_active_id(cur_pm if cur_pm in ("strict", "domain_only", "full") else "strict")
+
+            def _on_pm_changed(cmb):
+                new_pm = cmb.get_active_id() or "strict"
+                d_now = load_room_decor("firefox")
+                d_now["kit_privacy_mode"] = new_pm
+                save_room_decor("firefox", d_now)
+                feedback_lbl.set_text(f"Saved Kit Privacy Mode: {new_pm}")
+
+            pm_combo.connect("changed", _on_pm_changed)
+            ff_row.pack_start(pm_combo, True, True, 0)
+
+            if package_kit_webext_xpi is not None and info.get("source_dir"):
+                pack_xpi_btn = Gtk.Button(label="Pack Permanent .xpi")
+
+                def _do_pack_xpi(_b):
+                    res = package_kit_webext_xpi(src_dir=info["source_dir"])
+                    if res.get("ok"):
+                        feedback_lbl.set_text(f"Packed {res['files']} files -> {res['xpi_path']}")
+                    else:
+                        feedback_lbl.set_text(f"Pack failed: {res.get('error')}")
+
+                pack_xpi_btn.connect("clicked", _do_pack_xpi)
+                ff_row.pack_start(pack_xpi_btn, False, False, 0)
+            area.pack_start(ff_row, False, False, 0)
 
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         inst_btn = Gtk.Button(label="Auto-Install Bridge")

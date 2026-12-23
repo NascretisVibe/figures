@@ -95,6 +95,7 @@ DEFAULT_DECOR = {
     "voice_params": {},
     "fx_params": {},
     "motion_params": {},
+    "kit_privacy_mode": "strict",
 }
 
 ROOM_DECOR_OVERRIDES = {

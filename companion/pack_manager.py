@@ -52,13 +52,16 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "companion/kameleon_tools.py",
         "companion/theme_generator.py",
         "companion/agy_tools.py",
+        "companion/firefox_tools.py",
         "scripts/wilber_companion.py",
         "scripts/install_antigravity_bridge.sh",
         "scripts/install_bridges.py",
+        "scripts/package_firefox_webext.py",
         "tests/test_cachyos_tools.py",
         "tests/test_kameleon_kompanion.py",
         "tests/test_kompanion_theme_generator.py",
         "tests/test_agy_tools.py",
+        "tests/test_firefox_tools.py",
         "tests/test_bridges_and_polish.py",
         "tests/test_wilber_demo_ipc.py",
     }
@@ -72,7 +75,12 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "krita": ("bridges/krita",),
     "inkscape": ("bridges/inkscape",),
     "audacity": ("bridges/audacity",),
-    "firefox": ("bridges/firefox", "bridges/firefox_webext"),
+    "firefox": (
+        "bridges/firefox",
+        "bridges/firefox_webext",
+        "companion/firefox_tools.py",
+        "scripts/package_firefox_webext.py",
+    ),
 }
 
 

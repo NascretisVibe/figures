@@ -22,12 +22,12 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manifest_rel": "manifest.json",
         "helper_url": "about:debugging#/runtime/this-firefox",
         "auto_installable": False,
-        "summary": "Sends privacy-filtered active tab digests (domain-only by default) and runs allowlisted Kit tab actions via 127.0.0.1:18421.",
+        "summary": "Sends privacy-tiered tab digests (strict by default) and runs allowlisted tab/extension/theme actions via 127.0.0.1:18421 (CORS enabled). Zero-extension profile reading also works right now.",
         "manual_steps": [
-            "Open Firefox and navigate to about:debugging#/runtime/this-firefox",
-            "Click 'Load Temporary Add-on…' and select the manifest.json file shown below.",
-            "Click the 'Figures Kit Bridge' toolbar icon to verify 'OK: Synced' or opt in to 'Allow safe tab actions'.",
-            "(Optional) For permanent installation or title-watcher CLI, see README.md inside the bridge folder.",
+            "Permanent (Firefox Release 162+): Click 'Pack Permanent .xpi' (outputs dist/figures-kit-bridge.xpi), submit once on addons.mozilla.org/developers choosing 'On your own' (unlisted self-signing), download the signed .xpi, and install via about:addons.",
+            "Permanent Unsigned (Dev Edition / Nightly / ESR / LibreWolf): Set xpinstall.signatures.required=false in about:config, then install dist/figures-kit-bridge.xpi via about:addons -> Install Add-on From File…",
+            "Temporary single-session test: Open about:debugging#/runtime/this-firefox -> Load Temporary Add-on… -> pick manifest.json.",
+            "Zero-Extension Profile Mode works immediately: Kit reads ~/.config/mozilla/firefox strictly read-only (history gated by Kit Privacy Mode below).",
         ],
     },
     "gimp": {

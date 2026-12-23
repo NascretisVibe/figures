@@ -391,6 +391,46 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             },
         },
     ]
+    if clean_app == "firefox":
+        try:
+            from . import firefox_tools as _ff_check  # noqa: F401
+
+            read_tools.append(
+                {
+                    "name": "firefox_kit_tool",
+                    "description": (
+                        "Kit's privacy-gated Firefox & web toolkit: inspect profile/extensions/active theme, "
+                        "search history (honors kit_privacy_mode), read public web pages, probe/download media via yt-dlp, "
+                        "set up JDownloader .crawljob files, build Firefox theme .xpi packages, or queue allowlisted browser actions."
+                    ),
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "action": {
+                                "type": "STRING",
+                                "description": (
+                                    "One of: profile_info, history_search, fetch_page, probe_media, "
+                                    "download_media, jdownloader, create_theme, queue_browser_action."
+                                ),
+                            },
+                            "query": {"type": "STRING", "description": "Search query for history_search."},
+                            "url": {"type": "STRING", "description": "Target HTTP/HTTPS URL for fetch_page/probe_media/download_media."},
+                            "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "URLs for jdownloader create_crawljob."},
+                            "jdownloader_action": {"type": "STRING", "description": "status, create_crawljob, or setup_guide."},
+                            "audio_only": {"type": "BOOLEAN", "description": "Extract MP3 audio on download_media."},
+                            "max_height": {"type": "INTEGER", "description": "Max video height on download_media (default 1080)."},
+                            "theme_name": {"type": "STRING", "description": "Theme display name for create_theme."},
+                            "colors": {"type": "OBJECT", "description": "Hex colors dict for create_theme (frame, toolbar, tab_line, etc.)."},
+                            "browser_action": {"type": "STRING", "description": "Allowlisted action name for queue_browser_action."},
+                            "params": {"type": "OBJECT", "description": "Optional action params dict for queue_browser_action."},
+                            "limit": {"type": "INTEGER", "description": "Max entries for history_search (default 20)."},
+                        },
+                        "required": ["action"],
+                    },
+                }
+            )
+        except ImportError:
+            pass
     return read_tools + write_tools
 
 
@@ -914,6 +954,62 @@ def execute_agent_tool(
                 depth=0,
                 max_depth=1,
             )
+
+        if tname == "firefox_kit_tool":
+            if clean_app != "firefox":
+                return {"ok": False, "error": "firefox_kit_tool is only available to Kit (firefox)."}
+            from . import firefox_tools as ff
+            from .rooms import load_room_decor
+
+            decor = load_room_decor("firefox", rooms_dir=rooms_dir)
+            pm = ff.normalize_kit_privacy_mode(decor.get("kit_privacy_mode", "strict"))
+            act = str(a.get("action") or "").strip().lower()
+            if act == "profile_info":
+                return ff.inspect_firefox_profile(privacy_mode=pm)
+            if act == "history_search":
+                return ff.search_firefox_history(
+                    query=str(a.get("query") or ""),
+                    limit=int(a.get("limit") or 20),
+                    privacy_mode=pm,
+                )
+            if act == "fetch_page":
+                return ff.fetch_web_page(str(a.get("url") or ""))
+            if act == "probe_media":
+                return ff.probe_media_url(str(a.get("url") or ""))
+            if act == "download_media":
+                return ff.download_media_url(
+                    str(a.get("url") or ""),
+                    audio_only=bool(a.get("audio_only", False)),
+                    max_height=int(a.get("max_height") or 1080),
+                )
+            if act == "jdownloader":
+                return ff.jdownloader_helper(
+                    action=str(a.get("jdownloader_action") or "status"),
+                    urls=list(a.get("urls") or ()),
+                )
+            if act == "create_theme":
+                raw_colors = a.get("colors") if isinstance(a.get("colors"), dict) else {}
+                return ff.create_firefox_theme_xpi(
+                    str(a.get("theme_name") or "Kit Custom Theme"),
+                    colors=raw_colors,
+                    rooms_dir=rooms_dir,
+                )
+            if act == "queue_browser_action":
+                import urllib.request as _ur
+
+                b_act = str(a.get("browser_action") or "").strip()
+                b_params = a.get("params") if isinstance(a.get("params"), dict) else {}
+                if not b_act:
+                    return {"ok": False, "error": "Missing browser_action."}
+                req = _ur.Request(
+                    "http://127.0.0.1:18421/queue-action",
+                    data=json.dumps({"app": "firefox", "action": b_act, "params": b_params}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with _ur.urlopen(req, timeout=3) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            return {"ok": False, "error": f"Unknown firefox_kit_tool action: {act!r}"}
 
         if tname == "run_shell":
             cmd = str(a.get("command") or "")

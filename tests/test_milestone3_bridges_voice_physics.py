@@ -76,6 +76,9 @@ class TestMilestone3(unittest.TestCase):
             self.assertEqual(ctx_get.exception.code, 400)
             ctx_get.exception.close()
 
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as hresp:
+                self.assertEqual(hresp.headers.get("Access-Control-Allow-Origin"), "*")
+
             # Queue action
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/queue-action",

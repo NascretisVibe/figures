@@ -13,7 +13,7 @@
 | **Krita 6** | **Kiki** (`kiki_custom`) | Painting & layer critique RAG profile with flip-canvas reminders. |
 | **Inkscape** | **Inkscape Guide** (`inkscape_custom`) | Vector/path editing profile with default `hue_cycle` FX. |
 | **Audacity** | **Audacity Guide** (`audacity_custom`) | Audio editing, EQ, Noise Reduction, and LUFS loudness guide profile. |
-| **Firefox** | **Kit** (`firefox_kit`, plus `incognito/` stealth variant) | Non-binary fox mascot; Bridge Auto-Overrides switch Kit to `incognito` automatically when a private window is open. |
+| **Firefox** | **Kit** (`firefox_kit`, plus `incognito/` stealth variant) | Non-binary fox mascot; Bridge Auto-Overrides switch Kit to `incognito` on private windows; v0.2.0 WebExtension (CORS-enabled IPC + permanent `.xpi` packer) + privacy-gated `companion/firefox_tools.py` (profile/extensions/theme/history reader, web reader, `yt-dlp`, JDownloader `.crawljob`, custom `.xpi` theme builder). |
 | **CachyOS** | **CachyOS-tan** (`cachyos_custom`) | Read-only system tools & privacy lock (`require_paid_model: true` by default). |
 | **KDE Plasma / Kameleon** | **Konqi**, **Kori**, **Katie** (`konqi_custom`, `kori_custom`, `katie_custom`) | Wraps the `kameleon` CLI (`list`, `save`, `load`, `rollback`, `doctor-report`, `store`) and theme studio blueprint generator. |
 | **Antigravity** | **Antigravity-tan**, **Neon-tan**, **Helium-tan** (solo & agent), **Carbon-tan**, **Claude** (Opus & Sonnet), **Nano Banana**, plus legacy Hydrogen | Integrates with `agy` CLI (`usage`, `plugin list/enable/disable/install/uninstall`) and live App 2.0 hook events (`antigravity_plugin/antigravity-companion-bridge/`). |
