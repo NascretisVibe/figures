@@ -113,6 +113,17 @@ def _safe_load_config() -> Dict[str, Any]:
         return {}
 
 
+def _matches_allowed_path(target: Path, allowed_entry: str) -> bool:
+    a_s = str(allowed_entry or "").strip()
+    if not a_s:
+        return False
+    try:
+        allowed_res = Path(a_s).expanduser().resolve()
+    except Exception:
+        return False
+    return target == allowed_res or _is_under(target, allowed_res)
+
+
 def _resolve_safe_path(
     raw_path: str,
     app_id: str,
@@ -143,25 +154,23 @@ def _resolve_safe_path(
         return None, forb
 
     full_access = is_full_access_enabled(config=cfg, room_privacy=priv)
+    in_allowed_extra = any(_matches_allowed_path(target, entry) for entry in (priv.get("allowed_paths") or ()))
 
     if clean_app == "cachyos":
         if write:
             return None, "cachyos has read-only diagnostic tool access (no file writes)."
         if (
             full_access
+            or in_allowed_extra
             or _is_under(target, r_root)
             or _is_under(target, rm_root)
             or _is_under(target, st_root)
             or str(target).startswith("/proc/")
         ):
             return target, None
-        for allowed in priv.get("allowed_paths") or ():
-            a_s = str(allowed or "").strip()
-            if a_s and _is_under(target, Path(a_s).expanduser()):
-                return target, None
         return None, f"Path outside allowed read-only roots: {target}"
 
-    if full_access or _is_under(target, r_root) or _is_under(target, rm_root) or _is_under(target, st_root):
+    if full_access or in_allowed_extra or _is_under(target, r_root) or _is_under(target, rm_root) or _is_under(target, st_root):
         return target, None
     return None, f"Path outside allowed roots ({r_root}, {rm_root}, {st_root}): {target}"
 
@@ -594,11 +603,12 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 {
                     "name": "firefox_kit_tool",
                     "description": (
-                        "Kit's privacy-gated Firefox & web toolkit: inspect profile/extensions/active theme, "
-                        "search history (honors kit_privacy_mode), read public web pages, strip website assets "
-                        "to Kit's Storage Room downloads folder, probe/download media via yt-dlp, set up JDownloader "
-                        ".crawljob files, build Firefox theme .xpi packages, capture live tab screenshots, extract "
-                        "live page assets, or run allowlisted browser/UI actions (optionally targeting Regular vs Dev Edition)."
+                        "Kit's privacy-gated Firefox & web toolkit: list discovered profiles (Regular & Dev Edition), "
+                        "inspect profile/extensions/active theme, search bookmarks & history (honors kit_privacy_mode), "
+                        "read public web pages, strip website assets to Kit's Storage Room downloads folder, "
+                        "probe/download media via yt-dlp, set up JDownloader .crawljob files, build Firefox theme .xpi "
+                        "packages, capture live tab screenshots, extract live page assets, or run allowlisted "
+                        "browser/UI actions (optionally targeting Regular vs Dev Edition)."
                     ),
                     "parameters": {
                         "type": "OBJECT",
@@ -606,12 +616,17 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                             "action": {
                                 "type": "STRING",
                                 "description": (
-                                    "One of: profile_info, history_search, fetch_page, strip_assets, "
-                                    "probe_media, download_media, jdownloader, create_theme, "
-                                    "capture_screenshot, extract_page_assets, browser_ui_action, queue_browser_action."
+                                    "One of: list_profiles, profile_info, bookmarks_search, history_search, "
+                                    "extensions_list, fetch_page, strip_assets, probe_media, download_media, "
+                                    "jdownloader, create_theme, capture_screenshot, extract_page_assets, "
+                                    "browser_ui_action, queue_browser_action."
                                 ),
                             },
-                            "query": {"type": "STRING", "description": "Search query for history_search."},
+                            "profile_name": {
+                                "type": "STRING",
+                                "description": "Optional Firefox profile name or shorthand: 'release', 'dev' / 'dev-edition-default', or exact profile name.",
+                            },
+                            "query": {"type": "STRING", "description": "Search query for bookmarks_search or history_search."},
                             "url": {"type": "STRING", "description": "Target HTTP/HTTPS URL for fetch_page/strip_assets/probe_media/download_media."},
                             "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "URLs for jdownloader create_crawljob."},
                             "include_types": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Asset kinds for strip_assets: image, icon, media, download."},
@@ -627,12 +642,13 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                                     "Allowlisted action name (e.g. mute_audible_tabs, close_duplicate_tabs, open_url_tab, "
                                     "switch_tab, close_tab, navigate_url, go_back, go_forward, reload_tab, "
                                     "inspect_interactive_elements, click_element, type_text, scroll_page, "
-                                    "list_extensions, toggle_extension, apply_theme_colors, reset_theme)."
+                                    "list_extensions, toggle_extension, search_bookmarks, search_history, "
+                                    "get_instance_info, apply_theme_colors, reset_theme)."
                                 ),
                             },
                             "instance_id": {"type": "STRING", "description": "Optional target Firefox instance_id (Regular vs Dev Edition)."},
                             "params": {"type": "OBJECT", "description": "Optional action params dict for browser_ui_action/queue_browser_action."},
-                            "limit": {"type": "INTEGER", "description": "Max entries for history_search (default 20)."},
+                            "limit": {"type": "INTEGER", "description": "Max entries for bookmarks_search/history_search (default 20)."},
                         },
                         "required": ["action"],
                     },
@@ -1180,6 +1196,7 @@ def execute_agent_tool(
                     "shared_dir": str(s_paths["shared"]),
                     "companion_downloads_dir": str(s_paths["downloads_dir"]),
                     "companion_assets_dir": str(s_paths["assets_dir"]),
+                    "allowed_paths": [str(p) for p in (priv_now.get("allowed_paths") or ()) if str(p).strip()],
                     "system_map_exists": s_paths["system_map_md"].is_file(),
                     "full_access_enabled": is_full_access_enabled(cfg_now, priv_now),
                     "drives": discover_mounted_drives(),
@@ -1343,14 +1360,41 @@ def execute_agent_tool(
             pm = ff.normalize_kit_privacy_mode(decor.get("kit_privacy_mode", "strict"))
             act = str(a.get("action") or "").strip().lower()
             inst_id = str(a.get("instance_id") or "").strip()
+            prof_name = str(a.get("profile_name") or "").strip()
+            if act == "list_profiles":
+                return ff.list_firefox_profiles_summary()
             if act == "profile_info":
-                return ff.inspect_firefox_profile(privacy_mode=pm)
+                return ff.inspect_firefox_profile(privacy_mode=pm, profile_name=prof_name)
+            if act == "bookmarks_search":
+                return ff.search_firefox_bookmarks(
+                    query=str(a.get("query") or ""),
+                    limit=int(a.get("limit") or 30),
+                    privacy_mode=pm,
+                    profile_name=prof_name,
+                )
             if act == "history_search":
                 return ff.search_firefox_history(
                     query=str(a.get("query") or ""),
                     limit=int(a.get("limit") or 20),
                     privacy_mode=pm,
+                    profile_name=prof_name,
                 )
+            if act == "extensions_list":
+                port_now = int(cfg_now.get("companion_port") or 18421)
+                live_res = ff.dispatch_browser_action(
+                    "list_extensions",
+                    instance_id=inst_id,
+                    wait_for_result=True,
+                    timeout_s=4.0,
+                    port=port_now,
+                )
+                if live_res.get("ok"):
+                    return live_res
+                fallback = ff.inspect_firefox_profile(privacy_mode=pm, profile_name=prof_name)
+                if fallback.get("ok"):
+                    fallback["source"] = "profile_extensions_json_fallback"
+                    fallback["bridge_note"] = live_res.get("error") or "Live bridge unavailable; read extensions.json read-only."
+                return fallback
             if act == "fetch_page":
                 return ff.fetch_web_page(str(a.get("url") or ""))
             if act == "strip_assets":

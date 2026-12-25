@@ -439,7 +439,12 @@ def run_companion_app(
     autonomy = AutonomyScheduler()
     proactive_ctrl = ProactiveController()
     micro_rx = MicroReactionEngine()
-    silent_obs = SilentObservationLog()
+    _obs_rooms_dir = (sb_root / "rooms") if sb_root is not None else None
+    if _obs_rooms_dir is None:
+        from . import rooms as _obs_rooms_mod
+
+        _obs_rooms_dir = _obs_rooms_mod.DEFAULT_ROOMS_DIR
+    silent_obs = SilentObservationLog(max_items=12, ttl_s=21600.0, rooms_dir=_obs_rooms_dir)
     debounce_buf = TextingDebounceBuffer(delay_ms=1800)
     interaction_tracker = InteractionContextTracker()
     watcher = VisualChangeWatcher(
@@ -1703,8 +1708,21 @@ def run_companion_app(
     for _b in (bridge_setup_btn, practice_btn):
         _detach(_b)
         room_btns.pack_start(_b, False, False, 0)
+    extra_paths_combo = _shrinkable_combo(Gtk.ComboBoxText())
+    extra_paths_combo.set_hexpand(True)
+    extra_paths_combo.set_tooltip_text("Extra folders or single files granted to this companion (across any drive; secrets stay blocked)")
+    add_extra_dir_btn = Gtk.Button(label="+ Folder...")
+    add_extra_file_btn = Gtk.Button(label="+ File...")
+    rm_extra_path_btn = Gtk.Button(label="Remove")
+    extra_paths_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    extra_paths_row.pack_start(Gtk.Label(label="Extra Access:", xalign=1.0), False, False, 0)
+    extra_paths_row.pack_start(extra_paths_combo, True, True, 0)
+    extra_paths_row.pack_start(add_extra_dir_btn, False, False, 0)
+    extra_paths_row.pack_start(add_extra_file_btn, False, False, 0)
+    extra_paths_row.pack_start(rm_extra_path_btn, False, False, 0)
     room_sec_box.pack_start(room_top, False, False, 0)
     room_sec_box.pack_start(room_btns, False, False, 0)
+    room_sec_box.pack_start(extra_paths_row, False, False, 0)
     lv_box.pack_start(_make_section("Room, Bridge & Practice", room_sec_box), False, False, 0)
 
     # Sub-tab 2: Brain & Behavior
@@ -2525,6 +2543,58 @@ def run_companion_app(
         if vm == "microchop":
             sound_engine.prewarm_microchops_async(app_id)
 
+    def _refresh_extra_paths_combo(app_id, priv=None):
+        p_doc = priv if isinstance(priv, dict) else load_room_privacy(app_id)
+        allowed = [str(p) for p in (p_doc.get("allowed_paths") or ()) if str(p).strip()]
+        extra_paths_combo.remove_all()
+        if not allowed:
+            extra_paths_combo.append("__none__", "(none — Storage Room & room folder only)")
+            extra_paths_combo.set_active_id("__none__")
+            rm_extra_path_btn.set_sensitive(False)
+        else:
+            for ap in allowed:
+                extra_paths_combo.append(ap, ap)
+            extra_paths_combo.set_active(0)
+            rm_extra_path_btn.set_sensitive(True)
+
+    def _on_add_extra_path(action_kind):
+        cur_app = state["app_id"]
+        is_dir = action_kind == "folder"
+        dlg = Gtk.FileChooserDialog(
+            title=f"Grant {'Folder' if is_dir else 'File'} Access to {get_profile(cur_app)['mascot_name']}",
+            parent=settings_win,
+            action=Gtk.FileChooserAction.SELECT_FOLDER if is_dir else Gtk.FileChooserAction.OPEN,
+        )
+        dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Grant Access", Gtk.ResponseType.OK)
+        if dlg.run() == Gtk.ResponseType.OK:
+            picked = dlg.get_filename()
+            if picked:
+                priv = load_room_privacy(cur_app)
+                cur_list = [str(p) for p in (priv.get("allowed_paths") or ()) if str(p).strip()]
+                if picked not in cur_list:
+                    cur_list.append(picked)
+                    priv["allowed_paths"] = cur_list
+                    save_room_privacy(cur_app, priv)
+                _refresh_extra_paths_combo(cur_app, priv)
+                status_lbl.set_text(f"Granted {cur_app} extra access -> {picked}")
+        dlg.destroy()
+
+    def _on_rm_extra_path(_btn):
+        cur_app = state["app_id"]
+        sel = extra_paths_combo.get_active_id()
+        if not sel or sel == "__none__":
+            return
+        priv = load_room_privacy(cur_app)
+        priv["allowed_paths"] = [str(p) for p in (priv.get("allowed_paths") or ()) if str(p) != sel]
+        save_room_privacy(cur_app, priv)
+        _refresh_extra_paths_combo(cur_app, priv)
+        status_lbl.set_text(f"Removed extra access from {cur_app}: {sel}")
+
+    add_extra_dir_btn.connect("clicked", lambda _b: _on_add_extra_path("folder"))
+    add_extra_file_btn.connect("clicked", lambda _b: _on_add_extra_path("file"))
+    rm_extra_path_btn.connect("clicked", _on_rm_extra_path)
+    _refresh_extra_paths_combo(profile["app_id"], initial_priv)
+
     def _sync_room_privacy_ui(app_id):
         priv = load_room_privacy(app_id)
         req_paid = bool(priv.get("require_paid_model", False))
@@ -2532,6 +2602,7 @@ def run_companion_app(
         state["syncing_ui"] = True
         try:
             paid_only_check.set_active(req_paid)
+            _refresh_extra_paths_combo(app_id, priv)
         finally:
             state["syncing_ui"] = False
 
@@ -5527,7 +5598,10 @@ def run_companion_app(
         state["mode_id"] = mid
         status_lbl.set_text(f"Switched tone mode to {get_mode(mid)['label']}.")
 
-    def _run_local_image_checks(pil_rgb):
+    def _run_local_image_checks(pil_rgb, app_id=None):
+        target_app = str(app_id or state["app_id"]).strip().lower()
+        if target_app not in CANVAS_APPS:
+            return False
         vis_alerts = analyze_image_heuristics(pil_rgb)
         if not vis_alerts:
             return False
@@ -5581,7 +5655,7 @@ def run_companion_app(
 
                 action_history.record_event(note)
                 _refresh_history_view()
-                if _run_local_image_checks(pil_rgb):
+                if _run_local_image_checks(pil_rgb, app_id=state["app_id"]):
                     return False
 
                 b64, _mime, _sz = prepare_image_for_api(pil_rgb, max_dim=512)
@@ -5775,11 +5849,11 @@ def run_companion_app(
             doc_name = effective_payload.get("image_name") or effective_payload.get("doc_name") or "[Untitled]"
             ipc_lbl.set_text(f"IPC 127.0.0.1:{ipc_server.bound_port} · Live {app_id}: '{doc_name}'")
 
-        if payload.get("snapshot_b64"):
+        if payload.get("snapshot_b64") and app_id in CANVAS_APPS:
             try:
                 raw_snap = base64.b64decode(payload["snapshot_b64"])
                 with Image.open(io.BytesIO(raw_snap)) as snap_im:
-                    if _run_local_image_checks(snap_im.convert("RGB")):
+                    if _run_local_image_checks(snap_im.convert("RGB"), app_id=app_id):
                         return
             except Exception:
                 pass
@@ -8958,6 +9032,7 @@ def run_companion_app(
 
     def _on_peek_gesture(_b=None):
         cur_app = state["app_id"]
+        silent_obs.add(cur_app, "User tapped 👀 Peek", kind="gesture")
         if cur_app == "firefox":
             tgt = state.get("firefox_target_instance") or "auto"
             ipc_server.queue_bridge_action(
@@ -8989,6 +9064,7 @@ def run_companion_app(
         )
 
     def _on_interact_gesture(_b=None):
+        silent_obs.add(state["app_id"], "User tapped 🤝 Interact / poked companion", kind="gesture")
         res_i = autonomy.pick_unprompted(
             state["app_id"],
             time.monotonic(),
@@ -9012,23 +9088,30 @@ def run_companion_app(
             sm.set_mood("happy"),
             canvas.poke_puppet(fx=24.0, fy=-115.0),
             sound_engine.play_blip(state["app_id"]) if sound_engine.enabled else None,
-            silent_obs.add(state["app_id"], "User said thanks"),
-            status_lbl.set_text("Sent 👍 Thanks (0 API cost)."),
+            silent_obs.add(state["app_id"], "User tapped 👍 Thanks", kind="gesture"),
+            _append_chat("Gesture", "👍 Thanks logged (companion will remember on next reply)."),
+            status_lbl.set_text("Sent 👍 Thanks (logged, 0 API cost)."),
         ),
     )
     gesture_btns["wait"].connect(
         "clicked",
         lambda _b: (
             proactive_ctrl.snooze(300.0),
-            silent_obs.add(state["app_id"], "User asked to wait 5 min"),
+            silent_obs.add(state["app_id"], "User tapped ⏳ Wait (snoozed check-ins 5 min)", kind="gesture"),
+            _append_chat("Gesture", "⏳ Wait 5m logged."),
             _speak_in_bubble(pick_phrase(state["app_id"], "wait"), mood="thinking"),
-            status_lbl.set_text("Snoozed check-ins for 5 min (0 API cost)."),
+            status_lbl.set_text("Snoozed check-ins for 5 min (logged, 0 API cost)."),
         ),
     )
     gesture_btns["quiet"].connect(
         "toggled",
         lambda b: (
             hold_btn.set_active(b.get_active()) if hold_btn.get_active() != b.get_active() else None,
+            silent_obs.add(
+                state["app_id"],
+                "User turned Quiet/Hold ON" if b.get_active() else "User turned Quiet/Hold OFF",
+                kind="gesture",
+            ) if not state.get("syncing_ui") else None,
             sm.set_mood("sleepy") if (b.get_active() and not state["busy"]) else None,
         ),
     )
@@ -9036,9 +9119,10 @@ def run_companion_app(
         "clicked",
         lambda _b: (
             hold_btn.set_active(True),
-            silent_obs.add(state["app_id"], "User stepped away (BRB)"),
+            silent_obs.add(state["app_id"], "User stepped away (☕ BRB)", kind="gesture"),
+            _append_chat("Gesture", "☕ BRB logged."),
             _speak_in_bubble(pick_phrase(state["app_id"], "brb"), mood="asleep"),
-            status_lbl.set_text("BRB mode ON (Hold enabled, 0 API cost)."),
+            status_lbl.set_text("BRB mode ON (logged, Hold enabled, 0 API cost)."),
         ),
     )
     msg_buf.connect(

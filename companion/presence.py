@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 from pathlib import Path
 import re
 import shutil
 import time
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+
+from .rooms import sanitize_room_id
 
 QUICK_GESTURES: Tuple[Tuple[str, str, str], ...] = (
     ("peek", "👀 Peek", "Auto-grab tab screenshot / snapshot and ask companion to peek"),
@@ -335,43 +338,130 @@ class MicroReactionEngine:
 
 
 class SilentObservationLog:
-    """Bounded per-app ring buffer of quiet observations injected into the next user turn."""
+    """Bounded per-app ring buffer of quiet observations & quick gestures (optionally persisted to observations.jsonl)."""
 
-    def __init__(self, max_items: int = 8, ttl_s: float = 2700.0):
+    def __init__(
+        self,
+        max_items: int = 8,
+        ttl_s: float = 2700.0,
+        rooms_dir: Optional[Path | str] = None,
+        max_persisted: int = 40,
+    ):
         self.max_items = max(1, int(max_items))
         self.ttl_s = max(60.0, float(ttl_s))
-        self._items: Dict[str, Deque[Tuple[float, str]]] = {}
+        self.rooms_dir = Path(rooms_dir) if rooms_dir is not None else None
+        self.max_persisted = max(self.max_items, int(max_persisted))
+        self._items: Dict[str, Deque[Tuple[float, str, str]]] = {}
+        self._loaded_apps: set[str] = set()
 
-    def _prune(self, aid: str, now: float) -> Deque[Tuple[float, str]]:
+    def _log_path(self, aid: str) -> Optional[Path]:
+        if self.rooms_dir is None:
+            return None
+        return self.rooms_dir / sanitize_room_id(aid) / "observations.jsonl"
+
+    def _ensure_loaded(self, aid: str) -> None:
+        if self.rooms_dir is None or aid in self._loaded_apps:
+            return
+        self._loaded_apps.add(aid)
+        p = self._log_path(aid)
+        if p is None or not p.is_file():
+            return
+        wall_now = time.time()
+        dq = self._items.setdefault(aid, deque(maxlen=self.max_items))
+        try:
+            lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            return
+        for raw in lines[-self.max_persisted :]:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                rec = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            note = " ".join(str(rec.get("note") or "").split())[:180]
+            if not note:
+                continue
+            try:
+                ts = float(rec.get("ts") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if ts <= 0.0 or (wall_now - ts) > self.ttl_s:
+                continue
+            kind = str(rec.get("kind") or "observation").strip().lower()
+            dq.append((ts, note, kind))
+
+    def _persist_entry(self, aid: str, ts: float, note: str, kind: str) -> None:
+        p = self._log_path(aid)
+        if p is None:
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            rec = {
+                "ts": round(float(ts), 3),
+                "iso": datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat(),
+                "kind": kind,
+                "note": note,
+            }
+            existing: List[str] = []
+            if p.is_file():
+                try:
+                    existing = [ln for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+                except OSError:
+                    existing = []
+            existing.append(json.dumps(rec, ensure_ascii=False))
+            trimmed = existing[-self.max_persisted :]
+            tmp = p.with_name(f".{p.name}.tmp")
+            tmp.write_text("\n".join(trimmed) + "\n", encoding="utf-8")
+            tmp.replace(p)
+        except OSError:
+            pass
+
+    def _now_ts(self, now: Optional[float]) -> float:
+        if now is not None:
+            return float(now)
+        return time.time() if self.rooms_dir is not None else time.monotonic()
+
+    def _prune(self, aid: str, now: float) -> Deque[Tuple[float, str, str]]:
+        self._ensure_loaded(aid)
         dq = self._items.setdefault(aid, deque(maxlen=self.max_items))
         while dq and (now - dq[0][0]) > self.ttl_s:
             dq.popleft()
         return dq
 
-    def add(self, app_id: str, note: str, now: Optional[float] = None) -> None:
+    def add(self, app_id: str, note: str, now: Optional[float] = None, kind: str = "observation") -> None:
         clean_note = " ".join(str(note or "").split())[:180]
         if not clean_note:
             return
-        aid = str(app_id or "global").strip().lower()
-        ts = time.monotonic() if now is None else float(now)
+        clean_kind = str(kind or "observation").strip().lower()[:32]
+        aid = sanitize_room_id(app_id or "global")
+        ts = self._now_ts(now)
         dq = self._prune(aid, ts)
         if dq and dq[-1][1] == clean_note:
-            dq[-1] = (ts, clean_note)
+            dq[-1] = (ts, clean_note, clean_kind)
+            self._persist_entry(aid, ts, clean_note, clean_kind)
             return
-        dq.append((ts, clean_note))
+        dq.append((ts, clean_note, clean_kind))
+        self._persist_entry(aid, ts, clean_note, clean_kind)
 
-    def recent(self, app_id: str, now: Optional[float] = None, limit: int = 4) -> List[str]:
-        aid = str(app_id or "global").strip().lower()
-        ts = time.monotonic() if now is None else float(now)
+    def recent_entries(self, app_id: str, now: Optional[float] = None, limit: int = 8) -> List[Dict[str, Any]]:
+        aid = sanitize_room_id(app_id or "global")
+        ts = self._now_ts(now)
         dq = self._prune(aid, ts)
         cap = max(1, int(limit))
-        return [text for _t, text in list(dq)[-cap:]]
+        return [{"ts": t, "note": text, "kind": kind} for t, text, kind in list(dq)[-cap:]]
+
+    def recent(self, app_id: str, now: Optional[float] = None, limit: int = 4) -> List[str]:
+        return [item["note"] for item in self.recent_entries(app_id, now=now, limit=limit)]
 
     def format_context_snippet(self, app_id: str, now: Optional[float] = None, limit: int = 4) -> str:
         notes = self.recent(app_id, now=now, limit=limit)
         if not notes:
             return ""
-        lines = ["Recent Quiet Observations (noticed silently; reference naturally only if relevant):"]
+        lines = ["Recent Quiet Observations & Interactions (logged silently; reference naturally only if relevant):"]
         lines.extend(f"- {n}" for n in notes)
         return "\n".join(lines)
 

@@ -307,8 +307,59 @@ class TestStorageAndAgentLoops(unittest.TestCase):
                 info = execute_agent_tool("storage_room_tool", {"action": "info"}, app_id="pepako_puppet", rooms_dir=rooms)
                 self.assertTrue(info["ok"])
                 self.assertIn("pepako_puppet", info["companion_downloads_dir"])
+                self.assertIn("allowed_paths", info)
                 decls = get_gemini_tool_declarations("pepako_puppet")
                 self.assertTrue(any(d["name"] == "storage_room_tool" for d in decls))
+
+    def test_per_companion_allowed_paths_folder_and_file(self):
+        from companion.rooms import ensure_room, load_room_privacy, save_room_privacy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            rooms = Path(tmp) / "rooms"
+            st_root = Path(tmp) / "storage"
+            extra_drive = Path(tmp) / "drive_b" / "web_refs"
+            single_file = Path(tmp) / "drive_c" / "bookmarks_export.txt"
+            secret_file = extra_drive / "logins.json"
+            repo.mkdir()
+            rooms.mkdir()
+            st_root.mkdir()
+            extra_drive.mkdir(parents=True)
+            single_file.parent.mkdir(parents=True)
+            (extra_drive / "notes.md").write_text("ref", encoding="utf-8")
+            single_file.write_text("exported", encoding="utf-8")
+            secret_file.write_text("nope", encoding="utf-8")
+
+            ensure_room("firefox", rooms_dir=rooms)
+            priv = load_room_privacy("firefox", rooms_dir=rooms)
+            priv["allowed_paths"] = [str(extra_drive), str(single_file)]
+            save_room_privacy("firefox", priv, rooms_dir=rooms)
+
+            cfg = {"companion_storage_room_dir": str(st_root), "companion_full_access_mode": False}
+            ok_dir, err_dir = _resolve_safe_path(
+                str(extra_drive / "notes.md"), "firefox", repo_root=repo, rooms_dir=rooms, write=False, config=cfg
+            )
+            self.assertEqual(ok_dir, (extra_drive / "notes.md").resolve())
+            self.assertIsNone(err_dir)
+
+            ok_file, err_file = _resolve_safe_path(
+                str(single_file), "firefox", repo_root=repo, rooms_dir=rooms, write=False, config=cfg
+            )
+            self.assertEqual(ok_file, single_file.resolve())
+            self.assertIsNone(err_file)
+
+            # Sensitive browser files stay blocked even inside an explicitly granted folder
+            blk_login, err_login = _resolve_safe_path(
+                str(secret_file), "firefox", repo_root=repo, rooms_dir=rooms, write=False, config=cfg
+            )
+            self.assertIsNone(blk_login)
+            self.assertIsNotNone(err_login)
+
+            # Another room does NOT inherit firefox's extra allowed paths
+            blk_other, _ = _resolve_safe_path(
+                str(single_file), "krita", repo_root=repo, rooms_dir=rooms, write=False, config=cfg
+            )
+            self.assertIsNone(blk_other)
 
 
 if __name__ == "__main__":

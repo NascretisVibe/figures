@@ -304,6 +304,27 @@ class TestPresenceAndNaturalInteractions(unittest.TestCase):
             self.assertTrue(rnd["ok"])
             self.assertEqual(len(rnd["replies"]), 4)
 
+    def test_persistent_silent_observation_and_gesture_log(self):
+        from pathlib import Path
+        import tempfile
+        from companion.presence import SilentObservationLog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "rooms"
+            log1 = SilentObservationLog(max_items=8, ttl_s=3600.0, rooms_dir=rdir)
+            log1.add("firefox", "User tapped 👍 Thanks", kind="gesture")
+            log1.add("firefox", "User stepped away (☕ BRB)", kind="gesture")
+            self.assertTrue((rdir / "firefox" / "observations.jsonl").is_file())
+
+            # Fresh instance reloads persisted gestures cleanly
+            log2 = SilentObservationLog(max_items=8, ttl_s=3600.0, rooms_dir=rdir)
+            entries = log2.recent_entries("firefox")
+            self.assertEqual(len(entries), 2)
+            self.assertEqual(entries[0]["kind"], "gesture")
+            snip = log2.format_context_snippet("firefox")
+            self.assertIn("Thanks", snip)
+            self.assertIn("BRB", snip)
+
     def test_proactive_transition_boundary_random_checks(self):
         ctrl = ProactiveController(
             typing_grace_s=10.0,
