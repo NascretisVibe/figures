@@ -107,6 +107,7 @@ class TestSpriteEngines(unittest.TestCase):
             "souptoys_physics",
             "puppet_25d",
             "pose_puppet",
+            "oscilloscope_crt",
         }
         self.assertEqual(set(SPRITE_ENGINE_REGISTRY.keys()), expected)
         self.assertEqual(set(list_sprite_engines().keys()), expected)

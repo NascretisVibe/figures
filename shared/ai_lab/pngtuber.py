@@ -55,6 +55,7 @@ MOTION_STYLES = {
     "souptoys_physics": "Souptoys Spring-Gravity Toy",
     "puppet_25d": "2.5D Parallax & Multi-Pose Physics",
     "pose_puppet": "Pose Puppet (Animation-Driven Moods)",
+    "oscilloscope_crt": "Oscilloscope CRT (Live Waveform)",
 }
 
 VALID_JOINT_PINS = ("none", "brass_brad", "clockwork_gear", "paper_tab")
@@ -2620,7 +2621,10 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             eng = getattr(self, "_sprite_engine", None)
             use_rig = bool(eng is not None and getattr(eng, "uses_rig", False))
             rig_drawn = False
-            if use_rig:
+            if eng is not None and getattr(eng, "renders_procedural", False) and callable(getattr(eng, "draw_procedural", None)):
+                eng.draw_procedural(cr, self.sm, anchor_x, anchor_y, pw, ph)
+                rig_drawn = True
+            if not rig_drawn and use_rig:
                 rig, is_mem = self._ensure_in_memory_rig()
                 if rig is not None:
                     transforms = eng.solve_rig(

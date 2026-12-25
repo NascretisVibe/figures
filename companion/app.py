@@ -210,15 +210,22 @@ from .profiles import (  # noqa: E402
 from .practice import (  # noqa: E402
     GIMP_PRACTICE_CANVASES,
     add_custom_challenge,
+    append_generated_tier_challenges,
+    build_next_tier_prompt,
     build_practice_grade_prompt,
     delete_custom_challenge,
     generate_gimp_practice_image,
+    generate_offline_next_tier,
+    get_practice_mode,
+    get_practice_mode_label,
     get_room_progress_path,
     get_track_challenges,
     list_available_tracks,
     load_companion_progress,
+    parse_next_tier_response,
     parse_practice_grade_response,
     record_practice_grade,
+    set_post_grad_unlocked,
     summarize_companion_progress,
     toggle_challenge_done,
 )
@@ -268,7 +275,9 @@ from .bridge_setup import (  # noqa: E402
     build_bridge_guidance_prompt,
     inspect_bridge_setup,
     list_all_bridge_setups,
+    resolve_bridge_script_cmd,
     run_auto_bridge_install,
+    run_bridge_sync_once,
 )
 from .dandy_voice import (  # noqa: E402
     build_dandy_wav_bank,
@@ -499,13 +508,17 @@ def run_companion_app(
         "sprite_fx": str(initial_decor.get("sprite_fx") or "none"),
         "sprite_fx_speed": float(initial_decor.get("sprite_fx_speed", 1.0) or 1.0),
         "stage_frame": str(initial_decor.get("stage_frame") or "none"),
-        "motion_style": str(initial_decor.get("motion_style") or "smooth"),
+        "motion_style": str(
+            initial_decor.get("motion_style")
+            or ("oscilloscope_crt" if profile["app_id"] == "audacity" else "smooth")
+        ),
         "display_mode": str(initial_decor.get("display_mode") or "auto"),
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
         "music_genre": str(initial_decor.get("music_genre") or "auto"),
         "voice_params": dict(initial_decor.get("voice_params") or {}),
         "fx_params": dict(initial_decor.get("fx_params") or {}),
         "motion_params": dict(initial_decor.get("motion_params") or {}),
+        "bridge_watchers": {},
         "xeyes_digest": "",
         "base_only": bool(base_only),
         "sandbox_dir": str(sb_root) if sb_root is not None else "",
@@ -2428,6 +2441,8 @@ def run_companion_app(
                 mini_man = load_mini_app_manifest(app_id, pack_dir=pack_dir)
                 if mini_man and mini_man.get("default_engine") in MOTION_STYLES:
                     decl_id = mini_man["default_engine"]
+            if not decl_id and app_id == "audacity":
+                decl_id = "oscilloscope_crt"
             desired_motion = decl_id if decl_id in MOTION_STYLES else "smooth"
         state["motion_style"] = desired_motion
         canvas.set_motion_style(desired_motion)
@@ -3096,6 +3111,12 @@ def run_companion_app(
                 else "Auto-react on synced app events"
             )
         _refresh_mini_app_bar()
+        pmode = get_practice_mode(clean_app)
+        if pmode == "hidden":
+            practice_btn.hide()
+        else:
+            practice_btn.set_label(get_practice_mode_label(pmode))
+            _show_widget_tree(practice_btn)
         if is_ws:
             _refresh_debug_interactions()
             _refresh_debug_inspector()
@@ -5961,7 +5982,22 @@ def run_companion_app(
             _refresh_app_specific_ui()
             chat_win.present()
 
+    def _stop_all_bridge_watchers():
+        watchers = state.get("bridge_watchers") or {}
+        for wk, proc in list(watchers.items()):
+            try:
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+            except Exception:
+                pass
+            watchers.pop(wk, None)
+
     def _quit(*_args):
+        _stop_all_bridge_watchers()
         settings_win.hide()
         ipc_server.stop()
         Gtk.main_quit()
@@ -6296,15 +6332,22 @@ def run_companion_app(
         m_hub.connect("activate", lambda _i: _open_room_hub_dialog())
         m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
         m_decor.connect("activate", lambda _i: _open_decor_dialog())
-        m_practice = Gtk.MenuItem(label="Practice & Roadmap...")
-        m_practice.connect("activate", lambda _i: _open_practice_dialog())
+        _pmode_menu = get_practice_mode(state["app_id"])
+        m_practice = None
+        if _pmode_menu != "hidden":
+            m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
+            m_practice.connect("activate", lambda _i: _open_practice_dialog())
         m_copy_assets = Gtk.MenuItem(label="Copy Sprites to Room Assets")
         m_copy_assets.connect("activate", _on_copy_sprites_to_room)
         m_room = Gtk.MenuItem(label="Open Room Folder")
         m_room.connect("activate", _on_open_room)
         m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
         m_bridge_q.connect("activate", lambda _i: _open_bridge_setup_dialog(state["app_id"]))
-        for wi in (m_studio, m_kami, m_hub, m_decor, m_practice, m_bridge_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
+        ws_items = [m_studio, m_kami, m_hub, m_decor]
+        if m_practice is not None:
+            ws_items.append(m_practice)
+        ws_items.extend([m_bridge_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room])
+        for wi in ws_items:
             ws_sub.append(wi)
         if state["app_id"] == "firefox":
             ws_sub.append(Gtk.SeparatorMenuItem())
@@ -7687,6 +7730,82 @@ def run_companion_app(
             inst_row.pack_start(cap_shot_btn, False, False, 0)
             area.pack_start(inst_row, False, False, 0)
 
+        bkey = info.get("bridge_key") or ""
+        if bkey in ("kde", "audacity"):
+            live_cmd = resolve_bridge_script_cmd(target_app, once=False, port=ipc_server.bound_port)
+            if live_cmd:
+                watch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                watch_row.pack_start(Gtk.Label(label="Live Read-Only Sync:", xalign=1.0), False, False, 0)
+                sync_now_btn = Gtk.Button(label="Sync Now")
+                watch_btn = Gtk.Button()
+
+                def _watcher_running():
+                    proc = (state.get("bridge_watchers") or {}).get(bkey)
+                    return proc is not None and proc.poll() is None
+
+                def _refresh_watch_btn():
+                    if _watcher_running():
+                        watch_btn.set_label("Stop Live Watcher")
+                    else:
+                        watch_btn.set_label("Start Live Watcher")
+
+                def _do_sync_now(_b):
+                    sync_now_btn.set_sensitive(False)
+                    feedback_lbl.set_text(f"Syncing {info['title']}...")
+
+                    def _sync_worker():
+                        ok, msg = run_bridge_sync_once(target_app, port=ipc_server.bound_port)
+
+                        def _sync_done():
+                            sync_now_btn.set_sensitive(True)
+                            fresh = inspect_bridge_setup(
+                                target_app,
+                                live_state=(state.get("app_states") or {}).get(target_app),
+                            )
+                            status_line.set_markup(
+                                f"<b>{GLib.markup_escape_text(fresh['title'])}</b>  —  status: <b>{fresh['status']}</b>"
+                            )
+                            feedback_lbl.set_text(("OK: " if ok else "") + msg)
+                            return False
+
+                        GLib.idle_add(_sync_done)
+
+                    threading.Thread(target=_sync_worker, daemon=True).start()
+
+                def _do_toggle_watch(_b):
+                    watchers = state.setdefault("bridge_watchers", {})
+                    if _watcher_running():
+                        proc = watchers.pop(bkey, None)
+                        if proc is not None:
+                            try:
+                                proc.terminate()
+                                proc.wait(timeout=1.5)
+                            except Exception:
+                                try:
+                                    proc.kill()
+                                except Exception:
+                                    pass
+                        feedback_lbl.set_text(f"Stopped live watcher for {info['title']}.")
+                    else:
+                        try:
+                            proc = subprocess.Popen(
+                                live_cmd,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            watchers[bkey] = proc
+                            feedback_lbl.set_text(f"Started live watcher (PID {proc.pid}) -> 127.0.0.1:{ipc_server.bound_port}.")
+                        except OSError as exc:
+                            feedback_lbl.set_text(f"Could not start watcher: {exc}")
+                    _refresh_watch_btn()
+
+                _refresh_watch_btn()
+                sync_now_btn.connect("clicked", _do_sync_now)
+                watch_btn.connect("clicked", _do_toggle_watch)
+                watch_row.pack_start(sync_now_btn, False, False, 0)
+                watch_row.pack_start(watch_btn, False, False, 0)
+                area.pack_start(watch_row, False, False, 0)
+
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         inst_btn = Gtk.Button(label="Auto-Install Bridge")
         inst_btn.set_sensitive(bool(info.get("auto_installable")))
@@ -8296,14 +8415,20 @@ def run_companion_app(
         _sync_voice_engine_stack()
 
     def _open_practice_dialog(*_args):
+        cur_pmode = get_practice_mode(state["app_id"])
         p_state = {
             "track_id": state["app_id"],
             "selected_cid": None,
             "last_generated_png": None,
             "syncing": False,
         }
-        dlg = Gtk.Dialog(title="Practice Roadmap & Adaptive Skill Rank", transient_for=chat_win)
-        dlg.set_default_size(780, 620)
+        dlg_title = (
+            "Workflow Quests & Checklist"
+            if cur_pmode == "quests"
+            else "Practice Roadmap & Adaptive Mastery Rank"
+        )
+        dlg = Gtk.Dialog(title=dlg_title, transient_for=chat_win)
+        dlg.set_default_size(820, 640)
         dlg.add_button("Close", Gtk.ResponseType.CLOSE)
         body = dlg.get_content_area()
         body.set_spacing(8)
@@ -8318,7 +8443,8 @@ def run_companion_app(
             track_combo.append(tid, tlbl)
         if state["app_id"] not in known_ids:
             prof = get_profile(state["app_id"])
-            track_combo.append(state["app_id"], f"{prof['display_name']} (Custom Room)")
+            suffix = "Workflow Quests" if cur_pmode == "quests" else "Custom Room"
+            track_combo.append(state["app_id"], f"{prof['display_name']} ({suffix})")
         track_combo.set_active_id(state["app_id"])
         top_bar.pack_start(track_combo, False, False, 0)
 
@@ -8329,6 +8455,21 @@ def run_companion_app(
         open_json_btn = Gtk.Button(label="Open JSON")
         top_bar.pack_start(open_json_btn, False, False, 0)
         body.pack_start(top_bar, False, False, 0)
+
+        tier_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        post_grad_check = Gtk.CheckButton(label="Studio / Post-Grad Tiers")
+        post_grad_check.set_no_show_all(True)
+        next_tier_btn = Gtk.Button(label="Generate Next Tier")
+        next_tier_btn.set_tooltip_text("Ask the companion to design 3 harder Tier N+1 drills/quests (falls back offline automatically)")
+        offline_tier_btn = Gtk.Button(label="Offline Tier")
+        offline_tier_btn.set_tooltip_text("Append 3 zero-token offline Tier N+1 drills/quests immediately")
+        tier_bar.pack_start(post_grad_check, False, False, 0)
+        tier_spacer = Gtk.Label(label="")
+        tier_spacer.set_hexpand(True)
+        tier_bar.pack_start(tier_spacer, True, True, 0)
+        tier_bar.pack_start(offline_tier_btn, False, False, 0)
+        tier_bar.pack_start(next_tier_btn, False, False, 0)
+        body.pack_start(tier_bar, False, False, 0)
 
         active_drill_lbl = Gtk.Label(label="", xalign=0.0)
         active_drill_lbl.set_line_wrap(True)
@@ -8353,10 +8494,10 @@ def run_companion_app(
         # Add/Delete custom challenge row
         custom_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         c_title_entry = Gtk.Entry()
-        c_title_entry.set_placeholder_text("Custom drill title...")
+        c_title_entry.set_placeholder_text("Custom drill or quest title...")
         c_goal_entry = Gtk.Entry()
         c_goal_entry.set_placeholder_text("Concrete goal or constraint...")
-        c_tier_spin = Gtk.SpinButton.new_with_range(1, 6, 1)
+        c_tier_spin = Gtk.SpinButton.new_with_range(1, 99, 1)
         c_tier_spin.set_value(1)
         c_add_btn = Gtk.Button(label="Add Custom")
         c_del_btn = Gtk.Button(label="Delete Selected Custom")
@@ -8385,8 +8526,9 @@ def run_companion_app(
         gimp_prac_bar.pack_start(open_gimp_btn, False, False, 0)
         body.pack_start(gimp_prac_bar, False, False, 0)
 
-        # Grade & Assign Next Task bar
+        # Grade & Assign Next Task bar (shown for craft tracks; hidden for lightweight utility quests)
         grade_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        grade_box.set_no_show_all(True)
         grade_notes_entry = Gtk.Entry()
         grade_notes_entry.set_placeholder_text("Optional notes on what you tried (uses canvas snapshot if ready)...")
         grade_btn = Gtk.Button(label="Grade My Work (AI Rank & Next Drill)")
@@ -8403,37 +8545,134 @@ def run_companion_app(
             tid = p_state["track_id"]
             doc = load_companion_progress(tid)
             summ = summarize_companion_progress(tid, progress=doc)
-            nxt_xp = f"/{summ['next_xp']}" if summ.get("next_xp") else " (MAX)"
-            rank_lbl.set_markup(
-                f"<b>{summ['rank']}</b> ({summ['xp']}{nxt_xp} XP) · "
-                f"{summ['completed_count']}/{summ['total_count']} ({summ['pct']:.0f}%)"
-            )
+            is_quest = summ.get("mode") == "quests"
+            if is_quest:
+                rank_lbl.set_markup(
+                    f"<b>Workflow Quests</b> · {summ['completed_count']}/{summ['total_count']} ({summ['pct']:.0f}%)"
+                )
+            else:
+                nxt_xp = f"/{summ['next_xp']}" if summ.get("next_xp") else " (MAX)"
+                rank_lbl.set_markup(
+                    f"<b>{summ['rank']}</b> ({summ['xp']}{nxt_xp} XP) · "
+                    f"{summ['completed_count']}/{summ['total_count']} ({summ['pct']:.0f}%)"
+                )
             ad = summ.get("active_drill")
-            if isinstance(ad, dict) and ad.get("title"):
+            if is_quest:
+                active_drill_lbl.set_text("Practical checklist for this tool — click 'Generate Next Tier' or 'Offline Tier' anytime to add more.")
+            elif isinstance(ad, dict) and ad.get("title"):
                 active_drill_lbl.set_markup(
                     f"<b>Assigned Drill:</b> {ad['title']} — {ad.get('goal', '')} "
                     f"<i>({ad.get('hint', '')})</i>"
                 )
             else:
-                active_drill_lbl.set_text("No AI-assigned drill yet — click 'Grade My Work' anytime for a tailored task.")
+                active_drill_lbl.set_text("No AI-assigned drill yet — click 'Grade My Work' or 'Generate Next Tier' for tailored tasks.")
 
             p_state["syncing"] = True
             try:
+                if summ.get("post_grad_available"):
+                    post_grad_check.set_active(bool(summ.get("post_grad_unlocked")))
+                    _show_widget_tree(post_grad_check)
+                else:
+                    post_grad_check.hide()
                 list_store.clear()
                 comp = doc.get("completed") or {}
                 for ch in get_track_challenges(tid, progress=doc, track_override=tid):
                     gtxt = ch.get("goal", "")
                     if ch.get("hint"):
                         gtxt = f"{gtxt} [{ch['hint']}]"
-                    tag = f"T{ch['tier']}{'*' if ch.get('custom') else ''}"
+                    tag_sfx = "*" if ch.get("custom") else ("+" if ch.get("post_grad") else "")
+                    tag = f"T{ch['tier']}{tag_sfx}"
                     list_store.append([ch["id"] in comp, ch["id"], tag, ch["title"], gtxt, bool(ch.get("custom"))])
             finally:
                 p_state["syncing"] = False
+
+            dlg.set_title("Workflow Quests & Checklist" if is_quest else "Practice Roadmap & Adaptive Mastery Rank")
+            next_tier_num = int(summ.get("highest_tier", 1) or 1) + 1
+            next_tier_btn.set_label(f"Generate Tier {next_tier_num}")
+            offline_tier_btn.set_label(f"Offline Tier {next_tier_num}")
 
             if tid == "gimp":
                 _show_widget_tree(gimp_prac_bar)
             else:
                 gimp_prac_bar.hide()
+
+            if is_quest:
+                grade_box.hide()
+            else:
+                _show_widget_tree(grade_box)
+
+        def _on_post_grad_toggled(cb):
+            if p_state["syncing"]:
+                return
+            set_post_grad_unlocked(p_state["track_id"], unlocked=bool(cb.get_active()))
+            _refresh_practice_view()
+
+        def _on_offline_tier(_btn):
+            tid = p_state["track_id"]
+            doc = load_companion_progress(tid)
+            summ = summarize_companion_progress(tid, progress=doc)
+            existing_titles = [
+                c["title"] for c in get_track_challenges(tid, progress=doc, include_post_grad=True)
+            ]
+            nt = int(summ.get("highest_tier", 1) or 1) + 1
+            drills = generate_offline_next_tier(tid, nt, existing_titles=existing_titles)
+            added = append_generated_tier_challenges(tid, drills, tier=nt)
+            _refresh_practice_view()
+            p_status.set_text(f"Added {len(added)} offline Tier {nt} item(s) to {tid}/learning_progress.json.")
+
+        def _on_generate_next_tier(_btn):
+            tid = p_state["track_id"]
+            doc = load_companion_progress(tid)
+            summ = summarize_companion_progress(tid, progress=doc)
+            all_ch = get_track_challenges(tid, progress=doc, include_post_grad=True)
+            comp = doc.get("completed") or {}
+            done_titles = [c["title"] for c in all_ch if c["id"] in comp]
+            existing_titles = [c["title"] for c in all_ch]
+            nt = int(summ.get("highest_tier", 1) or 1) + 1
+            prompt = build_next_tier_prompt(
+                tid,
+                summ,
+                completed_titles=done_titles,
+                next_tier=nt,
+                room_memory=load_room_memory(tid),
+                app_state_summary=str((state.get("app_states") or {}).get(tid, {}).get("summary") or ""),
+            )
+            cur_cfg = dict(_sync_cfg_from_ui())
+            next_tier_btn.set_sensitive(False)
+            offline_tier_btn.set_sensitive(False)
+            p_status.set_text(f"Generating Tier {nt} challenges for {tid}...")
+
+            def _gen_worker():
+                source = "AI"
+                try:
+                    res = ask_companion(
+                        user_message=prompt,
+                        app_id=state["app_id"],
+                        config=cur_cfg,
+                        app_state=state["app_states"].get(state["app_id"]),
+                        allow_memory_write=False,
+                    )
+                    drills = parse_next_tier_response(res.get("text") or "", default_tier=nt)
+                    if not drills:
+                        source = "offline fallback"
+                        drills = generate_offline_next_tier(tid, nt, existing_titles=existing_titles)
+                except Exception:
+                    source = "offline fallback"
+                    drills = generate_offline_next_tier(tid, nt, existing_titles=existing_titles)
+
+                def _gen_done():
+                    next_tier_btn.set_sensitive(True)
+                    offline_tier_btn.set_sensitive(True)
+                    added = append_generated_tier_challenges(tid, drills, tier=nt)
+                    msg = f"Added {len(added)} Tier {nt} item(s) ({source}): " + ", ".join(a["title"] for a in added)
+                    p_status.set_text(msg)
+                    _append_chat("Roadmap", msg)
+                    _refresh_practice_view()
+                    return False
+
+                GLib.idle_add(_gen_done)
+
+            threading.Thread(target=_gen_worker, daemon=True).start()
 
         def _on_track_changed(_combo):
             nid = track_combo.get_active_id()
@@ -8583,6 +8822,9 @@ def run_companion_app(
             threading.Thread(target=_grade_worker, daemon=True).start()
 
         track_combo.connect("changed", _on_track_changed)
+        post_grad_check.connect("toggled", _on_post_grad_toggled)
+        offline_tier_btn.connect("clicked", _on_offline_tier)
+        next_tier_btn.connect("clicked", _on_generate_next_tier)
         tog_r.connect("toggled", _on_row_toggled)
         tree.get_selection().connect("changed", _on_sel_changed)
         c_add_btn.connect("clicked", _on_add_custom)

@@ -31,6 +31,7 @@ class SpriteEngineBase:
     engine_id: str = "base"
     label: str = "Base Engine"
     uses_rig: bool = False
+    renders_procedural: bool = False
     paper_shadow: bool = False
 
     def reset(self) -> None:
@@ -52,6 +53,17 @@ class SpriteEngineBase:
         return None
 
     def trigger_spin(self, turns: float = 1.0) -> None:
+        return None
+
+    def draw_procedural(
+        self,
+        cr: Any,
+        state_machine: Any,
+        anchor_x: float,
+        anchor_y: float,
+        width: float,
+        height: float,
+    ) -> None:
         return None
 
     def solve_rig(
@@ -1747,6 +1759,424 @@ class PosePuppetAnimationEngine(Puppet25DParallaxEngine):
         return transforms
 
 
+_OSCILLOSCOPE_PALETTES: Dict[str, Tuple[float, float, float]] = {
+    "emerald": (0.28, 0.98, 0.56),
+    "amber": (1.0, 0.72, 0.20),
+    "cyan": (0.26, 0.90, 1.0),
+    "magenta": (0.98, 0.36, 0.86),
+    "sleepy": (0.42, 0.62, 0.98),
+    "asleep": (0.36, 0.44, 0.78),
+    "alert": (1.0, 0.30, 0.26),
+    "thinking": (0.34, 0.86, 1.0),
+    "happy": (0.46, 1.0, 0.48),
+}
+
+
+def compute_trace_points(
+    t: float,
+    mood: str = "idle",
+    talking: bool = False,
+    mode: str = "waveform",
+    count: int = 96,
+    amp_scale: float = 1.0,
+    phase_shift: float = 0.0,
+) -> List[Tuple[float, float]]:
+    """Compute normalized ``(x, y)`` oscilloscope trace coordinates in ``[-1.0, 1.0]``."""
+    n = max(16, int(count or 96))
+    m = str(mood or "idle").strip().lower()
+    tr_mode = str(mode or "waveform").strip().lower()
+    amp = _clamp(float(amp_scale or 1.0), 0.1, 2.0)
+
+    if tr_mode == "lissajous":
+        ax = 3.0 if m != "alert" else 5.0
+        ay = 2.0 if m not in ("thinking", "alert") else (4.0 if m == "alert" else 3.0)
+        gain = 0.62 if (talking or m in ("happy", "alert")) else (0.32 if m in ("sleepy", "asleep") else 0.48)
+        gain = _clamp(gain * amp, 0.15, 0.90)
+        pts: List[Tuple[float, float]] = []
+        for i in range(n):
+            u = (i / float(n - 1)) * math.tau
+            x = math.sin(ax * u + t * 1.45 + phase_shift) * gain
+            y = math.sin(ay * u + t * 0.95) * gain * (0.95 if not talking else (0.85 + 0.18 * math.sin(t * 14.0 + u * 3.0)))
+            pts.append((_clamp(x, -0.96, 0.96), _clamp(y, -0.92, 0.92)))
+        return pts
+
+    pts = []
+    for i in range(n):
+        frac = i / float(n - 1)
+        nx = -1.0 + 2.0 * frac
+        window = math.sin(frac * math.pi)
+        env = 0.35 + 0.65 * window
+
+        if m == "asleep":
+            # Gentle flatline with occasional soft heartbeat blip
+            beat_pos = (frac * 3.0 - (t * 0.22)) % 1.0
+            blip = 0.0
+            if 0.42 < beat_pos < 0.46:
+                blip = -0.34 * math.sin(((beat_pos - 0.42) / 0.04) * math.pi)
+            elif 0.46 <= beat_pos < 0.50:
+                blip = 0.22 * math.sin(((beat_pos - 0.46) / 0.04) * math.pi)
+            ny = (0.045 * math.sin(frac * math.tau + t * 0.8) + blip) * amp
+        elif m == "sleepy":
+            ny = (0.20 * math.sin(frac * math.tau * 1.5 + t * 1.2 + phase_shift) * env) * amp
+        elif talking:
+            mod = 0.55 + 0.45 * math.sin(t * 13.0 + frac * 11.0)
+            y = (
+                0.56 * math.sin(frac * math.tau * 4.5 + t * 9.5 + phase_shift)
+                + 0.26 * math.sin(frac * math.tau * 9.0 - t * 14.2)
+                + 0.14 * math.cos(frac * math.tau * 15.0 + t * 6.3)
+            )
+            ny = y * mod * env * amp
+        elif m == "alert":
+            raw = (
+                0.78 * math.sin(frac * math.tau * 6.0 + t * 15.0 + phase_shift)
+                + 0.35 * math.sin(frac * math.tau * 13.0 - t * 19.0)
+            )
+            # Soft square/clip character for alert peak warning
+            ny = _clamp(raw * 1.35, -0.82, 0.82) * env * amp
+        elif m == "happy":
+            ny = (
+                0.46 * math.sin(frac * math.tau * 2.5 - t * 6.0 + phase_shift)
+                + 0.24 * math.sin(frac * math.tau * 5.0 + t * 8.2)
+            ) * env * amp
+        elif m == "thinking":
+            ny = (
+                0.38 * math.sin(frac * math.tau * 3.0 + t * 3.4 + phase_shift)
+                + 0.18 * math.sin(frac * math.tau * 4.0 - t * 4.9)
+            ) * env * amp
+        else:
+            ny = (
+                0.30 * math.sin(frac * math.tau * 2.0 + t * 2.4 + phase_shift)
+                + 0.09 * math.sin(frac * math.tau * 5.0 - t * 3.6)
+            ) * env * amp
+
+        pts.append((nx, _clamp(ny, -0.92, 0.92)))
+    return pts
+
+
+def _rounded_rect_path(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+    rad = max(0.0, min(r, w * 0.5, h * 0.5))
+    cr.new_sub_path()
+    cr.arc(x + w - rad, y + rad, rad, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, math.pi / 2.0)
+    cr.arc(x + rad, y + h - rad, rad, math.pi / 2.0, math.pi)
+    cr.arc(x + rad, y + rad, rad, math.pi, 1.5 * math.pi)
+    cr.close_path()
+
+
+class OscilloscopeCrtEngine(SpriteEngineBase):
+    """Lightweight procedural Cairo CRT oscilloscope reacting live to voice amplitude and mood."""
+
+    engine_id = "oscilloscope_crt"
+    label = "Oscilloscope CRT (Live Waveform)"
+    uses_rig = False
+    renders_procedural = True
+    paper_shadow = False
+
+    def __init__(self) -> None:
+        self.phase: float = 0.0
+        self.talk_env: float = 0.0
+        self.poke_impulse: float = 0.0
+        self.look_x: float = 0.0
+        self.look_y: float = 0.0
+        self.spin_timer: float = 0.0
+        self.params: Dict[str, Any] = {
+            "phosphor_theme": "auto_mood",
+            "trace_mode": "auto_mood",
+            "bezel_style": "crt_chassis",
+            "glow_intensity": 1.0,
+            "scanlines": True,
+            "show_grid": True,
+        }
+
+    def reset(self) -> None:
+        self.phase = 0.0
+        self.talk_env = 0.0
+        self.poke_impulse = 0.0
+        self.spin_timer = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        for key in ("phosphor_theme", "trace_mode", "bezel_style"):
+            if key in params and str(params[key] or "").strip():
+                self.params[key] = str(params[key]).strip().lower()
+        if "glow_intensity" in params:
+            try:
+                self.params["glow_intensity"] = _clamp(float(params["glow_intensity"]), 0.3, 1.8)
+            except (TypeError, ValueError):
+                pass
+        for key in ("scanlines", "show_grid"):
+            if key in params:
+                self.params[key] = bool(params[key])
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        step_dt = _clamp(float(dt or 0.033), 0.001, 0.25)
+        mood = str(getattr(state_machine, "mood", "idle") or "idle").lower()
+        speed = 0.55 if mood == "asleep" else (0.75 if mood == "sleepy" else (1.55 if mood == "alert" else 1.0))
+        self.phase += step_dt * speed
+        talking = bool(getattr(state_machine, "speaking", False) or getattr(state_machine, "is_talking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
+        target_env = (1.0 if mouth_open else 0.62) if talking else 0.0
+        rate = 14.0 if target_env > self.talk_env else 5.5
+        self.talk_env += (target_env - self.talk_env) * min(1.0, step_dt * rate)
+        self.poke_impulse = max(0.0, self.poke_impulse - step_dt * 2.4)
+        self.spin_timer = max(0.0, self.spin_timer - step_dt * 1.4)
+
+    def inject_motion(self, dx: float, dy: float, dt: float = 0.033) -> None:
+        mag = math.hypot(float(dx or 0.0), float(dy or 0.0))
+        if mag > 2.0:
+            self.poke_impulse = _clamp(self.poke_impulse + min(0.8, mag / 180.0), 0.0, 1.2)
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        self.poke_impulse = _clamp(self.poke_impulse + 0.9, 0.0, 1.4)
+
+    def set_look_target(self, nx: float, ny: float) -> None:
+        self.look_x = _clamp(float(nx or 0.0), -1.0, 1.0)
+        self.look_y = _clamp(float(ny or 0.0), -1.0, 1.0)
+
+    def trigger_spin(self, turns: float = 1.0) -> None:
+        self.spin_timer = _clamp(float(turns or 1.0), 0.2, 3.0)
+        self.poke_impulse = _clamp(self.poke_impulse + 0.6, 0.0, 1.4)
+
+    def _resolve_color(self, mood: str, talking: bool) -> Tuple[float, float, float]:
+        theme = str(self.params.get("phosphor_theme") or "auto_mood").lower()
+        if theme != "auto_mood" and theme in _OSCILLOSCOPE_PALETTES:
+            return _OSCILLOSCOPE_PALETTES[theme]
+        if mood in _OSCILLOSCOPE_PALETTES:
+            return _OSCILLOSCOPE_PALETTES[mood]
+        if talking:
+            return (0.36, 1.0, 0.66)
+        return _OSCILLOSCOPE_PALETTES["emerald"]
+
+    def _resolve_trace_mode(self, mood: str) -> str:
+        mode = str(self.params.get("trace_mode") or "auto_mood").lower()
+        if mode in ("waveform", "lissajous", "dual"):
+            return mode
+        if mood == "thinking":
+            return "lissajous"
+        if mood == "happy":
+            return "dual"
+        return "waveform"
+
+    def draw_procedural(
+        self,
+        cr: Any,
+        state_machine: Any,
+        anchor_x: float,
+        anchor_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        mood = str(getattr(state_machine, "mood", "idle") or "idle").lower()
+        talking = bool(
+            getattr(state_machine, "speaking", False)
+            or getattr(state_machine, "is_talking", False)
+            or self.talk_env > 0.15
+        )
+        r_col, g_col, b_col = self._resolve_color(mood, talking)
+        glow = float(self.params.get("glow_intensity", 1.0) or 1.0)
+        bezel = str(self.params.get("bezel_style") or "crt_chassis").lower()
+        show_grid = bool(self.params.get("show_grid", True))
+        scanlines = bool(self.params.get("scanlines", True))
+        tr_mode = self._resolve_trace_mode(mood)
+
+        size = max(84.0, min(float(width or 200.0), float(height or 200.0)))
+        box_w = size * 0.94
+        box_h = size * 0.72
+        bob = math.sin(self.phase * 1.4) * (1.2 if mood in ("sleepy", "asleep") else 2.2)
+        if talking:
+            bob += math.sin(self.phase * 12.0) * 1.4 * self.talk_env
+        cx = float(anchor_x)
+        cy = float(anchor_y) - box_h * 0.56 - 6.0 + bob
+        tilt = float(getattr(state_machine, "tilt_rad", 0.0) or 0.0) * 0.45
+        if mood == "asleep":
+            tilt += -0.05
+
+        cr.save()
+        cr.translate(cx, cy)
+        cr.rotate(tilt)
+        if self.spin_timer > 0.01:
+            sx = math.cos(self.spin_timer * math.tau)
+            cr.scale(max(0.14, abs(sx)), 1.0)
+
+        x0 = -box_w * 0.5
+        y0 = -box_h * 0.5
+
+        if bezel == "crt_chassis":
+            # Soft chassis shadow
+            cr.save()
+            _rounded_rect_path(cr, x0 + 2.0, y0 + 5.0, box_w, box_h, 16.0)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.34)
+            cr.fill()
+            cr.restore()
+
+            # Dark brushed CRT housing
+            _rounded_rect_path(cr, x0, y0, box_w, box_h, 15.0)
+            cr.set_source_rgba(0.13, 0.14, 0.17, 0.97)
+            cr.fill_preserve()
+            cr.set_line_width(2.0)
+            cr.set_source_rgba(0.32, 0.36, 0.42, 0.85)
+            cr.stroke()
+
+            # Tiny rubber feet
+            for fx in (x0 + box_w * 0.16, x0 + box_w * 0.72):
+                _rounded_rect_path(cr, fx, y0 + box_h - 1.5, box_w * 0.12, 6.0, 2.5)
+                cr.set_source_rgba(0.08, 0.09, 0.11, 0.95)
+                cr.fill()
+
+            # Screen inset leaving small lower control strip
+            scr_x = x0 + 10.0
+            scr_y = y0 + 10.0
+            scr_w = box_w - 20.0
+            scr_h = box_h - 32.0
+            scr_r = 10.0
+
+            # Power LED (left of control strip)
+            led_y = y0 + box_h - 11.0
+            led_x = x0 + 18.0
+            led_a = 0.35 + 0.30 * math.sin(self.phase * 1.8) if mood == "asleep" else 0.92
+            cr.arc(led_x, led_y, 3.3, 0.0, math.tau)
+            cr.set_source_rgba(r_col, g_col, b_col, led_a)
+            cr.fill()
+            cr.arc(led_x, led_y, 6.0, 0.0, math.tau)
+            cr.set_source_rgba(r_col, g_col, b_col, led_a * 0.25)
+            cr.fill()
+
+            # Micro status label lines + two rotary knobs (right of control strip)
+            cr.set_line_width(1.6)
+            cr.set_source_rgba(0.45, 0.50, 0.56, 0.55)
+            cr.move_to(led_x + 12.0, led_y)
+            cr.line_to(led_x + 34.0, led_y)
+            cr.stroke()
+            for idx, kx in enumerate((x0 + box_w - 38.0, x0 + box_w - 19.0)):
+                cr.arc(kx, led_y, 6.2, 0.0, math.tau)
+                cr.set_source_rgba(0.22, 0.24, 0.28, 1.0)
+                cr.fill_preserve()
+                cr.set_line_width(1.2)
+                cr.set_source_rgba(0.55, 0.60, 0.66, 0.75)
+                cr.stroke()
+                ang = (-1.1 + idx * 1.4) + self.look_x * 0.6 + (self.talk_env * 0.5 if idx == 0 else 0.0)
+                cr.move_to(kx, led_y)
+                cr.line_to(kx + math.cos(ang) * 4.5, led_y + math.sin(ang) * 4.5)
+                cr.set_source_rgba(r_col, g_col, b_col, 0.85)
+                cr.stroke()
+        elif bezel == "floating_glass":
+            scr_x, scr_y, scr_w, scr_h, scr_r = x0 + 4.0, y0 + 8.0, box_w - 8.0, box_h - 16.0, 14.0
+        else:
+            scr_x, scr_y, scr_w, scr_h, scr_r = x0 + 4.0, y0 + 8.0, box_w - 8.0, box_h - 16.0, 8.0
+
+        # Screen glass backdrop
+        if bezel != "minimal":
+            cr.save()
+            _rounded_rect_path(cr, scr_x, scr_y, scr_w, scr_h, scr_r)
+            cr.set_source_rgba(0.03, 0.055, 0.048 if mood != "sleepy" else 0.068, 0.94 if bezel == "crt_chassis" else 0.72)
+            cr.fill_preserve()
+            cr.clip()
+
+            # Graticule reticle grid
+            if show_grid:
+                cr.set_line_width(0.8)
+                cr.set_source_rgba(r_col, g_col, b_col, 0.13)
+                for gx in range(1, 6):
+                    px = scr_x + scr_w * (gx / 6.0)
+                    cr.move_to(px, scr_y)
+                    cr.line_to(px, scr_y + scr_h)
+                for gy in range(1, 4):
+                    py = scr_y + scr_h * (gy / 4.0)
+                    cr.move_to(scr_x, py)
+                    cr.line_to(scr_x + scr_w, py)
+                cr.stroke()
+                # Center crosshair
+                cr.set_source_rgba(r_col, g_col, b_col, 0.24)
+                cr.move_to(scr_x, scr_y + scr_h * 0.5)
+                cr.line_to(scr_x + scr_w, scr_y + scr_h * 0.5)
+                cr.move_to(scr_x + scr_w * 0.5, scr_y)
+                cr.line_to(scr_x + scr_w * 0.5, scr_y + scr_h)
+                cr.stroke()
+
+            # Subtle horizontal scanlines
+            if scanlines:
+                cr.set_line_width(1.0)
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.18)
+                sy = scr_y + 2.0
+                while sy < scr_y + scr_h:
+                    cr.move_to(scr_x, sy)
+                    cr.line_to(scr_x + scr_w, sy)
+                    sy += 3.5
+                cr.stroke()
+        else:
+            cr.save()
+
+        scx = scr_x + scr_w * 0.5
+        scy = scr_y + scr_h * 0.5
+        amp_scale = 1.0 + self.poke_impulse * 0.45 + self.talk_env * 0.35
+        look_shift = self.look_x * 0.55
+
+        def _stroke_trace(pts: List[Tuple[float, float]], col: Tuple[float, float, float], alpha_mul: float = 1.0) -> None:
+            if len(pts) < 2:
+                return
+            cr_r, cr_g, cr_b = col
+            for lw, al in (
+                (7.5 * glow, 0.13 * glow * alpha_mul),
+                (3.6 * glow, 0.34 * glow * alpha_mul),
+                (1.7, 0.96 * alpha_mul),
+            ):
+                cr.new_path()
+                px0 = scx + pts[0][0] * scr_w * 0.46
+                py0 = scy + pts[0][1] * scr_h * 0.42
+                cr.move_to(px0, py0)
+                for nx, ny in pts[1:]:
+                    cr.line_to(scx + nx * scr_w * 0.46, scy + ny * scr_h * 0.42)
+                if lw < 2.0:
+                    cr.set_source_rgba(min(1.0, cr_r + 0.42), min(1.0, cr_g + 0.42), min(1.0, cr_b + 0.42), min(1.0, al))
+                else:
+                    cr.set_source_rgba(cr_r, cr_g, cr_b, min(1.0, al))
+                cr.set_line_width(lw)
+                cr.stroke()
+
+        if tr_mode == "dual":
+            pts_a = compute_trace_points(self.phase, mood=mood, talking=talking, mode="waveform", amp_scale=amp_scale, phase_shift=look_shift)
+            pts_b = compute_trace_points(self.phase * 1.15, mood=mood, talking=talking, mode="lissajous", amp_scale=amp_scale * 0.72, phase_shift=-look_shift)
+            _stroke_trace(pts_b, (0.35, 0.88, 1.0) if (r_col, g_col, b_col) != (0.26, 0.90, 1.0) else (1.0, 0.76, 0.25), alpha_mul=0.55)
+            _stroke_trace(pts_a, (r_col, g_col, b_col), alpha_mul=1.0)
+        else:
+            pts = compute_trace_points(self.phase, mood=mood, talking=talking, mode=tr_mode, amp_scale=amp_scale, phase_shift=look_shift)
+            if talking:
+                pts_echo = compute_trace_points(self.phase - 0.14, mood=mood, talking=talking, mode=tr_mode, amp_scale=amp_scale * 0.72, phase_shift=look_shift + 0.4)
+                _stroke_trace(pts_echo, (r_col, g_col, b_col), alpha_mul=0.35)
+            _stroke_trace(pts, (r_col, g_col, b_col), alpha_mul=0.72 if mood == "asleep" else 1.0)
+
+        # Drifting zZz phosphor glyphs when fast asleep
+        if mood == "asleep":
+            cr.save()
+            cr.select_font_face("monospace", 0, 1)
+            for idx, ch in enumerate(("z", "Z", "z")):
+                drift = (self.phase * 0.55 + idx * 0.34) % 1.0
+                zx = scr_x + scr_w * (0.64 + 0.08 * idx + 0.03 * math.sin(drift * math.tau))
+                zy = scr_y + scr_h * (0.58 - drift * 0.46)
+                cr.set_font_size(9.5 + idx * 2.5)
+                cr.set_source_rgba(r_col, g_col, b_col, (1.0 - drift) * 0.75)
+                cr.move_to(zx, zy)
+                cr.show_text(ch)
+            cr.restore()
+
+        # Subtle curved top glass reflection sheen
+        if bezel != "minimal":
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.065)
+            cr.rectangle(scr_x + 4.0 + self.look_x * 4.0, scr_y + 3.0, scr_w * 0.48, scr_h * 0.14)
+            cr.fill()
+            cr.restore()
+
+            _rounded_rect_path(cr, scr_x, scr_y, scr_w, scr_h, scr_r)
+            cr.set_line_width(1.6)
+            cr.set_source_rgba(r_col, g_col, b_col, 0.36 if mood != "asleep" else 0.18)
+            cr.stroke()
+        else:
+            cr.restore()
+
+        cr.restore()
+
+
 SPRITE_ENGINE_REGISTRY: Dict[str, Type[SpriteEngineBase]] = {}
 
 
@@ -1768,6 +2198,7 @@ for _cls in (
     SouptoysPhysicsPuppetEngine,
     Puppet25DParallaxEngine,
     PosePuppetAnimationEngine,
+    OscilloscopeCrtEngine,
 ):
     register_sprite_engine(_cls)
 

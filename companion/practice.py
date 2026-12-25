@@ -159,6 +159,161 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "audacity": AUDACITY_TRACK,
 }
 
+# Practical workflow checklists for tool/system companions (instead of artificial skill drills)
+ANTIGRAVITY_TAN_QUESTS: List[Dict[str, Any]] = [
+    {"id": "agy_q1_themes", "tier": 1, "title": "Inspect Installed Antigravity Themes", "goal": "List your current Antigravity UI theme plugins via agy_theme_tool or the plugin manager.", "hint": "Ask Agy-chan: 'List my Antigravity themes.'"},
+    {"id": "agy_q2_custom_theme", "tier": 1, "title": "Craft a Custom UI Theme Plugin", "goal": "Generate and preview a schema-valid custom Antigravity dark/light theme matching your mood.", "hint": "Try asking for a palette vibe like 'amber crt' or 'pastel sakura'."},
+    {"id": "agy_q3_bridge", "tier": 2, "title": "Verify the Live Antigravity Hook Bridge", "goal": "Confirm turn/mode/model events arrive in Figures via Bridge Setup.", "hint": "Open Bridge Setup -> Auto-Install Bridge or Test Status."},
+    {"id": "agy_q4_soul", "tier": 2, "title": "Organize Room Memory & Export Soul", "goal": "Trim stale notes in Room Memory and export a portable .soul.zip backup.", "hint": "Settings -> Active Companion -> Export Soul..."},
+    {"id": "agy_q5_skill", "tier": 3, "title": "Test a Custom Skill or MCP Workflow", "goal": "Try invoking or sketching one reusable skill, rule, or MCP helper for a repetitive project step.", "hint": "Keep it focused on one narrow workflow before expanding."},
+]
+
+KDE_QUEST_TRACK: List[Dict[str, Any]] = [
+    {"id": "kde_q1_snapshot", "tier": 1, "title": "Capture a Baseline Kameleon Snapshot", "goal": "Save your current working Plasma setup as a named Kameleon profile before tweaking anything.", "hint": "kameleon save <name> (or use Konqi/Kori's quick bar)."},
+    {"id": "kde_q2_doctor", "tier": 1, "title": "Run Kameleon Doctor & Review Warnings", "goal": "Check kameleon --json doctor-report for broken themes, missing assets, or KWin conflicts.", "hint": "Bridge Setup -> Sync Now to pull doctor status into Figures."},
+    {"id": "kde_q3_bridge", "tier": 2, "title": "Verify Live Plasma / Kameleon Bridge Sync", "goal": "Run the KDE bridge watcher and confirm kdeglobals + active Kameleon profile appear live.", "hint": "Bridge Setup -> Start Live Watcher."},
+    {"id": "kde_q4_pairing", "tier": 2, "title": "Test a New Color Scheme + Icon Pairing", "goal": "Apply a distinct ColorScheme + Icons theme combo while keeping readability crisp across GTK and Qt.", "hint": "Check contrast inside Figures' chat window too!"},
+    {"id": "kde_q5_rollback", "tier": 3, "title": "Practice a Clean Snapshot Switch / Rollback", "goal": "Switch between two Kameleon profiles (or roll back safely) and confirm panels/widgets restore cleanly.", "hint": "Keep one known-good 'safe' snapshot untouched."},
+]
+
+CACHYOS_QUEST_TRACK: List[Dict[str, Any]] = [
+    {"id": "cachy_q1_crawl", "tier": 1, "title": "Crawl Your System & Program Map", "goal": "Run CachyOS-tan's read-only system crawler so companions know your drives and installed apps.", "hint": "Click 'Crawl System Map' in CachyOS-tan's quick bar."},
+    {"id": "cachy_q2_disk", "tier": 1, "title": "Audit Root (/) Disk Usage", "goal": "Identify the biggest caches or forgotten builds pushing root disk usage high and reclaim space safely.", "hint": "Target keeping root / below 90% when possible."},
+    {"id": "cachy_q3_storage", "tier": 2, "title": "Configure a Secondary-Drive Storage Room", "goal": "Point Figures' Storage Room to a spacious mounted drive for downloads and companion assets.", "hint": "Settings -> Global Core -> Storage Room & File Access."},
+    {"id": "cachy_q4_services", "tier": 2, "title": "Check Failed Services & User Timers", "goal": "Inspect systemd --failed and enabled user services so nothing silently burns CPU/RAM.", "hint": "Ask CachyOS-tan for a read-only service check."},
+    {"id": "cachy_q5_cleanup", "tier": 3, "title": "Set Up a Safe Cache Cleanup Routine", "goal": "Document your safe pacman/flatpak/temp cleanup commands inside CachyOS-tan's Room Memory.", "hint": "Avoid blind deletion — review sizes before clearing."},
+]
+
+FIREFOX_QUEST_TRACK: List[Dict[str, Any]] = [
+    {"id": "ff_q1_privacy", "tier": 1, "title": "Pick Your Kit Privacy Mode", "goal": "Choose strict, domain_only, full, or naked mode in Bridge Setup based on your browsing comfort.", "hint": "Bridge Setup -> Kit Privacy Mode (never exposes passwords/cookies)."},
+    {"id": "ff_q2_xpi", "tier": 1, "title": "Pack & Install Permanent Kit Bridge", "goal": "Build dist/figures-kit-bridge.xpi and load it permanently in Firefox Dev Edition or signed Release.", "hint": "Bridge Setup -> Pack Permanent .xpi."},
+    {"id": "ff_q3_visual", "tier": 2, "title": "Test Visual Mode Tab Capture", "goal": "Capture a live tab screenshot so Kit can inspect layout, icons, or visual bugs directly.", "hint": "Bridge Setup -> Capture Tab Screenshot."},
+    {"id": "ff_q4_tabs", "tier": 2, "title": "Tame Tab Sprawl with Kit Actions", "goal": "Try muting audible tabs or closing duplicate tabs using Kit's workspace actions menu.", "hint": "Right-click mascot -> Workspace -> Kit actions."},
+    {"id": "ff_q5_stash", "tier": 3, "title": "Stash a Page Asset to Your Storage Room", "goal": "Save a reference image or download link into your Storage Room instead of cluttering Downloads.", "hint": "Keep large media off your root partition."},
+]
+
+WORKFLOW_QUEST_TRACKS: Dict[str, List[Dict[str, Any]]] = {
+    "antigravity_tan": ANTIGRAVITY_TAN_QUESTS,
+    "kde_konqi": KDE_QUEST_TRACK,
+    "kde_kori": KDE_QUEST_TRACK,
+    "kde_katie": KDE_QUEST_TRACK,
+    "cachyos": CACHYOS_QUEST_TRACK,
+    "firefox": FIREFOX_QUEST_TRACK,
+}
+
+# Post-graduation Studio Tiers (unlocked automatically once the core track is complete, or toggled manually)
+POST_GRAD_CURRICULA: Dict[str, List[Dict[str, Any]]] = {
+    "gimp": [
+        {"id": "gimp_pg_t7_comp", "tier": 7, "title": "Studio: Multi-Plate Composite & Contact Shadows", "goal": "Blend 3+ plates with matched perspective, color temperature, ambient occlusion, and ground shadow falloff.", "hint": "Use luminosity masks + soft Multiply contact shadows."},
+        {"id": "gimp_pg_t7_cmyk", "tier": 7, "title": "Studio: Print Soft-Proofing & Bleed Prep", "goal": "Configure an ICC soft-proof view, add 3mm bleed guides, and verify out-of-gamut accents stay readable.", "hint": "View -> Color Management -> Soft-Proof."},
+        {"id": "gimp_pg_t7_gegl", "tier": 7, "title": "Studio: Reusable Custom GEGL Filter Chain", "goal": "Build a non-destructive GEGL layer stack combining tone, subtle bloom, and grain into one repeatable preset.", "hint": "Test toggling each live fx node without flattening."},
+        {"id": "gimp_pg_t8_plugin", "tier": 8, "title": "Studio: Micro Batch Plug-In / Script-Fu", "goal": "Automate a real multi-layer export or cleanup step via a tiny Python-Fu or Script-Fu helper.", "hint": "Start with one parameter: input folder or scale factor."},
+        {"id": "gimp_pg_t8_atlas", "tier": 8, "title": "Studio: Sprite Sheet + Normal Map Pipeline", "goal": "Export an aligned sprite atlas alongside matching shading/normal maps with zero halo bleeding.", "hint": "Pad tile gutters >= 2px to stop mipmap seams."},
+        {"id": "gimp_pg_t8_hero", "tier": 8, "title": "Studio: 60-Minute Portfolio Hero Piece", "goal": "Take a single concept from thumbnail to finished, value-checked, graded illustration in one timed session.", "hint": "Snapshot at 15, 30, and 45 minutes for critique."},
+    ],
+    "krita": [
+        {"id": "kr_pg_t7_brush", "tier": 7, "title": "Studio: Custom Procedural Brush Engine", "goal": "Author and save one expressive textured brush preset tuned for pressure tilt, flow, and scatter.", "hint": "Brush Editor (F5) -> export into your custom tag."},
+        {"id": "kr_pg_t7_atmo", "tier": 7, "title": "Studio: Atmospheric Multi-Plane Environment", "goal": "Paint 4 distinct depth planes (foreground/mid/far/sky) separated strictly by value and atmospheric haze.", "hint": "Push distant darks lighter and cooler than foreground."},
+        {"id": "kr_pg_t7_sss", "tier": 7, "title": "Studio: Bounce-Light & SSS Portrait Study", "goal": "Render warm subsurface light along shadow terminators with cool sky bounce on shadow planes.", "hint": "Keep saturation highest right at the terminator band."},
+        {"id": "kr_pg_t8_comic", "tier": 8, "title": "Studio: Inked Comic Page + Screentone", "goal": "Complete one readable multi-panel page with vector gutters, varied line weight, tones, and hand lettering.", "hint": "Test legibility zoomed out to 25%."},
+        {"id": "kr_pg_t8_turn", "tier": 8, "title": "Studio: 24-Frame Secondary-Motion Loop", "goal": "Animate a character action with delayed hair/cloak/tail follow-through across 24 crisp frames.", "hint": "Offset secondary arcs by 2-3 frames behind the torso."},
+        {"id": "kr_pg_t8_keyframe", "tier": 8, "title": "Studio: Full Keyframe Pipeline", "goal": "Execute thumbnail -> color key -> paintover -> final grade with intentional focal point framing.", "hint": "Squint test before adding any highlights."},
+    ],
+    "inkscape": [
+        {"id": "ink_pg_t7_iso", "tier": 7, "title": "Studio: Isometric Technical Illustration", "goal": "Construct a clean mechanical/room cutaway on an axonometric grid with consistent top/left/right shading.", "hint": "Document Properties -> Grids -> Axonometric Grid."},
+        {"id": "ink_pg_t7_filter", "tier": 7, "title": "Studio: Custom SVG Filter Stack", "goal": "Build a reusable SVG paper-grain, halftone, or phosphor glow filter using Filter Editor primitives.", "hint": "Combine feTurbulence + feDisplacementMap sparingly."},
+        {"id": "ink_pg_t7_iconset", "tier": 7, "title": "Studio: Responsive Icon Family (16/24/48px)", "goal": "Ship one coherent symbol adapted across 3 optical sizes without muddy sub-pixel strokes.", "hint": "Simplify interior details at 16px rather than scaling blindly."},
+        {"id": "ink_pg_t8_lpe", "tier": 8, "title": "Studio: Live Path Effect & Pattern Chaining", "goal": "Drive a decorative frame or cable rig procedurally using Pattern Along Path + Bend LPEs.", "hint": "Keep the base skeleton editable for fast iteration."},
+        {"id": "ink_pg_t8_poster", "tier": 8, "title": "Studio: Print Poster with Bleed & Linked Clones", "goal": "Lay out a full typography + vector art poster with 3mm bleed and live-updating linked accent clones.", "hint": "Convert final font copies only on export archive."},
+        {"id": "ink_pg_t8_web_svg", "tier": 8, "title": "Studio: Hand-Audited Animatable Web SVG", "goal": "Deliver a minimal SVG with semantic IDs, clean viewBox, and pruned decimals ready for CSS/JS animation.", "hint": "Open in a text editor and verify zero junk metadata."},
+    ],
+    "audacity": [
+        {"id": "aud_pg_t7_duck", "tier": 7, "title": "Studio: Multi-Track Dialogue + Ducking Mix", "goal": "Balance 2 speakers, ambience bed, and music cue with smooth ducking and consistent perceived volume.", "hint": "High-pass each mic separately before bus compression."},
+        {"id": "aud_pg_t7_spec", "tier": 7, "title": "Studio: Spectral Repair of Hum & Mouth Noise", "goal": "Use Spectrogram view to surgically remove mains hum harmonics, clicks, and sharp plosives.", "hint": "Switch track view -> Spectrogram; use Spectral Delete/Repair."},
+        {"id": "aud_pg_t7_foley", "tier": 7, "title": "Studio: Layered Foley & Stereo Soundscape", "goal": "Build a 20-second scene atmosphere using 5+ panned layers with gentle EQ depth cues.", "hint": "Darken and widen distant sounds; keep center crisp."},
+        {"id": "aud_pg_t8_macro", "tier": 8, "title": "Studio: Custom Batch Macro Processor", "goal": "Write and save a reusable Audacity Macro that cleans, trims, normalizes, and exports a folder of clips.", "hint": "Tools -> Macro Manager -> New -> Apply to Files."},
+        {"id": "aud_pg_t8_nyquist", "tier": 8, "title": "Studio: Nyquist Prompt Micro-Effect", "goal": "Prototype a tiny custom DSP transform (tremolo, bitcrush, or chirp) directly in Nyquist Prompt.", "hint": "Tools -> Nyquist Prompt; test on a duplicated mono clip."},
+        {"id": "aud_pg_t8_master", "tier": 8, "title": "Studio: Dual-Target Master (-14 & -16 LUFS)", "goal": "Produce clean web and podcast masters with safe true-peak ceiling (-1.0 dBTP) and verified metadata.", "hint": "Check waveform peaks and silence tails on both exports."},
+    ],
+    "pepako_puppet": [
+        {"id": "fig_pg_t5_cairo", "tier": 5, "title": "Studio: Author a Procedural Cairo Sprite Engine", "goal": "Build a zero-image SpriteEngineBase subclass with renders_procedural=True reacting to voice & mood.", "hint": "Inspect OscilloscopeCrtEngine in shared/ai_lab/sprite_engines.py."},
+        {"id": "fig_pg_t5_bridge", "tier": 5, "title": "Studio: Build a Live Bridge with Action Loop", "goal": "Wire an external app bridge that pushes /state and responds cleanly to queued /action requests.", "hint": "Test roundtrip latency with /action-result."},
+        {"id": "fig_pg_t6_clean", "tier": 6, "title": "Studio: Verify Clean Public-Safe Pack Export", "goal": "Export a clean Figures build + separate .companionpack.zip bundle and pass all isolation checks.", "hint": "Run scripts/package_for_release.py + scripts/figures_base.py --check."},
+        {"id": "fig_pg_t6_corridor", "tier": 6, "title": "Studio: Multi-Companion Corridor Choreography", "goal": "Design a 3-4 companion Corridor workflow using passing handoffs and Mach signals.", "hint": "Verify zero noisy loops when companions are snoozed."},
+    ],
+    "godot": [
+        {"id": "gd_pg_t7_plugin", "tier": 7, "title": "Studio: Custom EditorPlugin Inspector Tool", "goal": "Build a @tool EditorPlugin dock that speeds up your real level-building or resource authoring loop.", "hint": "Start with one validated button modifying selected nodes."},
+        {"id": "gd_pg_t7_replay", "tier": 7, "title": "Studio: Deterministic Input Replay System", "goal": "Record fixed-tick inputs + RNG seed and replay a full 30-second run with zero state drift.", "hint": "Decouple all gameplay stepping inside _physics_process."},
+        {"id": "gd_pg_t8_compute", "tier": 8, "title": "Studio: Compute Shader / RenderingServer FX", "goal": "Accelerate a particle field, texture generator, or post-process pass via RenderingDevice.", "hint": "Keep a graceful fallback path for compatibility GPUs."},
+        {"id": "gd_pg_t8_ship", "tier": 8, "title": "Studio: Public Release Build & Postmortem", "goal": "Ship a tested release build with versioned settings save, clean logs, and a short dev postmortem.", "hint": "Smoke test inside a brand-new user home folder."},
+    ],
+}
+
+_CRAFT_APP_IDS = frozenset(CURRICULA.keys())
+_QUEST_APP_IDS = frozenset(WORKFLOW_QUEST_TRACKS.keys())
+_HIDDEN_PRACTICE_IDS = frozenset(
+    {
+        "antigravity",
+        "antigravity_neon_agent",
+        "antigravity_helium",
+        "antigravity_helium_solo",
+        "antigravity_hydrogen",
+        "antigravity_hydrogen_solo",
+        "antigravity_carbon",
+        "antigravity_opus",
+        "antigravity_sonnet",
+        "antigravity_sonnet_solo",
+        "antigravity_nanobanana",
+    }
+)
+
+
+def get_practice_mode(app_id: str) -> str:
+    """Return 'craft', 'quests', or 'hidden' depending on what roadmap style fits the companion."""
+    clean_id = sanitize_room_id(app_id)
+    if clean_id in _HIDDEN_PRACTICE_IDS or clean_id.startswith("neon") or clean_id.endswith("_model"):
+        return "hidden"
+    if clean_id in _QUEST_APP_IDS:
+        return "quests"
+    if clean_id.startswith("kde_") and clean_id not in _CRAFT_APP_IDS:
+        return "quests"
+    return "craft"
+
+
+def get_practice_mode_label(mode: str) -> str:
+    """Return menu/button label for a practice mode."""
+    clean = str(mode or "").strip().lower()
+    if clean == "hidden":
+        return ""
+    if clean == "quests":
+        return "Workflow Quests..."
+    return "Practice & Roadmap..."
+
+
+def _roman(num: int) -> str:
+    vals = (
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    )
+    n = max(1, int(num))
+    out: List[str] = []
+    for v, sym in vals:
+        while n >= v:
+            out.append(sym)
+            n -= v
+    return "".join(out)
+
 GIMP_PRACTICE_CANVASES: Tuple[Tuple[str, str, str], ...] = (
     ("muddy_landscape", "Muddy Landscape (Value / Curves)", "Deliberately flat low-contrast hills — push darks/lights apart and clear mud."),
     ("cutout_halo_subject", "Cutout Halo Subject (Masks / Blend)", "Bright foreground badge with faint white edge fringe — mask cleanly and match lighting."),
@@ -173,8 +328,19 @@ def list_available_tracks() -> List[Tuple[str, str]]:
 
 
 def compute_skill_rank(xp: int) -> Dict[str, Any]:
-    """Map cumulative XP to a rank label, tier (1..6), and next-rank threshold."""
+    """Map cumulative XP to a rank label, tier (1..6, then uncapped Prestige 7+), and next-rank threshold."""
     clean_xp = max(0, int(xp or 0))
+    if clean_xp >= 1400:
+        prestige = 1 + (clean_xp - 1400) // 500
+        floor_xp = 1400 + (prestige - 1) * 500
+        return {
+            "xp": clean_xp,
+            "tier": 6 + prestige,
+            "rank": f"Grandmaster {_roman(prestige)}",
+            "floor_xp": floor_xp,
+            "next_xp": floor_xp + 500,
+            "next_rank": f"Grandmaster {_roman(prestige + 1)}",
+        }
     cur_floor, cur_tier, cur_name = SKILL_RANKS[0]
     next_floor = None
     next_name = None
@@ -185,8 +351,8 @@ def compute_skill_rank(xp: int) -> Dict[str, Any]:
                 next_floor = SKILL_RANKS[idx + 1][0]
                 next_name = SKILL_RANKS[idx + 1][2]
             else:
-                next_floor = None
-                next_name = None
+                next_floor = 1400
+                next_name = "Grandmaster I"
     return {
         "xp": clean_xp,
         "tier": cur_tier,
@@ -208,6 +374,7 @@ def _empty_progress(app_id: str) -> Dict[str, Any]:
         "app_id": sanitize_room_id(app_id),
         "completed": {},
         "custom_challenges": [],
+        "unlock_post_grad": False,
         "skill": {"xp": 0, "rank": "Novice", "tier": 1, "grades": []},
         "active_drill": None,
         "updated_at": "",
@@ -247,6 +414,7 @@ def load_companion_progress(
             doc["completed"] = dict(raw["completed"])
         if isinstance(raw.get("custom_challenges"), list):
             doc["custom_challenges"] = [dict(c) for c in raw["custom_challenges"] if isinstance(c, dict)]
+        doc["unlock_post_grad"] = bool(raw.get("unlock_post_grad", False))
         if isinstance(raw.get("skill"), dict):
             xp = int(raw["skill"].get("xp", 0) or 0)
             rk = compute_skill_rank(xp)
@@ -311,13 +479,40 @@ def save_companion_progress(
     return path
 
 
+def _resolve_base_track(key: str) -> List[Dict[str, Any]]:
+    if key in CURRICULA:
+        return CURRICULA[key]
+    if key in WORKFLOW_QUEST_TRACKS:
+        return WORKFLOW_QUEST_TRACKS[key]
+    if key.startswith("kde_"):
+        return KDE_QUEST_TRACK
+    return GENERIC_STARTER_TRACK
+
+
 def get_track_challenges(
     app_id: str,
     progress: Optional[Dict[str, Any]] = None,
     track_override: Optional[str] = None,
+    include_post_grad: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
     key = sanitize_room_id(track_override or app_id)
-    base = [dict(c, custom=False) for c in CURRICULA.get(key, GENERIC_STARTER_TRACK)]
+    raw_base = _resolve_base_track(key)
+    base = [dict(c, custom=False, post_grad=False) for c in raw_base]
+
+    comp = (progress or {}).get("completed") if isinstance(progress, dict) else None
+    comp = comp if isinstance(comp, dict) else {}
+    pg_pool = POST_GRAD_CURRICULA.get(key) or []
+    base_done = bool(base) and all(c["id"] in comp for c in base)
+    explicit_unlock = bool(progress.get("unlock_post_grad", False)) if isinstance(progress, dict) else False
+    if include_post_grad is True:
+        show_pg = bool(pg_pool)
+    elif include_post_grad is False:
+        show_pg = False
+    else:
+        show_pg = bool(pg_pool) and (base_done or explicit_unlock)
+
+    post_grad = [dict(c, custom=False, post_grad=True) for c in pg_pool] if show_pg else []
+
     custom = []
     if isinstance(progress, dict):
         for item in progress.get("custom_challenges") or []:
@@ -325,14 +520,28 @@ def get_track_challenges(
                 custom.append(
                     {
                         "id": str(item["id"]),
-                        "tier": max(1, min(6, int(item.get("tier", 1) or 1))),
+                        "tier": max(1, min(99, int(item.get("tier", 1) or 1))),
                         "title": str(item["title"]),
                         "goal": str(item.get("goal") or ""),
                         "hint": str(item.get("hint") or ""),
                         "custom": True,
+                        "post_grad": False,
                     }
                 )
-    return base + custom
+    return base + post_grad + custom
+
+
+def set_post_grad_unlocked(
+    app_id: str,
+    unlocked: bool = True,
+    rooms_dir: str | Path | None = None,
+    gimp_progress_path: str | Path | None = None,
+) -> Dict[str, Any]:
+    """Persist whether post-graduation Studio tiers are unlocked for ``app_id``."""
+    doc = load_companion_progress(app_id, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path)
+    doc["unlock_post_grad"] = bool(unlocked)
+    save_companion_progress(app_id, doc, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path)
+    return doc
 
 
 def toggle_challenge_done(
@@ -375,7 +584,7 @@ def add_custom_challenge(
     cid = f"custom_{slug}_{uuid.uuid4().hex[:6]}"
     entry = {
         "id": cid,
-        "tier": max(1, min(6, int(tier or 1))),
+        "tier": max(1, min(99, int(tier or 1))),
         "title": clean_title,
         "goal": str(goal or "").strip(),
         "hint": str(hint or "").strip(),
@@ -451,7 +660,7 @@ def record_practice_grade(
         doc["active_drill"] = {
             "title": str(next_task["title"]).strip(),
             "goal": str(next_task.get("goal") or "").strip(),
-            "tier": max(1, min(6, int(next_task.get("tier", rk["tier"]) or rk["tier"]))),
+            "tier": max(1, min(99, int(next_task.get("tier", rk["tier"]) or rk["tier"]))),
             "hint": str(next_task.get("hint") or "").strip(),
             "assigned_at": stamp,
         }
@@ -467,18 +676,25 @@ def summarize_companion_progress(
     gimp_progress_path: str | Path | None = None,
     track_override: Optional[str] = None,
 ) -> Dict[str, Any]:
+    key = sanitize_room_id(track_override or app_id)
     doc = progress if progress is not None else load_companion_progress(
         app_id, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path
     )
-    challenges = get_track_challenges(app_id, progress=doc, track_override=track_override)
+    raw_base = _resolve_base_track(key)
     comp = doc.get("completed") or {}
+    base_completed = bool(raw_base) and all(c["id"] in comp for c in raw_base)
+    pg_pool = POST_GRAD_CURRICULA.get(key) or []
+    pg_unlocked = bool(pg_pool) and (base_completed or bool(doc.get("unlock_post_grad", False)))
+    challenges = get_track_challenges(app_id, progress=doc, track_override=track_override)
     done_count = sum(1 for c in challenges if c["id"] in comp)
     total = len(challenges)
     nxt = next((c for c in challenges if c["id"] not in comp), None)
+    highest_tier = max([int(c.get("tier", 1) or 1) for c in challenges], default=1)
     skill = doc.get("skill") or {}
     rk = compute_skill_rank(int(skill.get("xp", 0) or 0))
     return {
-        "app_id": sanitize_room_id(track_override or app_id),
+        "app_id": key,
+        "mode": get_practice_mode(key),
         "completed_count": done_count,
         "total_count": total,
         "pct": round((done_count / float(max(1, total))) * 100.0, 1),
@@ -489,6 +705,10 @@ def summarize_companion_progress(
         "next_rank": rk["next_rank"],
         "next_challenge": nxt,
         "active_drill": doc.get("active_drill"),
+        "post_grad_available": bool(pg_pool),
+        "post_grad_unlocked": pg_unlocked,
+        "base_completed": base_completed,
+        "highest_tier": highest_tier,
     }
 
 
@@ -499,6 +719,8 @@ def format_practice_context_snippet(
 ) -> str:
     """Return compact 1-2 line context snippet ONLY if a progress file exists (keeps fresh prompts clean)."""
     clean_id = sanitize_room_id(app_id)
+    if get_practice_mode(clean_id) == "hidden":
+        return ""
     room_p = get_room_progress_path(clean_id, rooms_dir=rooms_dir)
     shared_exists = False
     if clean_id == "gimp":
@@ -509,9 +731,10 @@ def format_practice_context_snippet(
     summary = summarize_companion_progress(
         clean_id, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path
     )
+    label = "Quests" if summary.get("mode") == "quests" else "Roadmap"
     parts = [
         f"Rank: {summary['rank']} ({summary['xp']} XP, Tier {summary['tier']}) | "
-        f"Roadmap: {summary['completed_count']}/{summary['total_count']} ({summary['pct']:.0f}%)"
+        f"{label}: {summary['completed_count']}/{summary['total_count']} ({summary['pct']:.0f}%)"
     ]
     active = summary.get("active_drill")
     nxt = summary.get("next_challenge")
@@ -713,7 +936,7 @@ def parse_practice_grade_response(raw_text: str) -> Dict[str, Any]:
         next_task = {
             "title": str(nt["title"]).strip(),
             "goal": str(nt.get("goal") or "").strip(),
-            "tier": max(1, min(6, int(nt.get("tier", 1) or 1))),
+            "tier": max(1, min(99, int(nt.get("tier", 1) or 1))),
             "hint": str(nt.get("hint") or "").strip(),
         }
     return {
@@ -722,3 +945,199 @@ def parse_practice_grade_response(raw_text: str) -> Dict[str, Any]:
         "feedback": str(parsed.get("feedback") or "").strip() or f"Graded {g} ({score}/100).",
         "next_task": next_task,
     }
+
+
+# ---------------------------------------------------------------------------
+# Infinite Next-Tier Expansion (AI Prompt + 0-Token Offline Fallback)
+# ---------------------------------------------------------------------------
+
+
+def build_next_tier_prompt(
+    app_id: str,
+    progress_summary: Dict[str, Any],
+    completed_titles: Sequence[str],
+    next_tier: int,
+    room_memory: str = "",
+    app_state_summary: str = "",
+) -> str:
+    """Build a concise prompt asking the companion to author 3 concrete Tier N+1 project briefs."""
+    tier_n = max(1, min(99, int(next_tier or 1)))
+    done_list = ", ".join(t.strip() for t in completed_titles if str(t or "").strip())[-600:] or "(none yet)"
+    mem_snip = " ".join(str(room_memory or "").split())[:350]
+    state_snip = " ".join(str(app_state_summary or "").split())[:240]
+    noun = "workflow quests" if progress_summary.get("mode") == "quests" else "mastery project drills"
+    return (
+        f"Design exactly 3 progressively harder Tier {tier_n} {noun} for '{app_id}'.\n"
+        f"Current rank: {progress_summary.get('rank', 'Novice')} ({progress_summary.get('xp', 0)} XP).\n"
+        f"Already done (do NOT repeat): {done_list}.\n"
+        + (f"Room notes: {mem_snip}\n" if mem_snip else "")
+        + (f"Live app context: {state_snip}\n" if state_snip else "")
+        + "Return valid JSON ONLY (no markdown fences):\n"
+        f'{{"drills":[{{"title":"short title","goal":"concrete deliverable","hint":"practical shortcut/tip","tier":{tier_n}}}]}}'
+    )
+
+
+def parse_next_tier_response(raw_text: str, default_tier: int = 7) -> List[Dict[str, Any]]:
+    """Safely parse 1..5 Tier N+1 drills from an LLM JSON reply."""
+    tier_def = max(1, min(99, int(default_tier or 1)))
+    txt = str(raw_text or "").strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.IGNORECASE | re.DOTALL).strip()
+    parsed: Any = None
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"(\{.*\}|\[.*\])", cleaned, flags=re.DOTALL)
+        if m:
+            try:
+                parsed = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                parsed = None
+
+    items: List[Any] = []
+    if isinstance(parsed, dict) and isinstance(parsed.get("drills"), list):
+        items = parsed["drills"]
+    elif isinstance(parsed, dict) and isinstance(parsed.get("quests"), list):
+        items = parsed["quests"]
+    elif isinstance(parsed, list):
+        items = parsed
+
+    out: List[Dict[str, Any]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        title = " ".join(str(it.get("title") or "").split())[:100]
+        if not title:
+            continue
+        goal = " ".join(str(it.get("goal") or "").split())[:240]
+        hint = " ".join(str(it.get("hint") or "").split())[:160]
+        try:
+            tr = int(it.get("tier", tier_def) or tier_def)
+        except (TypeError, ValueError):
+            tr = tier_def
+        out.append({"title": title, "goal": goal, "hint": hint, "tier": max(1, min(99, tr))})
+        if len(out) >= 5:
+            break
+    return out
+
+
+_OFFLINE_TIER_TEMPLATES: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
+    "gimp": (
+        ("Blind Value-Only Speed Paint", "Paint one full object strictly in grayscale layers before applying a Gradient Map color pass.", "Check histogram spread before adding color."),
+        ("Strict 5-Layer Poster Remix", "Redesign a favorite screenshot or photo as a sharp geometric poster capped at 5 non-destructive layers.", "Masks + Curves + one texture overlay go a long way."),
+        ("Light-Match Photo Integration", "Insert an unrelated prop into a night or neon scene so shadows, bloom, and grain feel native.", "Match black point first, then hue temperature."),
+    ),
+    "krita": (
+        ("Single-Brush Character Study", "Finish a dynamic bust painting using only one textured brush (zero airbrush, zero blur).", "Vary opacity and edge hardness manually."),
+        ("Two-Source Colored Lighting", "Paint a simple sphere/prop lit by warm candle key + cool monitor rim bounce.", "Separate key/rim light onto independent Add/Screen layers."),
+        ("30-Minute Composition Thumbnails", "Knock out 6 tiny monochrome composition variations exploring extreme camera angles.", "Prioritize silhouette readability over detail."),
+    ),
+    "inkscape": (
+        ("Monoline Badge System", "Create 3 matching emblems using one uniform stroke width and strictly integer coordinates.", "Lock stroke caps/joins across the entire set."),
+        ("Modular Pattern Tile", "Build a seamless geometric tile using Clones that updates everywhere when you edit the source node.", "Use Edit -> Clone -> Create Tiled Clones."),
+        ("Zero-Gradient Silhouette Story", "Illustrate a moody scene using only flat shapes, negative space, and crisp overlap.", "Toggle Outline mode (Ctrl+5) to verify clean paths."),
+    ),
+    "audacity": (
+        ("One-Mic Dramatic Scene", "Record one 15s dry voice clip and process it into 3 distinct spaces (radio, cavern, underwater).", "Compare EQ band-pass, short delay, and reverb wet/dry."),
+        ("Percussive Glitch Kit", "Chop one everyday household sound into kick, snare, hat, and riser WAV assets.", "Use pitch shift + steep envelope fades."),
+        ("Zero-Clip Loudness Challenge", "Layer voice + synth/music bed hitting target LUFS without triggering any peak clipping.", "Leave -1.0 dBTP headroom and trust your ears."),
+    ),
+    "godot": (
+        ("Zero-Asset Game Feel Prototype", "Build a satisfying 30-second arcade toy using only colored rects, squash/stretch, particles, and hitstop.", "Polish input feel before drawing a single sprite."),
+        ("Strict Budget Scene Audit", "Duplicate a heavy room 5x, profile the worst bottleneck, and optimize frame time back under 16ms.", "Watch draw calls, overdraw, and physics ticks."),
+        ("Save-Migration Stress Test", "Add a v2 field to your save schema and verify old v1 save files load cleanly with safe defaults.", "Test corrupted/missing JSON files too."),
+    ),
+    "pepako_puppet": (
+        ("Custom Expression Condition Pack", "Design 3 room-specific mood triggers or reactions grounded in real app state diffs.", "Log transitions cleanly without spamming LLM calls."),
+        ("Micro-Tool Mini-App Bar", "Extend a companion's mini_app.json with 2 high-leverage one-click workflow actions.", "Validate JSON inside Companion Studio first."),
+        ("Two-Companion Handoff Script", "Prototype a calm passing handoff phrase set when switching between two favorite workspaces.", "Test offline phrases inside rooms/<id>/phrases.json."),
+    ),
+}
+
+
+def generate_offline_next_tier(
+    app_id: str,
+    next_tier: int,
+    existing_titles: Sequence[str] = (),
+) -> List[Dict[str, Any]]:
+    """Return 3 zero-token offline Mastery Tier N+1 project briefs, avoiding duplicate titles."""
+    key = sanitize_room_id(app_id)
+    tier_n = max(1, min(99, int(next_tier or 1)))
+    seen = {str(t or "").strip().lower() for t in existing_titles if str(t or "").strip()}
+    if key.startswith("kde_"):
+        pool = (
+            ("Audit Kameleon Profile Diff", "Compare two saved Plasma profiles and prune unused widgets or conflicting KWin effects.", "Use kameleon --json list to inspect enabled modules."),
+            ("Night/Day Color Harmony Pair", "Tune matching light and dark KDE color schemes with crisp readable contrast in GTK and Qt apps.", "Verify Figures bubbles stay legible in both."),
+            ("Clean Recovery Runbook", "Document exact rollback steps in Room Memory after testing an experimental splash or icon pack.", "Keep one untouched fallback snapshot."),
+        )
+    elif key == "firefox":
+        pool = (
+            ("Privacy Mode Audit", "Review which tabs/workflows need strict vs domain_only vs visual capture and update defaults.", "Never store secrets inside tab digests."),
+            ("Profile & Extension Spring Clean", "Disable unused add-ons, verify both Regular/Dev Edition labels, and snapshot clean bookmark folders.", "Use Bridge Setup instance selector."),
+            ("Asset Capture Pipeline", "Save a curated reference gallery cleanly into your Storage Room with organized subfolders.", "Keep large dumps off root /."),
+        )
+    elif key == "cachyos":
+        pool = (
+            ("Storage Room Capacity Check", "Compare mounted drive free space and rotate old build caches or archives onto your big drive.", "Refresh CachyOS-tan's System Map afterward."),
+            ("Boot & Idle Memory Snapshot", "Check top RAM/CPU consumers at idle and trim unnecessary autostart apps cleanly.", "Pair with CachyOS-tan's fatigue thresholds."),
+            ("Snapshot & Backup Drill", "Verify you can restore one important config or companion room backup cleanly.", "Test before trusting it."),
+        )
+    elif key == "antigravity_tan":
+        pool = (
+            ("Theme Variant Pair", "Build a light companion twin for your favorite custom dark Antigravity UI theme.", "Use agy_theme_tool to verify schema validity."),
+            ("Agent Handoff Note Polish", "Tighten one workspace's room memory so context stays crisp with fewer wasted tokens.", "Prune obsolete task bullets."),
+            ("Bridge Health Check", "Verify live Antigravity events trigger moods cleanly without slowing down editor workflows.", "Check Bridge Setup -> Test Status."),
+        )
+    else:
+        pool = _OFFLINE_TIER_TEMPLATES.get(
+            key,
+            (
+                ("Timed Synthesis Project", "Combine two core workflows into one finished deliverable under a 25-minute timer.", "Save Version A before polishing Version B."),
+                ("Constraint Remix Challenge", "Redo a recent project using half the usual steps or layers to sharpen decision-making.", "Write down what got faster."),
+                ("Critique & Document Playbook", "Capture your best repeatable checklist or shortcut combo inside this room's memory.", "Turn friction points into custom quests."),
+            ),
+        )
+
+    out: List[Dict[str, Any]] = []
+    for title, goal, hint in pool:
+        cand_title = f"Tier {tier_n}: {title}"
+        if cand_title.lower() in seen or title.lower() in seen:
+            cand_title = f"Tier {tier_n} Remix: {title}"
+        if cand_title.lower() in seen:
+            cand_title = f"Tier {tier_n} #{len(out) + 1}: {title}"
+        out.append({"title": cand_title, "goal": goal, "hint": hint, "tier": tier_n})
+    return out
+
+
+def append_generated_tier_challenges(
+    app_id: str,
+    drills: Sequence[Dict[str, Any]],
+    tier: Optional[int] = None,
+    rooms_dir: str | Path | None = None,
+    gimp_progress_path: str | Path | None = None,
+) -> List[Dict[str, Any]]:
+    """Persist new Tier N+1 drills deduplicated by title and unlock post-grad view."""
+    doc = load_companion_progress(app_id, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path)
+    existing = get_track_challenges(app_id, progress=doc, include_post_grad=True)
+    seen = {str(c.get("title") or "").strip().lower() for c in existing}
+    added: List[Dict[str, Any]] = []
+    for raw in drills or ():
+        if not isinstance(raw, dict):
+            continue
+        title = " ".join(str(raw.get("title") or "").split())[:100]
+        if not title or title.lower() in seen:
+            continue
+        seen.add(title.lower())
+        tr = tier if tier is not None else int(raw.get("tier", 1) or 1)
+        entry = add_custom_challenge(
+            app_id,
+            title=title,
+            goal=str(raw.get("goal") or "").strip(),
+            tier=max(1, min(99, int(tr or 1))),
+            hint=str(raw.get("hint") or "").strip(),
+            rooms_dir=rooms_dir,
+            gimp_progress_path=gimp_progress_path,
+        )
+        added.append(entry)
+    if added:
+        set_post_grad_unlocked(app_id, unlocked=True, rooms_dir=rooms_dir, gimp_progress_path=gimp_progress_path)
+    return added

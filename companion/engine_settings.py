@@ -430,6 +430,53 @@ def _register_builtins() -> None:
         ],
         "Mood choreography layered on top of 2.5D parallax physics.",
     )
+    register_engine_settings(
+        "motion",
+        "oscilloscope_crt",
+        "Oscilloscope CRT (Live Waveform)",
+        [
+            {
+                "key": "phosphor_theme",
+                "label": "Phosphor Theme",
+                "kind": "choice",
+                "default": "auto_mood",
+                "choices": [
+                    ("auto_mood", "Auto (Follow Mood)"),
+                    ("emerald", "Classic Emerald CRT"),
+                    ("amber", "Warm Amber Scope"),
+                    ("cyan", "Studio Cyan"),
+                    ("magenta", "Synth Magenta"),
+                ],
+            },
+            {
+                "key": "trace_mode",
+                "label": "Trace Mode",
+                "kind": "choice",
+                "default": "auto_mood",
+                "choices": [
+                    ("auto_mood", "Auto (Follow Mood)"),
+                    ("waveform", "Waveform Scope"),
+                    ("lissajous", "Lissajous Phase Spiral"),
+                    ("dual", "Dual Wave + Lissajous"),
+                ],
+            },
+            {
+                "key": "bezel_style",
+                "label": "Bezel Style",
+                "kind": "choice",
+                "default": "crt_chassis",
+                "choices": [
+                    ("crt_chassis", "CRT Chassis + Knobs"),
+                    ("floating_glass", "Floating Glass Screen"),
+                    ("minimal", "Minimal Trace Only"),
+                ],
+            },
+            {"key": "glow_intensity", "label": "Phosphor Glow", "kind": "float", "default": 1.0, "min": 0.3, "max": 1.8, "step": 0.05},
+            {"key": "scanlines", "label": "CRT Scanlines", "kind": "bool", "default": True},
+            {"key": "show_grid", "label": "Graticule Grid", "kind": "bool", "default": True},
+        ],
+        "Zero-PNG procedural Cairo phosphor oscilloscope reacting live to speech amplitude, gaze, pokes, and mood.",
+    )
 
 
 _register_builtins()

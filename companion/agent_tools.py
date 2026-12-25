@@ -324,6 +324,43 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             },
         },
     ]
+    try:
+        from .practice import get_practice_mode as _get_pmode
+
+        _pmode = _get_pmode(clean_app)
+    except Exception:
+        _pmode = "craft"
+    if _pmode != "hidden":
+        read_tools.append(
+            {
+                "name": "propose_next_tier_drills",
+                "description": (
+                    "Append 1 to 5 concrete next-tier mastery drills or workflow quests directly into this "
+                    "companion's learning_progress.json roadmap (supports uncapped Tiers 7+)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "tier": {"type": "INTEGER", "description": "Optional target tier number (e.g. 7, 8, 9)."},
+                        "drills": {
+                            "type": "ARRAY",
+                            "description": "List of 1-5 objects with title, goal, optional hint, and optional tier.",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "title": {"type": "STRING"},
+                                    "goal": {"type": "STRING"},
+                                    "hint": {"type": "STRING"},
+                                    "tier": {"type": "INTEGER"},
+                                },
+                                "required": ["title"],
+                            },
+                        },
+                    },
+                    "required": ["drills"],
+                },
+            }
+        )
     if clean_app.startswith("antigravity"):
         try:
             from . import agy_tools as _agy_check  # noqa: F401
@@ -1226,6 +1263,28 @@ def execute_agent_tool(
                 replace=bool(a.get("replace", False)),
                 rooms_dir=rooms_dir,
             )
+
+        if tname == "propose_next_tier_drills":
+            from .practice import append_generated_tier_challenges, get_practice_mode
+
+            if get_practice_mode(clean_app) == "hidden":
+                return {"ok": False, "error": "Practice roadmaps are disabled for this pure-chat persona."}
+            raw_drills = a.get("drills")
+            if not isinstance(raw_drills, list) or not raw_drills:
+                return {"ok": False, "error": "drills must be a non-empty list of objects with 'title'."}
+            opt_tier = None
+            if a.get("tier") is not None:
+                try:
+                    opt_tier = max(1, min(99, int(a.get("tier"))))
+                except (TypeError, ValueError):
+                    opt_tier = None
+            added = append_generated_tier_challenges(
+                clean_app,
+                raw_drills[:5],
+                tier=opt_tier,
+                rooms_dir=rooms_dir,
+            )
+            return {"ok": True, "added_count": len(added), "added": added}
 
         if tname == "send_companion_signal":
             from .corridor import send_signal

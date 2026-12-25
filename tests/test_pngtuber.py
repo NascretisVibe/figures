@@ -223,6 +223,7 @@ class TestPngTuberEngine(unittest.TestCase):
                 "souptoys_physics",
                 "puppet_25d",
                 "pose_puppet",
+                "oscilloscope_crt",
             },
         )
 

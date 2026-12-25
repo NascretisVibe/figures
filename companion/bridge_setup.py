@@ -350,6 +350,72 @@ def run_auto_bridge_install(
     return False, "Unsupported bridge target."
 
 
+def resolve_bridge_script_cmd(
+    app_id: str,
+    repo_root: Optional[Path | str] = None,
+    packs_dir: Optional[Path | str] = None,
+    home: Optional[Path | str] = None,
+    once: bool = False,
+    port: Optional[int] = None,
+) -> Optional[List[str]]:
+    """Build a safe CLI command for read-only KDE or Audacity bridges (installed wrapper or source script)."""
+    gkey = _guide_key(app_id)
+    if gkey not in ("kde", "audacity"):
+        return None
+    base_home = Path(home).expanduser() if home is not None else Path.home()
+    wrapper = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
+    src_dir = resolve_bridge_source_dir(app_id, repo_root=repo_root, packs_dir=packs_dir)
+    script_path = (src_dir / f"figures_{gkey}_bridge.py") if src_dir is not None else None
+    if script_path is not None and script_path.is_file():
+        cmd = [sys.executable, str(script_path)]
+    elif wrapper.is_file():
+        cmd = [str(wrapper)]
+    else:
+        return None
+    if gkey == "kde":
+        cmd.extend(["--app", "all"])
+    if once:
+        cmd.append("--once")
+    if port is not None and int(port) > 0:
+        cmd.extend(["--port", str(int(port))])
+    return cmd
+
+
+def run_bridge_sync_once(
+    app_id: str,
+    port: Optional[int] = None,
+    repo_root: Optional[Path | str] = None,
+    packs_dir: Optional[Path | str] = None,
+    home: Optional[Path | str] = None,
+    timeout: float = 8.0,
+) -> Tuple[bool, str]:
+    """Run a single read-only bridge sync command and return ``(ok, message)``."""
+    cmd = resolve_bridge_script_cmd(
+        app_id,
+        repo_root=repo_root,
+        packs_dir=packs_dir,
+        home=home,
+        once=True,
+        port=port,
+    )
+    if not cmd:
+        return False, "Bridge script not found (install bridge or pack first)."
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, float(timeout)),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Sync failed: {exc}"
+    if proc.returncode == 0:
+        return True, "Synced live bridge state to Figures."
+    detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+    return False, f"Sync exited {proc.returncode}: {detail[:200]}"
+
+
 def build_bridge_guidance_prompt(info: Dict[str, Any]) -> str:
     """Create a concise user prompt asking the companion or Kami to guide bridge installation."""
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(info.get("manual_steps") or (), start=1))
