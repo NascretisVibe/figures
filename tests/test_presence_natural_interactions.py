@@ -169,7 +169,53 @@ class TestPresenceAndNaturalInteractions(unittest.TestCase):
         self.assertEqual(evaluate_sleep_condition("cachyos", just_resumed=True)["reason"], "system_resume")
         self.assertEqual(evaluate_sleep_condition("cachyos", idle_s=2000.0)["reason"], "long_idle")
         # Regular companions sleep at 2 AM
-        self.assertEqual(evaluate_sleep_condition("firefox", hour=2, circadian_enabled=True)["reason"], "late_night")
+        late = evaluate_sleep_condition("firefox", hour=2, circadian_enabled=True)
+        self.assertEqual(late["reason"], "late_night")
+        self.assertEqual(late["mood"], "sleepy")
+        self.assertEqual(evaluate_sleep_condition("cachyos", just_resumed=True)["mood"], "asleep")
+        self.assertEqual(evaluate_sleep_condition("cachyos", idle_s=2000.0)["mood"], "asleep")
+        self.assertEqual(evaluate_sleep_condition("cachyos", metrics={"ram_avail_gb": 1.2})["mood"], "asleep")
+
+        from shared.ai_lab.pngtuber import ALL_SPRITE_STATES, VALID_MOODS
+        from shared.ai_lab.sprite_engines import Puppet25DParallaxEngine
+
+        self.assertIn("asleep", VALID_MOODS)
+        self.assertIn("asleep", ALL_SPRITE_STATES)
+
+        # Kami's 2.5D rig smoothly lies down sideways when asleep and stands back up when idle
+        eng = Puppet25DParallaxEngine()
+        rig = {
+            "canvas_w": 220,
+            "canvas_h": 220,
+            "parts": [
+                {"id": "body", "base_w": 80, "base_h": 110, "pivot": [0.5, 0.9], "attach": [0.5, 0.9], "motion": "torso_slide", "z": 1, "file": "body.png"},
+                {"id": "head", "parent": "body", "base_w": 70, "base_h": 70, "pivot": [0.5, 0.8], "attach": [0.5, 0.2], "motion": "head_bob", "z": 2, "file": "head.png"},
+            ],
+        }
+
+        class _SM:
+            def __init__(self, mood):
+                self.mood = mood
+                self.speaking = False
+                self.talk_mouth_open = False
+                self.elapsed_s = 1.0
+                self.bounce_y = 0.0
+                self.shake_x = 0.0
+
+            def current_frame_key(self):
+                return self.mood
+
+        sm_asleep = _SM("asleep")
+        for _ in range(40):
+            eng.step(0.05, sm_asleep, rig=rig)
+        solved_asleep = eng.solve_rig(rig, sm_asleep, target_w=220, target_h=220, anchor_x=110, anchor_y=190)
+        self.assertGreater(abs(solved_asleep[0]["angle_rad"]), 0.8)
+
+        sm_idle = _SM("idle")
+        for _ in range(50):
+            eng.step(0.05, sm_idle, rig=rig)
+        solved_idle = eng.solve_rig(rig, sm_idle, target_w=220, target_h=220, anchor_x=110, anchor_y=190)
+        self.assertLess(abs(solved_idle[0]["angle_rad"]), 0.25)
 
         base_img = Image.new("RGBA", (96, 96), (220, 200, 180, 255))
         drowsy = _synthesize_drowsy_pil(base_img)

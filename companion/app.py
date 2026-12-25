@@ -1952,6 +1952,7 @@ def run_companion_app(
         ("Thinking", "thinking"),
         ("Happy", "happy"),
         ("Sleepy", "sleepy"),
+        ("Asleep", "asleep"),
         ("Alert", "alert"),
     ):
         _mb = Gtk.Button(label=_m_lbl)
@@ -8794,7 +8795,7 @@ def run_companion_app(
         lambda _b: (
             hold_btn.set_active(True),
             silent_obs.add(state["app_id"], "User stepped away (BRB)"),
-            _speak_in_bubble(pick_phrase(state["app_id"], "brb"), mood="sleepy"),
+            _speak_in_bubble(pick_phrase(state["app_id"], "brb"), mood="asleep"),
             status_lbl.set_text("BRB mode ON (Hold enabled, 0 API cost)."),
         ),
     )
@@ -9153,10 +9154,14 @@ def run_companion_app(
                 just_resumed=jumped,
                 metrics=f_metrics,
             )
-            if slp.get("should_sleep") and sm.mood == "idle":
-                sm.set_mood("sleepy")
-                if slp.get("note"):
-                    silent_obs.add(cur_app, f"Sleepy ({slp['reason']}): {slp['note']}")
+            if slp.get("should_sleep"):
+                target_sleep_mood = slp.get("mood") or "sleepy"
+                if (target_sleep_mood == "asleep" and sm.mood in ("idle", "sleepy")) or (
+                    target_sleep_mood == "sleepy" and sm.mood == "idle"
+                ):
+                    sm.set_mood(target_sleep_mood)
+                    if slp.get("note"):
+                        silent_obs.add(cur_app, f"{target_sleep_mood.title()} ({slp['reason']}): {slp['note']}")
 
             rc_ok, _rc_reason = proactive_ctrl.should_trigger_random_check(
                 now_m,

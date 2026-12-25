@@ -1410,6 +1410,7 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
         self._look_x: float = 0.0
         self._look_y: float = 0.0
         self._look_ttl: float = 0.0
+        self._lie_down: float = 0.0
 
     def reset(self) -> None:
         super().reset()
@@ -1420,6 +1421,7 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
         self._look_x = 0.0
         self._look_y = 0.0
         self._look_ttl = 0.0
+        self._lie_down = 0.0
 
     def set_look_target(self, nx: float, ny: float) -> None:
         self._look_x = _clamp(float(nx), -1.0, 1.0)
@@ -1459,6 +1461,9 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
         elif mood == "sleepy":
             t_yaw = 0.10 * math.sin(elapsed * 0.45)
             t_pitch = 0.42
+        elif mood == "asleep":
+            t_yaw = 0.0
+            t_pitch = 0.35
         elif mood == "happy":
             t_yaw = 0.36 * math.sin(elapsed * 2.1)
             t_pitch = -0.10 + 0.14 * math.sin(elapsed * 3.1)
@@ -1484,6 +1489,8 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
         self.pitch_vel = _clamp(self.pitch_vel + ap * step_dt, -8.0, 8.0)
         self.yaw = _clamp(self.yaw + self.yaw_vel * step_dt, -1.0, 1.0)
         self.pitch = _clamp(self.pitch + self.pitch_vel * step_dt, -1.0, 1.0)
+        target_lie = 1.0 if mood == "asleep" else 0.0
+        self._lie_down += (target_lie - self._lie_down) * min(1.0, step_dt * 4.5)
 
     def solve_rig(
         self,
@@ -1528,6 +1535,27 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
 
             tr["paper_shadow"] = bool(part.get("paper_shadow", True))
             tr["joint_pin"] = str(part.get("joint_pin", "none")) if part.get("parent") else "none"
+            if self._lie_down > 0.5:
+                sf = part.get("state_files")
+                if isinstance(sf, dict):
+                    closed_f = sf.get("asleep") or sf.get("sleepy") or sf.get("blink")
+                    if closed_f:
+                        tr["active_file"] = closed_f
+
+        if self._lie_down > 0.005:
+            elapsed = float(getattr(state_machine, "elapsed_s", 0.0))
+            lie_angle = -1.36 * self._lie_down
+            cos_a = math.cos(lie_angle)
+            sin_a = math.sin(lie_angle)
+            pivot_x = anchor_x
+            pivot_y = anchor_y - 26.0 * fit_scale
+            drop_y = (28.0 + 1.8 * math.sin(elapsed * 1.1)) * self._lie_down * fit_scale
+            for tr in base_transforms:
+                dx = tr["x"] - pivot_x
+                dy = tr["y"] - pivot_y
+                tr["x"] = pivot_x + dx * cos_a - dy * sin_a
+                tr["y"] = pivot_y + dx * sin_a + dy * cos_a + drop_y
+                tr["angle_rad"] += lie_angle
         return base_transforms
 
 
@@ -1607,6 +1635,19 @@ class PosePuppetAnimationEngine(Puppet25DParallaxEngine):
                 ang = 0.26
             elif pid == "ear_r":
                 ang = -0.26
+        elif mood == "asleep":
+            if mot == "head_bob" or pid == "head":
+                ang = -0.22
+            elif pid == "arm_l":
+                ang = 0.35
+            elif pid == "arm_r":
+                ang = -0.35
+            elif pid == "torso" or mot == "torso_slide":
+                dy = 6.0 + 1.5 * math.sin(elapsed * 0.9)
+            elif pid == "ear_l":
+                ang = 0.38
+            elif pid == "ear_r":
+                ang = -0.38
         elif mood == "alert":
             if pid == "torso" or mot == "torso_slide":
                 dy = -9.0

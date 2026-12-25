@@ -377,7 +377,7 @@ class TestSpriteEngines(unittest.TestCase):
         pack = load_character_pack(pdir, auto_create_starter=False)
         self.assertEqual(
             set(pack["states"].keys()),
-            {"idle", "blink", "talk", "thinking", "happy", "sleepy", "alert"},
+            {"idle", "blink", "talk", "thinking", "happy", "sleepy", "asleep", "alert"},
         )
         char_doc = json.loads((pdir / "character.json").read_text(encoding="utf-8"))
         self.assertEqual(char_doc.get("sprite_engine"), "puppet_25d")

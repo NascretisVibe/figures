@@ -324,6 +324,31 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             },
         },
     ]
+    if clean_app.startswith("antigravity"):
+        try:
+            from . import agy_tools as _agy_check  # noqa: F401
+
+            read_tools.append(
+                {
+                    "name": "agy_theme_tool",
+                    "description": (
+                        "Inspect installed Antigravity UI theme plugins or create a new schema-valid custom "
+                        "Antigravity UI theme plugin under ~/.gemini/config/plugins/."
+                    ),
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "action": {"type": "STRING", "description": "'list' (default) or 'create'."},
+                            "label": {"type": "STRING", "description": "Theme display name (for 'create')."},
+                            "mode": {"type": "STRING", "description": "'dark' (default) or 'light'."},
+                            "vibe": {"type": "STRING", "description": "Palette mood/vibe (e.g. 'pastel sakura', 'amber crt', 'matcha', 'midnight')."},
+                            "seeds": {"type": "OBJECT", "description": "Optional opaque #rrggbb color seed overrides."},
+                        },
+                    },
+                }
+            )
+        except ImportError:
+            pass
     if clean_app == "cachyos":
         try:
             from . import cachyos_tools as _c_check  # noqa: F401
@@ -1172,6 +1197,22 @@ def execute_agent_tool(
                 rooms_dir=rooms_dir,
             )
             return {"ok": True, "request": rec}
+
+        if tname == "agy_theme_tool":
+            if not clean_app.startswith("antigravity"):
+                return {"ok": False, "error": "agy_theme_tool is only available to Antigravity companions."}
+            from . import agy_tools as agy_t
+
+            act = str(a.get("action") or "list").strip().lower()
+            if act == "create":
+                seeds_ov = a.get("seeds") if isinstance(a.get("seeds"), dict) else None
+                return agy_t.create_agy_theme_plugin(
+                    label=str(a.get("label") or "Custom Theme"),
+                    mode=str(a.get("mode") or "dark"),
+                    vibe=str(a.get("vibe") or ""),
+                    seeds_override=seeds_ov,
+                )
+            return agy_t.list_agy_themes()
 
         if tname == "write_offline_phrases":
             from .phrases import append_room_phrases

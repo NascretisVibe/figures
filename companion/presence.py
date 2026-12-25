@@ -144,11 +144,12 @@ def evaluate_sleep_condition(
     metrics: Optional[Dict[str, Any]] = None,
     long_idle_s: float = 1500.0,
 ) -> Dict[str, Any]:
-    """Determine whether ``app_id`` should drift into sleepy mood (with special fatigue rules for CachyOS-tan)."""
+    """Determine whether ``app_id`` should drift into sleepy/asleep mood (with special fatigue rules for CachyOS-tan)."""
     aid = str(app_id or "").strip().lower()
     if just_resumed:
         return {
             "should_sleep": True,
+            "mood": "asleep",
             "reason": "system_resume",
             "note": "PC just woke from sleep mode",
         }
@@ -159,6 +160,7 @@ def evaluate_sleep_condition(
     if float(idle_s or 0.0) >= eff_idle_limit:
         return {
             "should_sleep": True,
+            "mood": "asleep",
             "reason": "long_idle",
             "note": "Long quiet period (display off / AFK)",
         }
@@ -169,6 +171,7 @@ def evaluate_sleep_condition(
         if ram_avail is not None and float(ram_avail) < 2.0:
             return {
                 "should_sleep": True,
+                "mood": "asleep",
                 "reason": "low_ram",
                 "note": f"Low free RAM ({float(ram_avail):.1f} GiB)",
             }
@@ -176,6 +179,7 @@ def evaluate_sleep_condition(
         if max_temp is not None and float(max_temp) >= 80.0:
             return {
                 "should_sleep": True,
+                "mood": "asleep",
                 "reason": "high_temp",
                 "note": f"High system temp ({float(max_temp):.0f}°C)",
             }
@@ -183,6 +187,7 @@ def evaluate_sleep_condition(
         if uptime_h is not None and float(uptime_h) >= 72.0:
             return {
                 "should_sleep": True,
+                "mood": "asleep",
                 "reason": "long_uptime",
                 "note": f"PC up for {float(uptime_h):.0f}h without reboot",
             }
@@ -190,20 +195,22 @@ def evaluate_sleep_condition(
         if root_pct is not None and float(root_pct) >= 96.0:
             return {
                 "should_sleep": True,
+                "mood": "asleep",
                 "reason": "disk_pressure",
                 "note": f"Root disk at {float(root_pct):.0f}% (cache/storage heavy)",
             }
-        return {"should_sleep": False, "reason": "awake", "note": ""}
+        return {"should_sleep": False, "mood": "idle", "reason": "awake", "note": ""}
 
     if circadian_enabled:
         circ = compute_circadian_profile(hour=hour)
         if circ["phase"] == "late_night":
             return {
                 "should_sleep": True,
+                "mood": "sleepy",
                 "reason": "late_night",
                 "note": "Late-night hours",
             }
-    return {"should_sleep": False, "reason": "awake", "note": ""}
+    return {"should_sleep": False, "mood": "idle", "reason": "awake", "note": ""}
 
 
 class MicroReactionEngine:

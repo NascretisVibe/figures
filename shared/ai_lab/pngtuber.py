@@ -7,8 +7,8 @@ import random
 
 from PIL import Image, ImageDraw
 
-VALID_MOODS = ("idle", "thinking", "happy", "sleepy", "alert")
-ALL_SPRITE_STATES = ("idle", "blink", "talk", "thinking", "happy", "sleepy", "alert")
+VALID_MOODS = ("idle", "thinking", "happy", "sleepy", "asleep", "alert")
+ALL_SPRITE_STATES = ("idle", "blink", "talk", "thinking", "happy", "sleepy", "asleep", "alert")
 
 SPRITE_FX_CATALOG = {
     "none": "None (Original)",
@@ -410,9 +410,9 @@ class PngTuberStateMachine:
         return self._rng.uniform(self.blink_min_s, self.blink_max_s)
 
     def touch(self):
-        """Reset idle timer and wake up if mascot drifted into auto-sleepy mode."""
+        """Reset idle timer and wake up if mascot drifted into auto-sleepy/asleep mode."""
         self.idle_seconds = 0.0
-        if self.auto_sleepy and self.mood == "sleepy":
+        if self.auto_sleepy and self.mood in ("sleepy", "asleep"):
             self.auto_sleepy = False
             self.mood = "idle"
             self.bounce_vel = -65.0
@@ -501,6 +501,9 @@ class PngTuberStateMachine:
         elif clean == "sleepy":
             self.bounce_vel = -25.0
             self.emit_particles("z", count=2)
+        elif clean == "asleep":
+            self.bounce_vel = -10.0
+            self.emit_particles("z", count=3)
         else:
             self.bounce_vel = -45.0
 
@@ -577,11 +580,11 @@ class PngTuberStateMachine:
                     self.mood = "sleepy"
                     self.auto_sleepy = True
                     self.emit_particles("z", count=2)
-            if self.mood == "sleepy":
+            if self.mood in ("sleepy", "asleep"):
                 self.sleep_z_timer_s -= dt
                 if self.sleep_z_timer_s <= 0.0:
                     self.emit_particles("z", count=1)
-                    self.sleep_z_timer_s = 1.6
+                    self.sleep_z_timer_s = 2.0 if self.mood == "asleep" else 1.6
 
         # Vertical damped spring bounce
         acc_y = -180.0 * self.bounce_y - 14.0 * self.bounce_vel
@@ -598,6 +601,8 @@ class PngTuberStateMachine:
             self.tilt_rad = 0.05 + math.sin(self.elapsed_s * 1.6) * 0.015
         elif self.mood == "sleepy":
             self.tilt_rad = -0.04 + math.sin(self.elapsed_s * 1.1) * 0.02
+        elif self.mood == "asleep":
+            self.tilt_rad = math.sin(self.elapsed_s * 0.7) * 0.012
         else:
             self.tilt_rad = math.sin(self.elapsed_s * 1.4) * 0.018
 
@@ -873,7 +878,10 @@ def load_character_pack(pack_dir, auto_create_starter=True):
 
     for state_name in ALL_SPRITE_STATES:
         if state_name not in resolved:
-            resolved[state_name] = resolved["idle"]
+            if state_name == "asleep":
+                resolved[state_name] = resolved.get("sleepy") or resolved["idle"]
+            else:
+                resolved[state_name] = resolved["idle"]
 
     disp = manifest.get("display_size") or [220, 220]
     available_states = sorted(k for k in resolved.keys() if k in raw_states)
@@ -1696,6 +1704,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                         )
                 except Exception:
                     pass
+            if "asleep" not in avail_st and "sleepy" in loaded:
+                loaded["asleep"] = loaded["sleepy"]
             self.pixbufs = loaded
             self._base_pil_frames.clear()
             self._fx_pb_cache.clear()
