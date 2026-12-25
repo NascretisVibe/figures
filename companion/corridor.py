@@ -369,3 +369,93 @@ def run_corridor_round(
                 )
 
     return {"ok": True, "participants": deduped, "replies": replies}
+
+
+def post_passing_handoff(
+    from_app_id: str,
+    to_app_id: str,
+    prev_state: Optional[Dict[str, Any]] = None,
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Send a zero-token Mach handoff signal when switching from one companion to another."""
+    from .phrases import pick_phrase
+
+    src = sanitize_room_id(from_app_id)
+    dst = sanitize_room_id(to_app_id)
+    if not src or not dst or src == dst:
+        return {"ok": False, "skipped": True}
+    line = pick_phrase(src, "handoff", rooms_dir=rooms_dir)
+    hint = ""
+    if isinstance(prev_state, dict):
+        hint = str(
+            prev_state.get("active_title")
+            or prev_state.get("active_domain")
+            or prev_state.get("image_name")
+            or prev_state.get("doc_name")
+            or ""
+        ).strip()[:90]
+    body = f"{line} (last: {hint})" if hint else line
+    return send_signal(src, dst, "handoff", body, priority="low", rooms_dir=rooms_dir)
+
+
+def run_ambient_hallway_banter(
+    active_app_id: str,
+    partner_app_id: str,
+    config: Optional[Dict[str, Any]] = None,
+    active_state: Optional[Dict[str, Any]] = None,
+    rooms_dir=None,
+    chat_fn=None,
+) -> Dict[str, Any]:
+    """Generate one rare, lightweight 2-line ambient hallway exchange between two companions."""
+    src_id = sanitize_room_id(active_app_id)
+    dst_id = sanitize_room_id(partner_app_id)
+    if not src_id or not dst_id or src_id == dst_id:
+        return {"ok": False, "error": "Need two distinct companions for hallway banter."}
+
+    hint = ""
+    if isinstance(active_state, dict):
+        hint = str(
+            active_state.get("active_title")
+            or active_state.get("active_domain")
+            or active_state.get("image_name")
+            or active_state.get("doc_name")
+            or active_state.get("summary")
+            or ""
+        ).strip()[:120]
+    ctx_tail = f" User is currently near: {hint}." if hint else " Desk is quiet right now."
+
+    src_prof = get_profile(src_id)
+    dst_prof = get_profile(dst_id)
+    r1 = ask_companion(
+        user_message=f"[Ambient hallway moment with {dst_prof['mascot_name']}]{ctx_tail} Toss one playful, very short 1-sentence remark (or silent=true).",
+        app_id=src_id,
+        config=config or {},
+        rooms_dir=rooms_dir,
+        use_orchestrator=False,
+        allow_agent_tools=False,
+        allow_memory_write=False,
+        allow_silent=True,
+        force_general_model=True,
+        chat_fn=chat_fn,
+    )
+    t1 = "" if r1.get("silent") else str(r1.get("text") or "").strip()
+    lines: List[Dict[str, Any]] = []
+    if t1:
+        lines.append({"app_id": src_id, "mascot_name": src_prof["mascot_name"], "text": t1, "mood": r1.get("mood") or "idle"})
+        r2 = ask_companion(
+            user_message=f"[Ambient hallway moment] {src_prof['mascot_name']} just said: '{t1[:180]}'. Reply with 1 short playful sentence (or silent=true).",
+            app_id=dst_id,
+            config=config or {},
+            rooms_dir=rooms_dir,
+            use_orchestrator=False,
+            allow_agent_tools=False,
+            allow_memory_write=False,
+            allow_silent=True,
+            force_general_model=True,
+            chat_fn=chat_fn,
+        )
+        t2 = "" if r2.get("silent") else str(r2.get("text") or "").strip()
+        if t2:
+            lines.append({"app_id": dst_id, "mascot_name": dst_prof["mascot_name"], "text": t2, "mood": r2.get("mood") or "idle"})
+        send_signal(src_id, dst_id, "hallway_banter", t1[:200], priority="low", rooms_dir=rooms_dir)
+    return {"ok": True, "lines": lines}

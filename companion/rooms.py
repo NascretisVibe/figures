@@ -103,6 +103,10 @@ DEFAULT_DECOR = {
     "two_beat_bubbles_enabled": True,
     "gemma_passive_reporter": False,
     "corridor_partners": [],
+    "auto_title_threads": True,
+    "auto_title_use_llm": False,
+    "ambient_hallway_banter": False,
+    "edge_peek_on_hold": True,
 }
 
 ROOM_DECOR_OVERRIDES = {

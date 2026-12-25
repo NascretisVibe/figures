@@ -305,6 +305,24 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 "required": ["to_app_id", "body"],
             },
         },
+        {
+            "name": "write_offline_phrases",
+            "description": (
+                "Add or refresh your own offline phrases in rooms/<app_id>/phrases.json "
+                "(categories: greeting, idle, brb, wait, thanks, return, walkout, sleepy, handoff)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "phrases": {
+                        "type": "OBJECT",
+                        "description": "Object mapping category name to list of short in-character phrase strings.",
+                    },
+                    "replace": {"type": "BOOLEAN", "description": "Replace existing custom phrases for given categories (default false)."},
+                },
+                "required": ["phrases"],
+            },
+        },
     ]
     if clean_app == "cachyos":
         try:
@@ -1154,6 +1172,19 @@ def execute_agent_tool(
                 rooms_dir=rooms_dir,
             )
             return {"ok": True, "request": rec}
+
+        if tname == "write_offline_phrases":
+            from .phrases import append_room_phrases
+
+            raw_ph = a.get("phrases")
+            if not isinstance(raw_ph, dict) or not raw_ph:
+                return {"ok": False, "error": "phrases must be a non-empty object mapping category -> list of strings."}
+            return append_room_phrases(
+                clean_app,
+                raw_ph,
+                replace=bool(a.get("replace", False)),
+                rooms_dir=rooms_dir,
+            )
 
         if tname == "send_companion_signal":
             from .corridor import send_signal

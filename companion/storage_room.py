@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from typing import Any, Callable, Dict, List, Optional
 
@@ -193,3 +194,34 @@ def is_full_access_enabled(
     return bool((config or {}).get("companion_full_access_mode", False)) or bool(
         (room_privacy or {}).get("full_access", False)
     )
+
+
+def stash_file_to_storage(
+    src_path: str | Path,
+    app_id: str,
+    config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Safely copy a dropped file into ``<storage_root>/companions/<app_id>/downloads/`` without overwriting."""
+    src = Path(src_path).expanduser()
+    if not src.is_file():
+        return {"ok": False, "error": f"Source file not found: {src}"}
+    dest_dir = get_companion_download_dir(app_id, config=config)
+    dest = dest_dir / src.name
+    if dest.exists():
+        stem = src.stem
+        suf = src.suffix
+        n = 2
+        while (dest_dir / f"{stem}_{n}{suf}").exists():
+            n += 1
+        dest = dest_dir / f"{stem}_{n}{suf}"
+    try:
+        shutil.copy2(src, dest)
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)[:220]}
+    return {
+        "ok": True,
+        "source": str(src),
+        "dest": str(dest),
+        "downloads_dir": str(dest_dir),
+        "bytes": dest.stat().st_size,
+    }

@@ -883,3 +883,101 @@ def search_threads(
             }
         )
     return results
+
+
+_GENERIC_THREAD_TITLES = frozenset(
+    {"", "new thread", "new chat", "untitled", "untitled thread", "chat", "dev", "research", "thread"}
+)
+_GENERIC_THREAD_TITLE_RE = re.compile(r"^(?:new\s+thread|new\s+chat|thread\s+\d+|untitled(?:\s+\d+)?)$", re.IGNORECASE)
+_TITLE_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "into", "about", "just",
+        "please", "can", "could", "would", "should", "will", "hey", "hello", "hi",
+        "okay", "ok", "well", "lets", "let", "me", "my", "you", "your", "are", "is",
+        "was", "were", "have", "has", "had", "not", "but", "what", "when", "where",
+        "how", "why", "some", "more", "very", "also", "then", "now", "here", "there",
+    }
+)
+
+
+def is_generic_thread_title(title: str) -> bool:
+    """Return True only for empty/placeholder titles (never for 'Main Chat' or custom titles)."""
+    clean = " ".join(str(title or "").split()).strip()
+    low = clean.lower()
+    if low == "main chat":
+        return False
+    return (low in _GENERIC_THREAD_TITLES) or bool(_GENERIC_THREAD_TITLE_RE.match(clean))
+
+
+def generate_local_thread_title(first_message: str, max_words: int = 5) -> str:
+    """Instant zero-token heuristic thread title from the first user turn."""
+    raw = re.sub(r"```.*?```", " ", str(first_message or ""), flags=re.DOTALL)
+    raw = re.sub(r"https?://\S+", " ", raw)
+    raw = re.sub(r"[^\w\s'-]", " ", raw)
+    words = [w.strip("'-") for w in raw.split() if len(w.strip("'-")) >= 2]
+    picked = [w for w in words if w.lower() not in _TITLE_STOPWORDS]
+    if not picked:
+        picked = words
+    if not picked:
+        return ""
+    chosen = picked[: max(2, int(max_words))]
+    title = " ".join(w if (w.isupper() and len(w) <= 5) else w.capitalize() for w in chosen)
+    return title[:42].strip()
+
+
+def maybe_autotitle_thread(
+    app_id: str,
+    thread_id: str,
+    user_message: str,
+    config: Optional[Dict[str, Any]] = None,
+    use_llm: bool = False,
+    require_paid_model: bool = False,
+    rooms_dir=None,
+    chat_fn=None,
+) -> Optional[str]:
+    """Auto-title a newly created generic thread (never modifies 'main' or custom titles)."""
+    tid = sanitize_thread_id(thread_id)
+    if tid == "main":
+        return None
+    reg = ensure_thread_registry(app_id, rooms_dir=rooms_dir)
+    rec = reg["threads"].get(tid)
+    if not isinstance(rec, dict) or rec.get("auto_titled"):
+        return None
+    if not is_generic_thread_title(rec.get("title") or ""):
+        return None
+
+    new_title = generate_local_thread_title(user_message)
+    if use_llm and (not require_paid_model) and str(user_message or "").strip():
+        try:
+            from ai_lab.config import get_api_key
+            from ai_lab.providers import chat_complete
+
+            cfg = config or {}
+            model = str(cfg.get("companion_general_model") or "gemma-4-31b-it").strip()
+            api_key = get_api_key(cfg, "gemini") if chat_fn is None else "test-key"
+            if api_key or chat_fn is not None:
+                call_fn = chat_fn or chat_complete
+                resp = call_fn(
+                    provider="gemini",
+                    api_key=api_key,
+                    model=model,
+                    system_prompt="Return ONLY a crisp 3 to 5 word title with no quotes or punctuation.",
+                    user_prompt=str(user_message or "")[:400],
+                    temperature=0.2,
+                    max_tokens=24,
+                    timeout=12,
+                    thinking_level="none",
+                )
+                cand = " ".join(str((resp or {}).get("text") or "").replace('"', "").replace("'", "").split()).strip()
+                if 3 <= len(cand) <= 44:
+                    new_title = cand
+        except Exception:
+            pass
+
+    if not new_title:
+        return None
+    rec["title"] = new_title
+    rec["auto_titled"] = True
+    rec["updated_at"] = _utc_now()
+    _save_registry(app_id, reg, rooms_dir=rooms_dir)
+    return new_title

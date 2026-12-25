@@ -76,7 +76,9 @@ from .storage_room import (  # noqa: E402
     discover_mounted_drives,
     ensure_storage_room,
     get_storage_root,
+    stash_file_to_storage,
 )
+from .phrases import pick_phrase, refresh_phrases_with_llm  # noqa: E402
 from .presence import (  # noqa: E402
     MicroReactionEngine,
     QUICK_GESTURES,
@@ -248,6 +250,8 @@ from .corridor import (  # noqa: E402
     drain_signals,
     fanout_corridor_guests,
     format_signals_snippet,
+    post_passing_handoff,
+    run_ambient_hallway_banter,
     send_signal,
 )
 from .proactive import (  # noqa: E402
@@ -288,6 +292,7 @@ from .threads import (  # noqa: E402
     VALID_LANES,
     create_group,
     create_thread,
+    maybe_autotitle_thread,
     get_active_thread_id,
     list_groups,
     list_threads,
@@ -520,6 +525,8 @@ def run_companion_app(
         "last_wall_ts": time.time(),
         "last_mono_ts": time.monotonic(),
         "last_activity_ts": time.monotonic(),
+        "pre_peek_pos": None,
+        "last_banter_ts": 0.0,
         "pending_media": [],
         "clipboard_seq": 0,
         "history": [],
@@ -1734,6 +1741,17 @@ def run_companion_app(
     gemma_reporter_check.set_tooltip_text(
         "Use free Gemma 4 for quiet 1-line background status notes (auto-skipped on require_paid_model rooms like CachyOS-tan)"
     )
+    auto_title_check = Gtk.CheckButton(label="Auto-Title Threads")
+    auto_title_check.set_active(bool(initial_decor.get("auto_title_threads", True)))
+    auto_title_check.set_tooltip_text("Automatically name new generic threads from the first user message (never renames Main Chat)")
+    ambient_banter_check = Gtk.CheckButton(label="Ambient Hallway Banter")
+    ambient_banter_check.set_active(bool(initial_decor.get("ambient_hallway_banter", False)))
+    ambient_banter_check.set_tooltip_text("Rare (~15-30m idle) playful 2-line hallway banter with a sibling companion (opt-in)")
+    edge_peek_check = Gtk.CheckButton(label="Edge-Peek on Hold / BRB")
+    edge_peek_check.set_active(bool(initial_decor.get("edge_peek_on_hold", True)))
+    edge_peek_check.set_tooltip_text("Tuck mascot halfway off the screen edge during Hold / BRB; click or unhold to pop back")
+    refresh_phrases_btn = Gtk.Button(label="Refresh Offline Phrases")
+    refresh_phrases_btn.set_tooltip_text("Ask the active companion to write fresh offline lines into rooms/<id>/phrases.json")
 
     sensor_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
     for _w, _col, _r, _span in (
@@ -1745,7 +1763,11 @@ def run_companion_app(
         (random_checks_check, 1, 2, 1),
         (circadian_check, 0, 3, 1),
         (two_beat_check, 1, 3, 1),
-        (gemma_reporter_check, 0, 4, 2),
+        (gemma_reporter_check, 0, 4, 1),
+        (auto_title_check, 1, 4, 1),
+        (ambient_banter_check, 0, 5, 1),
+        (edge_peek_check, 1, 5, 1),
+        (refresh_phrases_btn, 0, 6, 2),
     ):
         _detach(_w)
         sensor_grid.attach(_w, _col, _r, _span, 1)
@@ -2249,6 +2271,9 @@ def run_companion_app(
         decor["texting_debounce_enabled"] = bool(debounce_toggle.get_active())
         decor["two_beat_bubbles_enabled"] = bool(two_beat_check.get_active())
         decor["gemma_passive_reporter"] = bool(gemma_reporter_check.get_active())
+        decor["auto_title_threads"] = bool(auto_title_check.get_active())
+        decor["ambient_hallway_banter"] = bool(ambient_banter_check.get_active())
+        decor["edge_peek_on_hold"] = bool(edge_peek_check.get_active())
         decor["music_genre"] = str(music_genre_combo.get_active_id() or "auto")
         state["music_genre"] = decor["music_genre"]
         decor["voice_params"] = dict(state.get("voice_params") or {})
@@ -2436,6 +2461,9 @@ def run_companion_app(
             debounce_toggle.set_active(bool(decor.get("texting_debounce_enabled", False)))
             two_beat_check.set_active(bool(decor.get("two_beat_bubbles_enabled", True)))
             gemma_reporter_check.set_active(bool(decor.get("gemma_passive_reporter", False)))
+            auto_title_check.set_active(bool(decor.get("auto_title_threads", True)))
+            ambient_banter_check.set_active(bool(decor.get("ambient_hallway_banter", False)))
+            edge_peek_check.set_active(bool(decor.get("edge_peek_on_hold", True)))
             mg_val = str(decor.get("music_genre") or "auto")
             state["music_genre"] = mg_val if mg_val in MUSIC_GENRE_LABELS else "auto"
             music_genre_combo.set_active_id(state["music_genre"])
@@ -3142,7 +3170,7 @@ def run_companion_app(
             flags=0,
             message_type=Gtk.MessageType.ERROR,
             buttons=Gtk.ButtonsType.OK,
-            text="This edit is ass. Session Terminated.",
+            text=pick_phrase(state["app_id"], "walkout"),
         )
         dlg.set_title(f"{prof['mascot_name']} Companion")
         if reason_text:
@@ -3181,7 +3209,7 @@ def run_companion_app(
         state["walked_out"] = False
         call_back_btn.hide()
         _refresh_mascot_visibility()
-        _speak_in_bubble("Back. Try not to melt my eyes this time.", mood="idle")
+        _speak_in_bubble(pick_phrase(state["app_id"], "return"), mood="idle")
 
     def _refresh_snapshot_controls():
         snap = state["snapshots"].get(state["app_id"])
@@ -3407,6 +3435,18 @@ def run_companion_app(
             state["history"].append({"role": "user", "text": user_display})
             append_chat_turn(cur_app, "You", user_display, thread_id=cur_thread)
             rollforward_btn.set_sensitive(False)
+            if auto_title_check.get_active() and cur_thread != "main":
+                _new_tt = maybe_autotitle_thread(
+                    cur_app,
+                    cur_thread,
+                    user_text,
+                    config=cur_cfg,
+                    use_llm=False,
+                    require_paid_model=bool(state.get("require_paid_model", False)),
+                )
+                if _new_tt:
+                    _refresh_thread_combo(cur_app, select_tid=cur_thread)
+                    status_lbl.set_text(f"Auto-titled thread -> '{_new_tt}'")
         state["busy"] = True
         cancel_ev = threading.Event()
         turn_journal = []
@@ -3668,21 +3708,25 @@ def run_companion_app(
             return
         for item in items[:4]:
             lbl = str(item.get("label") or "").strip()
+            cb_fn = item.get("callback")
             rep = str(item.get("reply") or lbl).strip()
-            if not lbl or not rep:
+            if not lbl or (not callable(cb_fn) and not rep):
                 continue
             cb = Gtk.Button(label=lbl)
-            cb.connect(
-                "clicked",
-                lambda _b, reply_text=rep: (
-                    _set_choices([]),
-                    _run_llm_turn(
-                        reply_text,
-                        escalate=escalate_check.get_active(),
-                        use_snapshot=attach_snap_check.get_active(),
+            if callable(cb_fn):
+                cb.connect("clicked", lambda _b, fn=cb_fn: (_set_choices([]), fn()))
+            else:
+                cb.connect(
+                    "clicked",
+                    lambda _b, reply_text=rep: (
+                        _set_choices([]),
+                        _run_llm_turn(
+                            reply_text,
+                            escalate=escalate_check.get_active(),
+                            use_snapshot=attach_snap_check.get_active(),
+                        ),
                     ),
-                ),
-            )
+                )
             choices_bar.pack_start(cb, False, False, 0)
         _show_widget_tree(choices_bar)
 
@@ -4077,17 +4121,16 @@ def run_companion_app(
         box.pack_start(grid, True, True, 0)
         dlg.show_all()
         if dlg.run() == Gtk.ResponseType.OK:
-            t_title = title_ent.get_text().strip()
-            if t_title:
-                created = create_thread(
-                    state["app_id"],
-                    t_title,
-                    group_id=grp_combo.get_active_id() or "root",
-                    lane=lane_combo.get_active_id() or "chat",
-                    activate=True,
-                )
-                _load_app_chat_history(state["app_id"], thread_id=created["id"])
-                status_lbl.set_text(f"Created thread '{created['title']}' in {created['group_path']}.")
+            t_title = title_ent.get_text().strip() or "New Thread"
+            created = create_thread(
+                state["app_id"],
+                t_title,
+                group_id=grp_combo.get_active_id() or "root",
+                lane=lane_combo.get_active_id() or "chat",
+                activate=True,
+            )
+            _load_app_chat_history(state["app_id"], thread_id=created["id"])
+            status_lbl.set_text(f"Created thread '{created['title']}' in {created['group_path']}.")
         dlg.destroy()
 
     def _open_threads_dialog(_btn=None):
@@ -4328,6 +4371,10 @@ def run_companion_app(
         if prev_app and prev_app != clean_app:
             silent_obs.add(clean_app, f"User just switched over from {prev_app}")
             proactive_ctrl.note_transition_boundary("app_switch")
+            try:
+                post_passing_handoff(prev_app, clean_app, prev_state=state["app_states"].get(prev_app))
+            except Exception:
+                pass
         state["app_id"] = clean_app
         prof = get_profile(clean_app)
         if sync_combo:
@@ -5727,7 +5774,7 @@ def run_companion_app(
             alerts = heuristics.evaluate_state(payload)
             if alerts:
                 first = alerts[0]
-                _append_chat("Wilber Watch", first["hint"])
+                _append_chat(f"{get_profile(app_id)['mascot_name']} Watch", first["hint"])
                 _speak_in_bubble(first["hint"], mood=first["mood"])
 
     # --- Start IPC Server ---
@@ -6318,6 +6365,11 @@ def run_companion_app(
             )
             return True
         if event.button == 1:
+            if state.get("pre_peek_pos") is not None:
+                _set_edge_peek(False)
+                if hold_btn.get_active():
+                    hold_btn.set_active(False)
+                return True
             if event.type == Gdk.EventType._2BUTTON_PRESS:
                 _toggle_chat()
                 return True
@@ -6339,7 +6391,34 @@ def run_companion_app(
         paths = [Path(p) for p in parse_file_uris("\n".join(raw_uris))]
         if not paths:
             return
+        canvas.poke_puppet(fx=16.0, fy=-125.0)
+        if sound_engine.enabled:
+            try:
+                sound_engine.play_blip(state["app_id"])
+            except Exception:
+                pass
         handled_msgs = []
+        stashable = [p for p in paths if p.is_file() and not p.name.lower().endswith(".companionpack.zip")]
+
+        def _make_stash_choice(target_paths):
+            def _do_stash():
+                ok_names = []
+                last_dir = ""
+                cur_cfg_s = _sync_cfg_from_ui()
+                for tp in target_paths[:8]:
+                    sr = stash_file_to_storage(tp, state["app_id"], config=cur_cfg_s)
+                    if sr.get("ok"):
+                        ok_names.append(Path(sr["dest"]).name)
+                        last_dir = sr["downloads_dir"]
+                if ok_names:
+                    msg_s = f"Stashed {', '.join(ok_names)} -> {last_dir}"
+                    status_lbl.set_text(msg_s)
+                    _speak_in_bubble(pick_phrase(state["app_id"], "thanks"), mood="happy")
+                else:
+                    status_lbl.set_text("Stash failed — check Storage Room permissions.")
+
+            return {"label": f"Stash to Storage ({len(target_paths)})", "callback": _do_stash}
+
         for p in paths:
             low_name = p.name.lower()
             if low_name.endswith(".companionpack.zip") or low_name.endswith(".zip"):
@@ -6360,9 +6439,10 @@ def run_companion_app(
                     _refresh_attach_bar()
                     chat_win.show_all()
                     chat_win.present()
-                    _set_choices(
-                        [{"label": f"Inspect {p.name}", "reply": f"Please inspect the attached file: {p.name}"}]
-                    )
+                    ch_list = [{"label": f"Inspect {p.name}", "reply": f"Please inspect the attached file: {p.name}"}]
+                    if stashable:
+                        ch_list.append(_make_stash_choice(stashable))
+                    _set_choices(ch_list)
                     handled_msgs.append(f"Attached {p.name}")
                 except Exception as exc:
                     handled_msgs.append(f"Attach failed: {exc}")
@@ -6372,8 +6452,16 @@ def run_companion_app(
                 chat_win.show_all()
                 chat_win.present()
                 msg_view.grab_focus()
-                _set_choices([{"label": f"Inspect {p.name}", "reply": f"Inspect this file: {p}"}])
+                ch_list = [{"label": f"Inspect {p.name}", "reply": f"Inspect this file: {p}"}]
+                if stashable:
+                    ch_list.append(_make_stash_choice(stashable))
+                _set_choices(ch_list)
                 handled_msgs.append(f"Ready to inspect {p.name}")
+        if not handled_msgs and stashable:
+            chat_win.show_all()
+            chat_win.present()
+            _set_choices([_make_stash_choice(stashable)])
+            handled_msgs.append(f"Caught {len(stashable)} file(s)")
         if handled_msgs:
             summary = " · ".join(handled_msgs)
             status_lbl.set_text(summary)
@@ -8526,10 +8614,66 @@ def run_companion_app(
     rewind_btn.connect("clicked", _on_rewind_clicked)
     rollforward_btn.connect("clicked", _on_rollforward_clicked)
     undo_edit_btn.connect("clicked", _on_undo_edit_clicked)
+    def _set_edge_peek(enable):
+        try:
+            if enable:
+                if not edge_peek_check.get_active() or state.get("pre_peek_pos") is not None:
+                    return
+                wx, wy = mascot_win.get_position()
+                ww, _wh = mascot_win.get_size()
+                state["pre_peek_pos"] = (wx, wy)
+                mon_x, mon_w = 0, 1920
+                disp = Gdk.Display.get_default()
+                gdk_w = mascot_win.get_window()
+                if disp is not None and gdk_w is not None:
+                    mon = disp.get_monitor_at_window(gdk_w)
+                    if mon is not None:
+                        geo = mon.get_geometry()
+                        mon_x, mon_w = geo.x, geo.width
+                center_x = wx + ww * 0.5
+                edge_x = (mon_x + mon_w - int(ww * 0.48)) if center_x >= (mon_x + mon_w * 0.5) else (mon_x - int(ww * 0.52))
+                mascot_win.move(int(edge_x), int(wy))
+                state["roam_pause_until"] = time.monotonic() + 86400.0
+            else:
+                prev_pos = state.get("pre_peek_pos")
+                state["pre_peek_pos"] = None
+                if prev_pos is not None:
+                    mascot_win.move(int(prev_pos[0]), int(prev_pos[1]))
+                    state["roam_pause_until"] = time.monotonic() + 2.0
+        except Exception:
+            pass
+
+    def _on_refresh_phrases_btn(_b=None):
+        cur_app = state["app_id"]
+        cur_cfg = dict(_sync_cfg_from_ui())
+        req_paid = bool(state.get("require_paid_model", False))
+        refresh_phrases_btn.set_sensitive(False)
+        settings_status_lbl.set_text(f"Writing fresh offline phrases for {cur_app}...")
+
+        def _worker():
+            res = refresh_phrases_with_llm(cur_app, config=cur_cfg, require_paid_model=req_paid)
+
+            def _done():
+                refresh_phrases_btn.set_sensitive(True)
+                if res.get("ok"):
+                    settings_status_lbl.set_text(
+                        f"Added {res.get('added_count', 0)} fresh offline phrase(s) -> {res.get('path')}"
+                    )
+                else:
+                    settings_status_lbl.set_text(f"Phrase refresh failed: {res.get('error')}")
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    refresh_phrases_btn.connect("clicked", _on_refresh_phrases_btn)
+
     hold_btn.connect(
         "toggled",
         lambda b: (
             proactive_ctrl.set_hold(b.get_active()),
+            _set_edge_peek(b.get_active()),
             gesture_btns["quiet"].set_active(b.get_active())
             if gesture_btns["quiet"].get_active() != b.get_active()
             else None,
@@ -8634,7 +8778,7 @@ def run_companion_app(
         lambda _b: (
             proactive_ctrl.snooze(300.0),
             silent_obs.add(state["app_id"], "User asked to wait 5 min"),
-            _speak_in_bubble("No rush — I'll wait quietly for 5 min.", mood="thinking"),
+            _speak_in_bubble(pick_phrase(state["app_id"], "wait"), mood="thinking"),
             status_lbl.set_text("Snoozed check-ins for 5 min (0 API cost)."),
         ),
     )
@@ -8650,7 +8794,7 @@ def run_companion_app(
         lambda _b: (
             hold_btn.set_active(True),
             silent_obs.add(state["app_id"], "User stepped away (BRB)"),
-            _speak_in_bubble("Gotcha, I'll hold down the desk till you're back.", mood="sleepy"),
+            _speak_in_bubble(pick_phrase(state["app_id"], "brb"), mood="sleepy"),
             status_lbl.set_text("BRB mode ON (Hold enabled, 0 API cost)."),
         ),
     )
@@ -8674,6 +8818,9 @@ def run_companion_app(
         debounce_toggle,
         two_beat_check,
         gemma_reporter_check,
+        auto_title_check,
+        ambient_banter_check,
+        edge_peek_check,
     ):
         _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
@@ -9077,6 +9224,30 @@ def run_companion_app(
                     threading.Thread(target=_rand_narr_worker, daemon=True).start()
                     return True
 
+            if decor.get("ambient_hallway_banter", False) and (now_m - float(state.get("last_banter_ts", 0.0))) >= 900.0:
+                partner_b = str(decor.get("corridor_partner") or "").strip()
+                if not partner_b or partner_b == cur_app:
+                    cands = [p for p in ("pepako_puppet", "firefox", "cachyos") if p != cur_app and p in APP_PROFILES]
+                    partner_b = cands[0] if cands else ""
+                if partner_b:
+                    state["last_banter_ts"] = now_m
+                    cur_cfg_b = dict(cfg)
+                    astate_b = state["app_states"].get(cur_app)
+
+                    def _banter_worker():
+                        br = run_ambient_hallway_banter(cur_app, partner_b, config=cur_cfg_b, active_state=astate_b)
+                        blines = br.get("lines") or []
+                        if blines:
+                            def _post_banter():
+                                for bl in blines:
+                                    _append_chat(f"Hallway · {bl['mascot_name']}", bl["text"])
+                                return False
+
+                            GLib.idle_add(_post_banter)
+
+                    threading.Thread(target=_banter_worker, daemon=True).start()
+                    return True
+
             if decor.get("proactive_enabled"):
                 idle_s = (now_m - proactive_ctrl.last_typing_ts) if proactive_ctrl.last_typing_ts > 0 else float(decor.get("proactive_idle_s", 180))
                 ok_p, _reason = proactive_ctrl.should_trigger(
@@ -9155,7 +9326,7 @@ def run_companion_app(
     if profile["app_id"].startswith("kde_"):
         _prefetch_kameleon_silent()
     _speak_in_bubble(
-        profile["greeting"],
+        pick_phrase(profile["app_id"], "greeting"),
         mood="happy" if profile["app_id"].startswith("kde_") else "idle",
     )
     Gtk.main()
