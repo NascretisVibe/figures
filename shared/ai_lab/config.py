@@ -52,6 +52,8 @@ DEFAULT_CONFIG = {
     "companion_max_tool_steps": 32,
     "companion_auto_continue_turns": 1,
     "companion_use_thread_embeddings": False,
+    "companion_storage_room_dir": "",
+    "companion_full_access_mode": False,
     "companion_pack_server_url": "",
     "companion_pack_server_token": "",
     "disabled_companions": [],

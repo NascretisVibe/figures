@@ -38,6 +38,7 @@ from .history import append_chat_turn, clear_chat_history, load_recent_chat
 try:
     from .kameleon_tools import (
         fetch_kameleon_doctor,
+        fetch_kameleon_kde_context,
         fetch_kameleon_profiles,
         format_kameleon_live_state,
         launch_kameleon_gui,
@@ -48,7 +49,8 @@ try:
     _HAS_KAMELEON_TOOLS = True
 except ImportError:
     _HAS_KAMELEON_TOOLS = False
-    fetch_kameleon_doctor = fetch_kameleon_profiles = format_kameleon_live_state = None  # type: ignore[assignment]
+    fetch_kameleon_doctor = fetch_kameleon_kde_context = fetch_kameleon_profiles = None  # type: ignore[assignment]
+    format_kameleon_live_state = None  # type: ignore[assignment]
     launch_kameleon_gui = load_kameleon_profile = rollback_kameleon_latest = None  # type: ignore[assignment]
     save_kameleon_profile = None  # type: ignore[assignment]
 from .memory import append_memory_note, load_memory, save_memory

@@ -21,6 +21,7 @@ from ai_lab.providers import (  # noqa: E402
     gemini_agent_turn,
     gemini_decide,
     infer_provider_for_model,
+    openai_compatible_agent_turn,
     strip_thinking,
 )
 
@@ -97,7 +98,26 @@ def format_app_state(state_dict, app_id=None):
         head = f"App={app_name} | Privacy={pm} | Tabs={tab_count} (audible={audible_count})"
         if state_dict.get("window_count") is not None:
             head += f" | Windows={state_dict['window_count']}"
+        if state_dict.get("visual_mode") is not None:
+            head += f" | Visual={bool(state_dict.get('visual_mode'))}"
+        if state_dict.get("allow_ui_actions") is not None:
+            head += f" | UIActions={bool(state_dict.get('allow_ui_actions'))}"
         lines = [head]
+
+        if state_dict.get("instance_label") or state_dict.get("browser_edition"):
+            lines.append(
+                f"Active Browser Instance: {state_dict.get('instance_label') or 'Firefox'} "
+                f"(edition={state_dict.get('browser_edition') or 'unknown'}, id={state_dict.get('instance_id') or '?'})"
+            )
+        inst_list = state_dict.get("instances") or []
+        if isinstance(inst_list, list) and len(inst_list) > 1:
+            inst_bits = [
+                f"{i.get('instance_label') or i.get('instance_id')} ({i.get('tab_count', '?')} tabs)"
+                for i in inst_list[:6]
+                if isinstance(i, dict)
+            ]
+            if inst_bits:
+                lines.append("Connected Firefox Instances: " + ", ".join(inst_bits))
 
         active_parts = []
         if state_dict.get("active_title"):
@@ -151,6 +171,26 @@ def format_app_state(state_dict, app_id=None):
         page_txt = str(state_dict.get("active_page_text") or "").strip()
         if page_txt:
             lines.append(f"Active Page Text:\n{page_txt[:3500]}")
+        page_assets = state_dict.get("page_assets")
+        if isinstance(page_assets, dict):
+            imgs = page_assets.get("images") or []
+            icons = page_assets.get("icons") or []
+            meds = page_assets.get("media") or []
+            dls = page_assets.get("downloadable_links") or []
+            lines.append(
+                f"Page Assets: images={len(imgs)}, icons={len(icons)}, "
+                f"svgs={page_assets.get('svg_count', 0)}, media={len(meds)}, downloads={len(dls)}"
+            )
+            for im in imgs[:8]:
+                if isinstance(im, dict) and im.get("src"):
+                    dim = f"{im.get('w', 0)}x{im.get('h', 0)}" if im.get("w") else ""
+                    alt = f" alt='{im['alt']}'" if im.get("alt") else ""
+                    lines.append(f"  - [img {dim}]{alt} {im['src']}")
+            for ic in icons[:4]:
+                lines.append(f"  - [icon] {ic}")
+            for mv in meds[:4]:
+                if isinstance(mv, dict) and mv.get("src"):
+                    lines.append(f"  - [{mv.get('tag', 'media')}] {mv['src']}")
         if state_dict.get("summary"):
             lines.append(f"Live Status: {state_dict['summary']}")
         if state_dict.get("interaction_cue"):
@@ -807,7 +847,7 @@ def ask_companion(
         get_gemini_tool_declarations(profile["app_id"], allow_git_push=bool(allow_git_push))
         if (
             allow_tools
-            and active_provider == "gemini"
+            and active_provider in ("gemini", "deepseek")
             and can_use_tools_with_media
             and (chat_fn is None or agent_loop_fn is not None)
         )
@@ -984,26 +1024,36 @@ def ask_companion(
         }
 
     if tool_decls:
-        loop_fn = agent_loop_fn or gemini_agent_turn
-        loop_kwargs = {
-            "api_key": api_key,
-            "model": model,
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt,
-            "tool_declarations": tool_decls,
-            "tool_executor": lambda n, a: execute_agent_tool(
-                n,
-                a,
-                app_id=profile["app_id"],
-                rooms_dir=rooms_dir,
-                allow_git_push=bool(allow_git_push),
-                edit_journal=edit_journal,
-            ),
-            "temperature": 0.25,
-            "max_tokens": 16384,
-            "timeout": 90,
-            "max_steps": eff_max_steps,
-        }
+        if agent_loop_fn is not None:
+            loop_fn = agent_loop_fn
+            loop_kwargs = {}
+        elif active_provider == "deepseek":
+            loop_fn = openai_compatible_agent_turn
+            loop_kwargs = {"provider": active_provider}
+        else:
+            loop_fn = gemini_agent_turn
+            loop_kwargs = {}
+        loop_kwargs.update(
+            {
+                "api_key": api_key,
+                "model": model,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+                "tool_declarations": tool_decls,
+                "tool_executor": lambda n, a: execute_agent_tool(
+                    n,
+                    a,
+                    app_id=profile["app_id"],
+                    rooms_dir=rooms_dir,
+                    allow_git_push=bool(allow_git_push),
+                    edit_journal=edit_journal,
+                ),
+                "temperature": 0.25,
+                "max_tokens": 16384 if active_provider == "gemini" else 8192,
+                "timeout": 90,
+                "max_steps": eff_max_steps,
+            }
+        )
         if has_media and (agent_loop_fn is None or _accepts_kwarg(loop_fn, "media_items")):
             loop_kwargs["media_items"] = media_list
         if agent_loop_fn is None or _accepts_kwarg(loop_fn, "thinking_level"):

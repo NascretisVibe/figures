@@ -22,12 +22,13 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manifest_rel": "manifest.json",
         "helper_url": "about:debugging#/runtime/this-firefox",
         "auto_installable": False,
-        "summary": "Sends privacy-tiered tab digests (strict by default) and runs allowlisted tab/extension/theme actions via 127.0.0.1:18421 (CORS enabled). Zero-extension profile reading also works right now.",
+        "summary": "Sends privacy-tiered tab digests, optional Visual Mode screenshots/page assets, and allowlisted tab/ext/theme/UI actions via 127.0.0.1:18421. Supports Regular + Developer Edition side by side.",
         "manual_steps": [
-            "Permanent (Firefox Release 162+): Click 'Pack Permanent .xpi' (outputs dist/figures-kit-bridge.xpi), submit once on addons.mozilla.org/developers choosing 'On your own' (unlisted self-signing), download the signed .xpi, and install via about:addons.",
-            "Permanent Unsigned (Dev Edition / Nightly / ESR / LibreWolf): Set xpinstall.signatures.required=false in about:config, then install dist/figures-kit-bridge.xpi via about:addons -> Install Add-on From File…",
+            "Fastest Permanent (Firefox Developer Edition / Nightly / ESR / LibreWolf): Set xpinstall.signatures.required=false in about:config, click 'Pack Permanent .xpi', and install dist/figures-kit-bridge.xpi via about:addons -> Install Add-on From File…",
+            "Permanent (Firefox Release 162+): Click 'Pack Permanent .xpi', submit once on addons.mozilla.org/developers choosing 'On your own' (unlisted self-signing), download the signed .xpi, and install via about:addons.",
+            "Side-by-Side Instances: Install in BOTH Regular and Dev Edition — edit each popup's Instance Label, then pick your target instance below (or leave on Auto).",
+            "Visual Mode & UI Actions: Toggle 'Visual Mode' to auto-attach tab screenshots, or click 'Capture Tab Screenshot'. Toggle 'Allow agentic page UI actions' to let Kit click/type/scroll safely.",
             "Temporary single-session test: Open about:debugging#/runtime/this-firefox -> Load Temporary Add-on… -> pick manifest.json.",
-            "Zero-Extension Profile Mode works immediately: Kit reads ~/.config/mozilla/firefox strictly read-only (history gated by Kit Privacy Mode below).",
         ],
     },
     "gimp": {

@@ -63,12 +63,19 @@ try:
         collect_failed_services,
         collect_pending_updates,
         collect_system_summary,
+        crawl_system_and_programs,
     )
     _HAS_CACHYOS_TOOLS = True
 except ImportError:
     _HAS_CACHYOS_TOOLS = False
     BUILTIN_SENSITIVE_PATHS = ()
     collect_disk_usage = collect_failed_services = collect_pending_updates = collect_system_summary = None
+    crawl_system_and_programs = None
+from .storage_room import (  # noqa: E402
+    discover_mounted_drives,
+    ensure_storage_room,
+    get_storage_root,
+)
 from .extensions import (  # noqa: E402
     CORE_API_VERSION,
     approve_extension_for_core,
@@ -145,6 +152,7 @@ from .orchestrator import (  # noqa: E402
 try:
     from .kameleon_tools import (  # noqa: E402
         fetch_kameleon_doctor,
+        fetch_kameleon_kde_context,
         fetch_kameleon_profiles,
         format_kameleon_live_state,
         install_kameleon_store_addon,
@@ -156,7 +164,8 @@ try:
     _HAS_KAMELEON_TOOLS = True
 except ImportError:
     _HAS_KAMELEON_TOOLS = False
-    fetch_kameleon_doctor = fetch_kameleon_profiles = format_kameleon_live_state = None
+    fetch_kameleon_doctor = fetch_kameleon_kde_context = fetch_kameleon_profiles = None
+    format_kameleon_live_state = None
     install_kameleon_store_addon = launch_kameleon_gui = load_kameleon_profile = None
     rollback_kameleon_latest = save_kameleon_profile = None
 try:
@@ -481,6 +490,8 @@ def run_companion_app(
         "tts_req_seq": 0,
         "app_states": {},
         "snapshots": {},
+        "firefox_instances": {},
+        "firefox_target_instance": "auto",
         "pending_media": [],
         "clipboard_seq": 0,
         "history": [],
@@ -939,8 +950,9 @@ def run_companion_app(
     cachy_disk_btn = Gtk.Button(label="Disk & RAM")
     cachy_upd_btn = Gtk.Button(label="Updates")
     cachy_svc_btn = Gtk.Button(label="Services")
+    cachy_crawl_btn = Gtk.Button(label="Crawl System Map")
     cachy_priv_btn = Gtk.Button(label="Privacy Blocklist...")
-    for _cb in (cachy_sys_btn, cachy_disk_btn, cachy_upd_btn, cachy_svc_btn, cachy_priv_btn):
+    for _cb in (cachy_sys_btn, cachy_disk_btn, cachy_upd_btn, cachy_svc_btn, cachy_crawl_btn, cachy_priv_btn):
         cachyos_bar.pack_start(_cb, False, False, 0)
     root.pack_start(cachyos_bar, False, False, 0)
 
@@ -1423,6 +1435,69 @@ def run_companion_app(
         tab_global.pack_start(_sm_lbl, False, False, 0)
     tab_global.pack_start(_make_section("Provider & Models", g_models_grid), False, False, 0)
     tab_global.pack_start(_make_section("Routing, Behavior & Theme", g_beh_grid), False, False, 0)
+
+    # Storage Room & opt-in full-access section (auto-discovers mounted drives; zero hardcoded paths)
+    storage_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+    storage_dir_entry = Gtk.Entry()
+    storage_dir_entry.set_placeholder_text(str(Path.home() / "Downloads" / "Figures_Storage"))
+    storage_dir_entry.set_text(str(cfg.get("companion_storage_room_dir") or ""))
+    storage_dir_entry.set_hexpand(True)
+    storage_drive_combo = _compact_combo(Gtk.ComboBoxText())
+    storage_drive_combo.append("", "Pick mounted drive...")
+    try:
+        for _drv in discover_mounted_drives():
+            _tag = f"{_drv['mount']} ({_drv['total_gb']:.0f} GB · {_drv['avail_gb']:.0f} GB free)"
+            if not _drv["writable"]:
+                _tag += " [ro]"
+            storage_drive_combo.append(_drv["suggested_storage_dir"], _tag)
+    except Exception:
+        pass
+    storage_drive_combo.set_active(0)
+
+    def _on_storage_drive_picked(cmb):
+        picked = cmb.get_active_id() or ""
+        if picked:
+            storage_dir_entry.set_text(picked)
+
+    storage_drive_combo.connect("changed", _on_storage_drive_picked)
+    storage_browse_btn = Gtk.Button(label="Browse...")
+
+    def _on_storage_browse(_b):
+        fc = Gtk.FileChooserDialog(
+            title="Select Companion Storage Room Folder",
+            parent=settings_win,
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        fc.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Select", Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK and fc.get_filename():
+            storage_dir_entry.set_text(fc.get_filename())
+        fc.destroy()
+
+    storage_browse_btn.connect("clicked", _on_storage_browse)
+    storage_open_btn = Gtk.Button(label="Open Storage")
+
+    def _on_storage_open(_b):
+        cur_p = ensure_storage_room(config={"companion_storage_room_dir": storage_dir_entry.get_text().strip()})["root"]
+        try:
+            subprocess.Popen(["xdg-open", str(cur_p)])
+        except Exception as exc:
+            settings_status_lbl.set_text(f"Could not open storage dir: {exc}")
+
+    storage_open_btn.connect("clicked", _on_storage_open)
+    full_access_check = Gtk.CheckButton(label="Full Filesystem Access Mode (opt-in; secrets/keys still blocked)")
+    full_access_check.set_active(bool(cfg.get("companion_full_access_mode", False)))
+    full_access_check.set_tooltip_text(
+        "Allows tool-enabled companions to inspect/save outside the Figures repo & Storage Room. "
+        "Always blocks ~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, config.json, /etc/shadow, and Firefox logins/cookies."
+    )
+    storage_grid.attach(Gtk.Label(label="Storage Room Dir:", xalign=1.0), 0, 0, 1, 1)
+    storage_grid.attach(storage_dir_entry, 1, 0, 1, 1)
+    storage_grid.attach(storage_browse_btn, 2, 0, 1, 1)
+    storage_grid.attach(Gtk.Label(label="Mounted Drives:", xalign=1.0), 0, 1, 1, 1)
+    storage_grid.attach(storage_drive_combo, 1, 1, 1, 1)
+    storage_grid.attach(storage_open_btn, 2, 1, 1, 1)
+    storage_grid.attach(full_access_check, 1, 2, 2, 1)
+    tab_global.pack_start(_make_section("Storage Room & File Access", storage_grid), False, False, 0)
     settings_nb.append_page(tab_global, Gtk.Label(label="Global Core"))
 
     # Reusable widgets for Active Companion sub-tabs
@@ -2839,7 +2914,7 @@ def run_companion_app(
         else:
             cachyos_bar.hide()
 
-        if is_canvas:
+        if is_canvas or clean_app == "firefox":
             _show_widget_tree(attach_snap_check)
             _show_widget_tree(clear_snap_btn)
         else:
@@ -2988,11 +3063,12 @@ def run_companion_app(
         has_snap = bool(snap)
         attach_snap_check.set_sensitive(has_snap)
         clear_snap_btn.set_sensitive(has_snap)
+        kind_lbl = "Tab Screenshot" if state["app_id"] == "firefox" else "Canvas Snapshot"
         if has_snap:
-            attach_snap_check.set_label("Attach Canvas Snapshot (ready)")
+            attach_snap_check.set_label(f"Attach {kind_lbl} (ready)")
         else:
             attach_snap_check.set_active(False)
-            attach_snap_check.set_label("Attach Canvas Snapshot (none)")
+            attach_snap_check.set_label(f"Attach {kind_lbl} (none)")
 
     def _refresh_history_view():
         lines = action_history.recent(15)
@@ -3024,6 +3100,8 @@ def run_companion_app(
         cfg["companion_max_tool_steps"] = int(max_steps_spin.get_value())
         cfg["companion_auto_continue_turns"] = int(auto_cont_spin.get_value())
         cfg["companion_use_thread_embeddings"] = thread_emb_check.get_active()
+        cfg["companion_storage_room_dir"] = storage_dir_entry.get_text().strip()
+        cfg["companion_full_access_mode"] = bool(full_access_check.get_active())
         cfg["companion_orchestrator_model"] = orch_model_entry.get_text().strip() or "gemini-4-neon"
         cfg["openai_compat_base_url"] = base_url_entry.get_text().strip() or "http://127.0.0.1:11434/v1"
         cfg.setdefault("api_keys", {})
@@ -4203,6 +4281,7 @@ def run_companion_app(
         summary = format_kameleon_live_state(
             profiles=state.get("kameleon_profiles"),
             doctor=state.get("kameleon_doctor"),
+            kde_context=state.get("kameleon_kde_context"),
         )
         if not summary:
             return
@@ -4218,10 +4297,17 @@ def run_companion_app(
             return
         def _worker():
             res = fetch_kameleon_profiles()
+            kctx = fetch_kameleon_kde_context() if fetch_kameleon_kde_context is not None else None
 
             def _done():
+                updated = False
                 if res.get("ok"):
                     state["kameleon_profiles"] = res
+                    updated = True
+                if isinstance(kctx, dict) and kctx.get("ok"):
+                    state["kameleon_kde_context"] = kctx
+                    updated = True
+                if updated:
                     _update_kameleon_live_state()
                 return False
 
@@ -4254,9 +4340,12 @@ def run_companion_app(
 
         def _worker():
             res = fetch_kameleon_doctor()
+            kctx = fetch_kameleon_kde_context() if fetch_kameleon_kde_context is not None else None
 
             def _done():
                 state["kameleon_doctor"] = res
+                if isinstance(kctx, dict) and kctx.get("ok"):
+                    state["kameleon_kde_context"] = kctx
                 _update_kameleon_live_state()
                 warns = int(res.get("warning_count") or 0)
                 mood = "alert" if (not res.get("ok") or warns > 0) else "happy"
@@ -4527,6 +4616,7 @@ def run_companion_app(
             live_ctx = format_kameleon_live_state(
                 profiles=state.get("kameleon_profiles"),
                 doctor=state.get("kameleon_doctor"),
+                kde_context=state.get("kameleon_kde_context"),
             )
             gen_status_lbl.set_text("Designing theme blueprint...")
 
@@ -5278,6 +5368,14 @@ def run_companion_app(
                 _switch_app(app_id, sync_combo=True)
             _apply_bridge_override_payload(app_id, payload)
             return
+        if payload.get("event") == "action_snapshot":
+            if payload.get("snapshot_b64"):
+                state["snapshots"][app_id] = payload["snapshot_b64"]
+                if app_id == state["app_id"]:
+                    _refresh_snapshot_controls()
+                    attach_snap_check.set_active(True)
+                    status_lbl.set_text(f"Captured live {app_id} screenshot (attached).")
+            return
         if payload.get("event") == "wilber_demo_applied":
             layer_name = payload.get("layer_name") or "[Wilber Demo] Layer"
             lesson_note = (payload.get("lesson_note") or "").strip()
@@ -5286,21 +5384,59 @@ def run_companion_app(
             _speak_in_bubble(lesson_note or f"Added {layer_name}!", mood="happy")
             return
         prev_state = state["app_states"].get(app_id)
-        state["app_states"][app_id] = payload
-        if payload.get("snapshot_b64"):
-            state["snapshots"][app_id] = payload["snapshot_b64"]
+        effective_payload = dict(payload)
+        if app_id == "firefox":
+            inst_id = str(payload.get("instance_id") or "default").strip()
+            inst_entry = dict(payload)
+            inst_entry["last_seen"] = time.time()
+            state["firefox_instances"][inst_id] = inst_entry
+            target_id = str(state.get("firefox_target_instance") or "auto").strip()
+            if target_id != "auto" and target_id in state["firefox_instances"]:
+                chosen = dict(state["firefox_instances"][target_id])
+            else:
+                chosen = dict(
+                    max(
+                        state["firefox_instances"].values(),
+                        key=lambda x: float(x.get("last_seen") or 0.0),
+                    )
+                )
+            chosen["instances"] = [
+                {
+                    "instance_id": k,
+                    "instance_label": v.get("instance_label") or k,
+                    "browser_edition": v.get("browser_edition") or "unknown",
+                    "tab_count": v.get("tab_count", 0),
+                    "active_title": v.get("active_title") or "",
+                }
+                for k, v in state["firefox_instances"].items()
+            ]
+            effective_payload = chosen
+        state["app_states"][app_id] = effective_payload
+        if effective_payload.get("snapshot_b64"):
+            state["snapshots"][app_id] = effective_payload["snapshot_b64"]
 
-        action_history.record_state_diff(prev_state, payload)
+        action_history.record_state_diff(prev_state, effective_payload)
         _refresh_history_view()
 
         if app_id != state["app_id"]:
             _switch_app(app_id, sync_combo=True)
 
-        _apply_bridge_override_payload(app_id, payload)
+        _apply_bridge_override_payload(app_id, effective_payload)
 
         _refresh_snapshot_controls()
-        doc_name = payload.get("image_name") or payload.get("doc_name") or "[Untitled]"
-        ipc_lbl.set_text(f"IPC 127.0.0.1:{ipc_server.bound_port} · Live {app_id}: '{doc_name}'")
+        if app_id == "firefox":
+            if effective_payload.get("visual_mode") and effective_payload.get("snapshot_b64"):
+                attach_snap_check.set_active(True)
+            ff_lbl = effective_payload.get("instance_label") or "Firefox"
+            ff_tab = (
+                effective_payload.get("active_title")
+                or effective_payload.get("active_domain")
+                or f"{effective_payload.get('tab_count', '?')} tabs"
+            )
+            ipc_lbl.set_text(f"IPC 127.0.0.1:{ipc_server.bound_port} · Live {ff_lbl}: '{ff_tab[:42]}'")
+        else:
+            doc_name = effective_payload.get("image_name") or effective_payload.get("doc_name") or "[Untitled]"
+            ipc_lbl.set_text(f"IPC 127.0.0.1:{ipc_server.bound_port} · Live {app_id}: '{doc_name}'")
 
         if payload.get("snapshot_b64"):
             try:
@@ -5396,6 +5532,17 @@ def run_companion_app(
             mood_fn=lambda r: "alert" if (r.get("system_failed") or r.get("user_failed")) else "happy",
         )
 
+    def _on_cachy_crawl(*_a):
+        def _run():
+            priv = load_room_privacy("cachyos")
+            return crawl_system_and_programs(
+                blocked_paths=priv.get("blocked_paths", []),
+                config=_sync_cfg_from_ui(),
+                save_to_storage=True,
+            )
+
+        _run_cachyos_action("System Map Crawl", _run, mood_fn=lambda _r: "happy")
+
     def _on_cachy_privacy_dialog(*_a):
         priv = load_room_privacy("cachyos")
         dlg = Gtk.Dialog(
@@ -5479,6 +5626,7 @@ def run_companion_app(
     cachy_disk_btn.connect("clicked", _on_cachy_disk)
     cachy_upd_btn.connect("clicked", _on_cachy_updates)
     cachy_svc_btn.connect("clicked", _on_cachy_services)
+    cachy_crawl_btn.connect("clicked", _on_cachy_crawl)
     cachy_priv_btn.connect("clicked", _on_cachy_privacy_dialog)
 
     gimp_send_demo_btn.connect("clicked", _on_queue_gimp_demo)
@@ -7128,6 +7276,59 @@ def run_companion_app(
                 pack_xpi_btn.connect("clicked", _do_pack_xpi)
                 ff_row.pack_start(pack_xpi_btn, False, False, 0)
             area.pack_start(ff_row, False, False, 0)
+
+            inst_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            inst_row.pack_start(Gtk.Label(label="Target Firefox Instance:", xalign=1.0), False, False, 0)
+            inst_combo = Gtk.ComboBoxText()
+            inst_combo.append("auto", "Auto (most recent)")
+            for iid, idata in (state.get("firefox_instances") or {}).items():
+                ilbl = idata.get("instance_label") or iid
+                itabs = idata.get("tab_count", "?")
+                inst_combo.append(iid, f"{ilbl} ({itabs} tabs)")
+            cur_target = str(state.get("firefox_target_instance") or "auto")
+            inst_combo.set_active_id(cur_target)
+            if inst_combo.get_active_id() is None:
+                inst_combo.set_active_id("auto")
+
+            def _on_inst_changed(cmb):
+                picked_i = cmb.get_active_id() or "auto"
+                state["firefox_target_instance"] = picked_i
+                if picked_i != "auto" and picked_i in (state.get("firefox_instances") or {}):
+                    chosen_i = dict(state["firefox_instances"][picked_i])
+                    chosen_i["instances"] = [
+                        {
+                            "instance_id": k,
+                            "instance_label": v.get("instance_label") or k,
+                            "browser_edition": v.get("browser_edition") or "unknown",
+                            "tab_count": v.get("tab_count", 0),
+                        }
+                        for k, v in state["firefox_instances"].items()
+                    ]
+                    state["app_states"]["firefox"] = chosen_i
+                    if chosen_i.get("snapshot_b64"):
+                        state["snapshots"]["firefox"] = chosen_i["snapshot_b64"]
+                        _refresh_snapshot_controls()
+                feedback_lbl.set_text(f"Target Firefox instance -> {picked_i}")
+
+            inst_combo.connect("changed", _on_inst_changed)
+            inst_row.pack_start(inst_combo, True, True, 0)
+
+            cap_shot_btn = Gtk.Button(label="Capture Tab Screenshot")
+
+            def _do_cap_shot(_b):
+                tgt = state.get("firefox_target_instance") or "auto"
+                ipc_server.queue_bridge_action(
+                    "firefox",
+                    "capture_screenshot",
+                    instance_id="" if tgt == "auto" else tgt,
+                )
+                feedback_lbl.set_text(
+                    "Queued capture_screenshot (requires 'Allow safe actions' enabled in Kit Bridge popup)."
+                )
+
+            cap_shot_btn.connect("clicked", _do_cap_shot)
+            inst_row.pack_start(cap_shot_btn, False, False, 0)
+            area.pack_start(inst_row, False, False, 0)
 
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         inst_btn = Gtk.Button(label="Auto-Install Bridge")

@@ -353,6 +353,8 @@ def _gemini_generate_content(
     }
 
 
+
+
 def chat_complete(
     provider,
     api_key,
@@ -1089,6 +1091,7 @@ def gemini_agent_turn(
                 }
 
             resp_parts = []
+            extra_image_parts = []
             for fc in fn_calls:
                 if cancel_event is not None and cancel_event.is_set():
                     return {
@@ -1108,14 +1111,21 @@ def gemini_agent_turn(
                 res = tool_executor(fn_name, fn_args)
                 if not isinstance(res, dict):
                     res = {"ok": True, "result": res}
+                clean_res = dict(res)
+                attach_b64 = clean_res.pop("_attach_image_b64", None)
+                attach_mime = clean_res.pop("_attach_image_mime", "image/jpeg") or "image/jpeg"
+                if attach_b64:
+                    extra_image_parts.append(
+                        {"inlineData": {"mimeType": str(attach_mime), "data": str(attach_b64)}}
+                    )
                 ev = {
                     "name": fn_name,
                     "args": fn_args,
-                    "ok": bool(res.get("ok", False)),
+                    "ok": bool(clean_res.get("ok", False)),
                     "step": len(tool_calls_log) + 1,
                 }
                 if fn_name == "call_companion":
-                    ev["result"] = res
+                    ev["result"] = clean_res
                 tool_calls_log.append(ev)
                 if callable(on_tool_event):
                     try:
@@ -1126,10 +1136,12 @@ def gemini_agent_turn(
                     {
                         "functionResponse": {
                             "name": fn_name,
-                            "response": {"result": res},
+                            "response": {"result": clean_res},
                         }
                     }
                 )
+            if extra_image_parts:
+                resp_parts.extend(extra_image_parts)
             contents.append({"role": "user", "parts": resp_parts})
         if seg_finished:
             break
@@ -1172,4 +1184,286 @@ def gemini_agent_turn(
         "latency_ms": int((time.monotonic() - start) * 1000),
         "model": model,
         "provider": "gemini",
+    }
+
+
+def _lowercase_json_schema(node):
+    """Recursively convert Gemini uppercase JSON schema types to standard OpenAI lowercase types."""
+    if isinstance(node, list):
+        return [_lowercase_json_schema(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for k, v in node.items():
+        if k == "type" and isinstance(v, str):
+            out[k] = v.lower()
+        else:
+            out[k] = _lowercase_json_schema(v)
+    return out
+
+
+def _gemini_decls_to_openai_tools(tool_declarations):
+    """Convert Gemini functionDeclarations list into OpenAI/DeepSeek ``tools`` schema."""
+    tools = []
+    for decl in tool_declarations or ():
+        if not isinstance(decl, dict) or not decl.get("name"):
+            continue
+        params = _lowercase_json_schema(decl.get("parameters") or {"type": "object", "properties": {}})
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": str(decl["name"]),
+                    "description": str(decl.get("description") or ""),
+                    "parameters": params,
+                },
+            }
+        )
+    return tools
+
+
+def openai_compatible_agent_turn(
+    provider,
+    api_key,
+    model,
+    system_prompt,
+    user_prompt,
+    tool_declarations,
+    tool_executor,
+    temperature=0.25,
+    max_tokens=8192,
+    timeout=90,
+    max_steps=10,
+    on_tool_event=None,
+    thinking_level=None,
+    auto_continue_segments=0,
+    media_items=None,
+    cancel_event=None,
+    base_url="https://api.deepseek.com/v1",
+):
+    """Run a multi-step OpenAI/DeepSeek native function-calling loop with optional vision & mid-turn screenshots."""
+    if provider == "deepseek":
+        if not api_key:
+            raise ProviderError("Missing API key for provider 'deepseek'")
+        endpoint_url = "https://api.deepseek.com/v1/chat/completions"
+    else:
+        endpoint_url = f"{str(base_url or '').rstrip('/')}/chat/completions"
+    if not model:
+        raise ProviderError("Model ID cannot be empty")
+
+    vision_ok = "v4-pro" not in str(model).lower()
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+
+    if media_items and vision_ok:
+        first_blocks = []
+        for item in media_items:
+            if not isinstance(item, dict):
+                continue
+            b64_data = item.get("data") or ""
+            mime_t = item.get("mime_type") or "image/png"
+            if b64_data and str(mime_t).lower().startswith("image/"):
+                first_blocks.append(
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_t};base64,{b64_data}"}}
+                )
+        first_blocks.append({"type": "text", "text": user_prompt})
+        messages.append({"role": "user", "content": first_blocks})
+    else:
+        messages.append({"role": "user", "content": user_prompt})
+
+    openai_tools = _gemini_decls_to_openai_tools(tool_declarations)
+    tool_calls_log = []
+    thought_chunks = []
+    usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    start = time.monotonic()
+
+    def _accum_usage(resp_data):
+        meta = (resp_data or {}).get("usage") if isinstance(resp_data, dict) else None
+        if not isinstance(meta, dict):
+            return
+        for key in usage_totals:
+            val = meta.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                usage_totals[key] += val
+
+    def _post(allow_tools=True, override_thinking=None):
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if allow_tools and openai_tools:
+            payload["tools"] = openai_tools
+            payload["tool_choice"] = "auto"
+        if provider == "deepseek":
+            eff_think = thinking_level if override_thinking is None else override_thinking
+            payload.update(normalize_deepseek_thinking_payload(eff_think))
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        return _http_json(endpoint_url, method="POST", payload=payload, headers=headers, timeout=timeout)
+
+    def _cancelled_res():
+        return {
+            "text": "(Turn cancelled by user.)",
+            "thinking": "\n\n".join(thought_chunks).strip(),
+            "tool_calls": tool_calls_log,
+            "tool_summary": _summarize_tool_calls(tool_calls_log),
+            "hit_step_limit": False,
+            "cancelled": True,
+            "usage": {k: v for k, v in usage_totals.items() if v},
+            "latency_ms": int((time.monotonic() - start) * 1000),
+            "model": model,
+            "provider": provider,
+        }
+
+    segments = 1 + max(0, min(3, int(auto_continue_segments or 0)))
+    steps_per_seg = max(1, int(max_steps))
+    hit_step_limit = True
+
+    for seg in range(segments):
+        if seg > 0:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Continue directly from your current progress—do NOT re-read files already in this conversation. "
+                        "Finish your tool calls and give your final concise JSON reply."
+                    ),
+                }
+            )
+        seg_finished = False
+        for _step in range(steps_per_seg):
+            if cancel_event is not None and cancel_event.is_set():
+                return _cancelled_res()
+            data = _post(allow_tools=True)
+            if cancel_event is not None and cancel_event.is_set():
+                return _cancelled_res()
+            _accum_usage(data)
+            choices = data.get("choices") or []
+            if not choices:
+                raise ProviderError(f"{provider} agent loop returned no choices")
+            msg = choices[0].get("message") or {}
+            raw_content = msg.get("content") or ""
+            if isinstance(raw_content, list):
+                raw_content = "\n".join(p.get("text", "") for p in raw_content if isinstance(p, dict))
+            reasoning = (msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
+            if reasoning:
+                thought_chunks.append(reasoning)
+            fn_calls = list(msg.get("tool_calls") or [])
+
+            if not fn_calls:
+                clean_text, inline_thought = strip_thinking(raw_content)
+                if inline_thought:
+                    thought_chunks.append(inline_thought)
+                hit_step_limit = False
+                seg_finished = True
+                return {
+                    "text": clean_text,
+                    "thinking": "\n\n".join(thought_chunks).strip(),
+                    "tool_calls": tool_calls_log,
+                    "tool_summary": _summarize_tool_calls(tool_calls_log),
+                    "hit_step_limit": False,
+                    "usage": {k: v for k, v in usage_totals.items() if v},
+                    "latency_ms": int((time.monotonic() - start) * 1000),
+                    "model": model,
+                    "provider": provider,
+                }
+
+            assistant_msg = {"role": "assistant", "content": raw_content or "", "tool_calls": fn_calls}
+            if msg.get("reasoning_content"):
+                assistant_msg["reasoning_content"] = msg["reasoning_content"]
+            messages.append(assistant_msg)
+
+            extra_image_blocks = []
+            for tc in fn_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return _cancelled_res()
+                tc_id = str(tc.get("id") or f"call_{len(tool_calls_log) + 1}")
+                fn_obj = tc.get("function") or {}
+                fn_name = str(fn_obj.get("name") or "")
+                raw_args = fn_obj.get("arguments")
+                if isinstance(raw_args, dict):
+                    fn_args = raw_args
+                elif isinstance(raw_args, str) and raw_args.strip():
+                    try:
+                        parsed_a = json.loads(raw_args)
+                        fn_args = parsed_a if isinstance(parsed_a, dict) else {}
+                    except json.JSONDecodeError:
+                        fn_args = {}
+                else:
+                    fn_args = {}
+
+                res = tool_executor(fn_name, fn_args)
+                if not isinstance(res, dict):
+                    res = {"ok": True, "result": res}
+                clean_res = dict(res)
+                attach_b64 = clean_res.pop("_attach_image_b64", None)
+                attach_mime = clean_res.pop("_attach_image_mime", "image/jpeg") or "image/jpeg"
+                if attach_b64 and vision_ok:
+                    extra_image_blocks.append(
+                        {"type": "image_url", "image_url": {"url": f"data:{attach_mime};base64,{attach_b64}"}}
+                    )
+                ev = {
+                    "name": fn_name,
+                    "args": fn_args,
+                    "ok": bool(clean_res.get("ok", False)),
+                    "step": len(tool_calls_log) + 1,
+                }
+                if fn_name == "call_companion":
+                    ev["result"] = clean_res
+                tool_calls_log.append(ev)
+                if callable(on_tool_event):
+                    try:
+                        on_tool_event(ev)
+                    except Exception:
+                        pass
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc_id,
+                        "content": json.dumps(clean_res, ensure_ascii=False),
+                    }
+                )
+            if extra_image_blocks:
+                extra_image_blocks.append(
+                    {"type": "text", "text": "Here is the live screenshot returned by the browser tool above."}
+                )
+                messages.append({"role": "user", "content": extra_image_blocks})
+        if seg_finished:
+            break
+
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                "Stop calling tools now and output your concise final JSON response summarizing "
+                "what you inspected, changed, and verified, plus what remains."
+            ),
+        }
+    )
+    data = _post(allow_tools=False, override_thinking="low")
+    _accum_usage(data)
+    choices = data.get("choices") or []
+    msg = (choices[0].get("message") or {}) if choices else {}
+    raw_content = msg.get("content") or ""
+    clean_text, inline_thought = strip_thinking(raw_content)
+    if inline_thought:
+        thought_chunks.append(inline_thought)
+    tool_summary = _summarize_tool_calls(tool_calls_log)
+    if not clean_text.strip():
+        clean_text = (
+            f"Reached the tool step limit after {len(tool_calls_log)} tool calls ({tool_summary}). "
+            "Send 'continue' to keep going or raise Max Tool Steps in Settings."
+        )
+    return {
+        "text": clean_text,
+        "thinking": "\n\n".join(thought_chunks).strip(),
+        "tool_calls": tool_calls_log,
+        "tool_summary": tool_summary,
+        "hit_step_limit": hit_step_limit,
+        "usage": {k: v for k, v in usage_totals.items() if v},
+        "latency_ms": int((time.monotonic() - start) * 1000),
+        "model": model,
+        "provider": provider,
     }

@@ -89,7 +89,8 @@ class TestAgentToolsAndSecurity(unittest.TestCase):
 
             # CachyOS-tan is strictly read-only
             c_names = {t["name"] for t in get_gemini_tool_declarations("cachyos")}
-            self.assertEqual(c_names, {"list_files", "read_file", "run_shell"})
+            self.assertTrue({"list_files", "read_file", "run_shell", "storage_room_tool"}.issubset(c_names))
+            self.assertTrue(c_names.isdisjoint({"edit_file", "write_file", "git_checkpoint", "search_code"}))
             self.assertFalse(execute_agent_tool("edit_file", {"path": "safe.py", "target": "1", "replacement": "2"}, "cachyos", repo_root=root, rooms_dir=rooms)["ok"])
             self.assertFalse(execute_agent_tool("run_shell", {"command": "ls; whoami"}, "cachyos", repo_root=root, rooms_dir=rooms)["ok"])
             self.assertFalse(execute_agent_tool("run_shell", {"command": "pacman -Syu"}, "cachyos", repo_root=root, rooms_dir=rooms)["ok"])

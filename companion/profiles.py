@@ -459,7 +459,7 @@ APP_PROFILES = {
         "builtin_docs": [
             {
                 "title": "Kameleon CLI & Safe Theme Switching",
-                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', and 'kameleon --json doctor-report'.",
+                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', 'kameleon --json doctor-report', 'kameleon --json kde-context --query \"...\"', and 'kameleon --json apply-icons <theme_id>'.",
             },
             {
                 "title": "Kvantum, Blur & Contrast Readability",
@@ -490,7 +490,7 @@ APP_PROFILES = {
         "builtin_docs": [
             {
                 "title": "Kameleon CLI & Safe Theme Switching",
-                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', and 'kameleon --json doctor-report'.",
+                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', 'kameleon --json doctor-report', 'kameleon --json kde-context --query \"...\"', and 'kameleon --json apply-icons <theme_id>'.",
             },
             {
                 "title": "Kvantum, Blur & Contrast Readability",
@@ -521,7 +521,7 @@ APP_PROFILES = {
         "builtin_docs": [
             {
                 "title": "Kameleon CLI & Safe Theme Switching",
-                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', and 'kameleon --json doctor-report'.",
+                "text": "Kameleon manages Plasma 6 themes safely with automatic pre-apply backups. Key CLI commands: 'kameleon --json list', 'kameleon --json save <name>', 'kameleon --json load <slug> [--dry-run]', 'kameleon --json rollback', 'kameleon --json doctor-report', 'kameleon --json kde-context --query \"...\"', and 'kameleon --json apply-icons <theme_id>'.",
             },
             {
                 "title": "Kvantum, Blur & Contrast Readability",

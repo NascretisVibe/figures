@@ -22,37 +22,87 @@ class CompanionIPCServer:
         self._pending_demo = None
         self._actions_lock = threading.Lock()
         self._pending_actions = {}
+        self._action_seq = 0
+        self._results_cond = threading.Condition()
+        self._action_results = {}
 
-    def queue_bridge_action(self, app_id, action, params=None):
-        """Queue a generic bidirectional bridge action for ``app_id`` to poll."""
+    def queue_bridge_action(self, app_id, action, params=None, instance_id="", action_id=""):
+        """Queue a generic bidirectional bridge action for ``app_id`` (optionally targeting ``instance_id``)."""
         clean_app = str(app_id or "").strip().lower()
         clean_action = str(action or "").strip()
         if not clean_app or not clean_action:
             return None
-        entry = {
-            "app": clean_app,
-            "action": clean_action,
-            "params": dict(params) if isinstance(params, dict) else {},
-            "queued_at": time.time(),
-        }
         with self._actions_lock:
+            self._action_seq += 1
+            aid = str(action_id or "").strip() or f"act_{int(time.time() * 1000)}_{self._action_seq}"
+            entry = {
+                "action_id": aid,
+                "target_instance": str(instance_id or "").strip(),
+                "app": clean_app,
+                "action": clean_action,
+                "params": dict(params) if isinstance(params, dict) else {},
+                "queued_at": time.time(),
+            }
             bucket = self._pending_actions.setdefault(clean_app, [])
             bucket.append(entry)
-            if len(bucket) > 25:
-                del bucket[:-25]
+            if len(bucket) > 40:
+                del bucket[:-40]
         return dict(entry)
 
-    def pop_bridge_actions(self, app_id, consume=True):
-        """Return (and optionally clear) queued bridge actions for ``app_id``."""
+    def pop_bridge_actions(self, app_id, consume=True, instance_id=""):
+        """Return (and optionally clear) queued bridge actions for ``app_id`` matching ``instance_id``."""
         clean_app = str(app_id or "").strip().lower()
         if not clean_app:
             return []
+        req_inst = str(instance_id or "").strip()
         with self._actions_lock:
             bucket = self._pending_actions.get(clean_app) or []
-            items = [dict(x) for x in bucket]
+            matched = []
+            remaining = []
+            for item in bucket:
+                target = str(item.get("target_instance") or "").strip()
+                if (not req_inst) or (not target) or (target == req_inst):
+                    matched.append(dict(item))
+                else:
+                    remaining.append(item)
             if consume:
-                self._pending_actions.pop(clean_app, None)
-        return items
+                if remaining:
+                    self._pending_actions[clean_app] = remaining
+                else:
+                    self._pending_actions.pop(clean_app, None)
+        return matched
+
+    def record_action_result(self, action_id, payload):
+        """Record the completion payload for a queued bridge action and wake any waiter."""
+        aid = str(action_id or "").strip()
+        if not aid:
+            return None
+        entry = dict(payload) if isinstance(payload, dict) else {"result": payload}
+        entry["action_id"] = aid
+        entry.setdefault("completed_at", time.time())
+        with self._results_cond:
+            self._action_results[aid] = entry
+            if len(self._action_results) > 60:
+                oldest = list(self._action_results.keys())[:-60]
+                for old_k in oldest:
+                    self._action_results.pop(old_k, None)
+            self._results_cond.notify_all()
+        return dict(entry)
+
+    def wait_for_action_result(self, action_id, timeout_s=8.0):
+        """Wait up to ``timeout_s`` seconds for ``action_id`` result and return it (or None)."""
+        aid = str(action_id or "").strip()
+        if not aid:
+            return None
+        wait_cap = max(0.0, min(12.0, float(timeout_s or 0.0)))
+        deadline = time.monotonic() + wait_cap
+        with self._results_cond:
+            while aid not in self._action_results:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return None
+                self._results_cond.wait(timeout=rem)
+            return dict(self._action_results[aid])
 
     def queue_demo(self, demo_id, note=""):
         """Queue a local GIMP Wilber sandbox demo recipe for GIMP to pull."""
@@ -137,6 +187,7 @@ class CompanionIPCServer:
                     if not clean_app:
                         self._send_json(400, {"ok": False, "error": "missing app"})
                         return
+                    inst_id = (qs.get("instance_id", [""])[0] or "").strip()
                     consume_flag = (qs.get("consume", ["1"])[0] or "1").strip().lower() not in (
                         "0",
                         "false",
@@ -147,15 +198,37 @@ class CompanionIPCServer:
                         {
                             "ok": True,
                             "app": clean_app,
-                            "actions": parent.pop_bridge_actions(clean_app, consume=consume_flag),
+                            "instance_id": inst_id,
+                            "actions": parent.pop_bridge_actions(
+                                clean_app, consume=consume_flag, instance_id=inst_id
+                            ),
                         },
                     )
+                elif parsed.path == "/action-result":
+                    qs = parse_qs(parsed.query)
+                    aid = (qs.get("action_id", [""])[0] or "").strip()
+                    if not aid:
+                        self._send_json(400, {"ok": False, "error": "missing action_id"})
+                        return
+                    try:
+                        wait_s = float(qs.get("wait_s", ["0"])[0] or 0.0)
+                    except ValueError:
+                        wait_s = 0.0
+                    res = parent.wait_for_action_result(aid, timeout_s=wait_s)
+                    self._send_json(200, {"ok": True, "found": res is not None, "result": res})
                 else:
                     self._send_json(404, {"ok": False, "error": "not found"})
 
             def do_POST(self):  # noqa: N802
                 parsed = urlparse(self.path)
-                if parsed.path not in ("/state", "/event", "/queue-demo", "/queue-action", "/override"):
+                if parsed.path not in (
+                    "/state",
+                    "/event",
+                    "/queue-demo",
+                    "/queue-action",
+                    "/action-result",
+                    "/override",
+                ):
                     self._send_json(404, {"ok": False, "error": "not found"})
                     return
                 try:
@@ -184,15 +257,32 @@ class CompanionIPCServer:
                     target_app = payload.get("app") or payload.get("app_id") or ""
                     action_name = payload.get("action") or ""
                     params = payload.get("params")
+                    target_inst = payload.get("instance_id") or payload.get("target_instance") or ""
+                    act_id = payload.get("action_id") or ""
                     queued = parent.queue_bridge_action(
                         target_app,
                         action_name,
                         params=params if isinstance(params, dict) else {},
+                        instance_id=target_inst,
+                        action_id=act_id,
                     )
                     if queued is None:
                         self._send_json(400, {"ok": False, "error": "missing app or action"})
                         return
                     self._send_json(200, {"ok": True, "queued": queued})
+                    return
+
+                if parsed.path == "/action-result":
+                    aid = payload.get("action_id") or ""
+                    recorded = parent.record_action_result(aid, payload)
+                    if recorded is None:
+                        self._send_json(400, {"ok": False, "error": "missing action_id"})
+                        return
+                    if payload.get("snapshot_b64") and parent.on_event is not None:
+                        ev_payload = dict(payload)
+                        ev_payload.setdefault("event", "action_snapshot")
+                        parent.on_event(ev_payload)
+                    self._send_json(200, {"ok": True, "recorded": recorded})
                     return
 
                 if parsed.path == "/override" and "event" not in payload:

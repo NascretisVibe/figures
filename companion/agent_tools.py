@@ -10,12 +10,29 @@ import subprocess
 from typing import Any, Dict, List, Optional
 
 from .rooms import DEFAULT_ROOMS_DIR, get_room_dir, load_room_privacy, sanitize_room_id
+from .storage_room import (
+    discover_mounted_drives,
+    ensure_storage_room,
+    get_storage_root,
+    is_full_access_enabled,
+    read_system_map_markdown,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".pytest_cache", "node_modules", ".venv"})
-_FORBIDDEN_NAMES = frozenset({"config.json", ".env", "id_rsa", "id_ed25519"})
-_FORBIDDEN_HOME_PARTS = (".ssh", ".secrets", ".gnupg")
+_FORBIDDEN_NAMES = frozenset(
+    {
+        "config.json",
+        ".env",
+        "id_rsa",
+        "id_ed25519",
+        "logins.json",
+        "key4.db",
+        "cookies.sqlite",
+    }
+)
+_FORBIDDEN_HOME_PARTS = (".ssh", ".secrets", ".gnupg", ".aws", ".netrc")
 
 _READONLY_CMD_HEADS = frozenset(
     {
@@ -87,16 +104,28 @@ def _is_forbidden_path(target: Path, privacy: Optional[Dict[str, Any]] = None) -
     return None
 
 
+def _safe_load_config() -> Dict[str, Any]:
+    try:
+        from ai_lab.config import load_config
+
+        return load_config()
+    except Exception:
+        return {}
+
+
 def _resolve_safe_path(
     raw_path: str,
     app_id: str,
     repo_root: Optional[Path] = None,
     rooms_dir: Optional[Path] = None,
     write: bool = False,
+    config: Optional[Dict[str, Any]] = None,
 ) -> tuple[Optional[Path], Optional[str]]:
     clean_app = sanitize_room_id(app_id)
     r_root = Path(repo_root).resolve() if repo_root is not None else REPO_ROOT.resolve()
     rm_root = Path(rooms_dir).resolve() if rooms_dir is not None else DEFAULT_ROOMS_DIR.resolve()
+    cfg = config if isinstance(config, dict) else _safe_load_config()
+    st_root = get_storage_root(config=cfg).resolve()
     if not str(raw_path or "").strip():
         raw_path = "."
     cand = Path(str(raw_path)).expanduser()
@@ -113,10 +142,18 @@ def _resolve_safe_path(
     if forb:
         return None, forb
 
+    full_access = is_full_access_enabled(config=cfg, room_privacy=priv)
+
     if clean_app == "cachyos":
         if write:
             return None, "cachyos has read-only diagnostic tool access (no file writes)."
-        if _is_under(target, r_root) or _is_under(target, rm_root) or str(target).startswith("/proc/"):
+        if (
+            full_access
+            or _is_under(target, r_root)
+            or _is_under(target, rm_root)
+            or _is_under(target, st_root)
+            or str(target).startswith("/proc/")
+        ):
             return target, None
         for allowed in priv.get("allowed_paths") or ():
             a_s = str(allowed or "").strip()
@@ -124,9 +161,9 @@ def _resolve_safe_path(
                 return target, None
         return None, f"Path outside allowed read-only roots: {target}"
 
-    if _is_under(target, r_root) or _is_under(target, rm_root):
+    if full_access or _is_under(target, r_root) or _is_under(target, rm_root) or _is_under(target, st_root):
         return target, None
-    return None, f"Path outside allowed roots ({r_root}, {rm_root}): {target}"
+    return None, f"Path outside allowed roots ({r_root}, {rm_root}, {st_root}): {target}"
 
 
 def _check_shell_command(command: str, app_id: str) -> Optional[str]:
@@ -215,8 +252,50 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 "required": ["command"],
             },
         },
+        {
+            "name": "storage_room_tool",
+            "description": (
+                "Inspect the shared Companion Storage Room (big drive root, companion download folder, "
+                "mounted drives, full_access status) and read CachyOS-tan's cached system_map.md."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "'info' (default), 'list_downloads', or 'read_system_map'.",
+                    },
+                    "query": {"type": "STRING", "description": "Optional filter keyword for read_system_map."},
+                },
+            },
+        },
     ]
     if clean_app == "cachyos":
+        try:
+            from . import cachyos_tools as _c_check  # noqa: F401
+
+            read_tools.append(
+                {
+                    "name": "cachyos_system_map",
+                    "description": (
+                        "Read-only system & programs crawler for CachyOS-tan: crawl drives, desktop apps, "
+                        "CLI tools, flatpaks, and top-level folders (honoring privacy blocklist) and save "
+                        "system_map.json / system_map.md into the Storage Room."
+                    ),
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "action": {
+                                "type": "STRING",
+                                "description": "'crawl', 'read' (default), or 'drives'.",
+                            },
+                            "query": {"type": "STRING", "description": "Optional filter keyword for 'read'."},
+                        },
+                    },
+                }
+            )
+        except ImportError:
+            pass
         return read_tools
 
     write_tools = [
@@ -400,8 +479,10 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                     "name": "firefox_kit_tool",
                     "description": (
                         "Kit's privacy-gated Firefox & web toolkit: inspect profile/extensions/active theme, "
-                        "search history (honors kit_privacy_mode), read public web pages, probe/download media via yt-dlp, "
-                        "set up JDownloader .crawljob files, build Firefox theme .xpi packages, or queue allowlisted browser actions."
+                        "search history (honors kit_privacy_mode), read public web pages, strip website assets "
+                        "to Kit's Storage Room downloads folder, probe/download media via yt-dlp, set up JDownloader "
+                        ".crawljob files, build Firefox theme .xpi packages, capture live tab screenshots, extract "
+                        "live page assets, or run allowlisted browser/UI actions (optionally targeting Regular vs Dev Edition)."
                     ),
                     "parameters": {
                         "type": "OBJECT",
@@ -409,20 +490,32 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                             "action": {
                                 "type": "STRING",
                                 "description": (
-                                    "One of: profile_info, history_search, fetch_page, probe_media, "
-                                    "download_media, jdownloader, create_theme, queue_browser_action."
+                                    "One of: profile_info, history_search, fetch_page, strip_assets, "
+                                    "probe_media, download_media, jdownloader, create_theme, "
+                                    "capture_screenshot, extract_page_assets, browser_ui_action, queue_browser_action."
                                 ),
                             },
                             "query": {"type": "STRING", "description": "Search query for history_search."},
-                            "url": {"type": "STRING", "description": "Target HTTP/HTTPS URL for fetch_page/probe_media/download_media."},
+                            "url": {"type": "STRING", "description": "Target HTTP/HTTPS URL for fetch_page/strip_assets/probe_media/download_media."},
                             "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "URLs for jdownloader create_crawljob."},
+                            "include_types": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Asset kinds for strip_assets: image, icon, media, download."},
+                            "max_files": {"type": "INTEGER", "description": "Max assets to download on strip_assets (default 25)."},
                             "jdownloader_action": {"type": "STRING", "description": "status, create_crawljob, or setup_guide."},
                             "audio_only": {"type": "BOOLEAN", "description": "Extract MP3 audio on download_media."},
                             "max_height": {"type": "INTEGER", "description": "Max video height on download_media (default 1080)."},
                             "theme_name": {"type": "STRING", "description": "Theme display name for create_theme."},
                             "colors": {"type": "OBJECT", "description": "Hex colors dict for create_theme (frame, toolbar, tab_line, etc.)."},
-                            "browser_action": {"type": "STRING", "description": "Allowlisted action name for queue_browser_action."},
-                            "params": {"type": "OBJECT", "description": "Optional action params dict for queue_browser_action."},
+                            "browser_action": {
+                                "type": "STRING",
+                                "description": (
+                                    "Allowlisted action name (e.g. mute_audible_tabs, close_duplicate_tabs, open_url_tab, "
+                                    "switch_tab, close_tab, navigate_url, go_back, go_forward, reload_tab, "
+                                    "inspect_interactive_elements, click_element, type_text, scroll_page, "
+                                    "list_extensions, toggle_extension, apply_theme_colors, reset_theme)."
+                                ),
+                            },
+                            "instance_id": {"type": "STRING", "description": "Optional target Firefox instance_id (Regular vs Dev Edition)."},
+                            "params": {"type": "OBJECT", "description": "Optional action params dict for browser_ui_action/queue_browser_action."},
                             "limit": {"type": "INTEGER", "description": "Max entries for history_search (default 20)."},
                         },
                         "required": ["action"],
@@ -955,15 +1048,96 @@ def execute_agent_tool(
                 max_depth=1,
             )
 
+        if tname == "storage_room_tool":
+            cfg_now = _safe_load_config()
+            priv_now = (
+                load_room_privacy(clean_app, rooms_dir=rooms_dir)
+                if get_room_dir(clean_app, rooms_dir=rooms_dir).is_dir()
+                else {}
+            )
+            act = str(a.get("action") or "info").strip().lower()
+            if act == "info":
+                s_paths = ensure_storage_room(app_id=clean_app, config=cfg_now)
+                return {
+                    "ok": True,
+                    "storage_root": str(s_paths["root"]),
+                    "shared_dir": str(s_paths["shared"]),
+                    "companion_downloads_dir": str(s_paths["downloads_dir"]),
+                    "companion_assets_dir": str(s_paths["assets_dir"]),
+                    "system_map_exists": s_paths["system_map_md"].is_file(),
+                    "full_access_enabled": is_full_access_enabled(cfg_now, priv_now),
+                    "drives": discover_mounted_drives(),
+                }
+            if act == "list_downloads":
+                s_paths = ensure_storage_room(app_id=clean_app, config=cfg_now)
+                dl_items = sorted(p.name + ("/" if p.is_dir() else "") for p in s_paths["downloads_dir"].iterdir())[:80]
+                sh_items = sorted(p.name + ("/" if p.is_dir() else "") for p in s_paths["shared"].iterdir())[:40]
+                return {
+                    "ok": True,
+                    "downloads_dir": str(s_paths["downloads_dir"]),
+                    "downloads": dl_items,
+                    "shared_dir": str(s_paths["shared"]),
+                    "shared": sh_items,
+                }
+            if act == "read_system_map":
+                md = read_system_map_markdown(config=cfg_now, max_chars=8000)
+                if not md:
+                    return {
+                        "ok": False,
+                        "error": "No system_map.md crawled yet. Switch to CachyOS-tan and run 'Crawl System Map'.",
+                    }
+                q = str(a.get("query") or "").strip().lower()
+                if q:
+                    hits = [ln for ln in md.splitlines() if q in ln.lower()]
+                    return {"ok": True, "query": q, "matches": hits[:60], "match_count": len(hits)}
+                return {"ok": True, "markdown": md[:4500]}
+            return {"ok": False, "error": f"Unknown storage_room_tool action: {act!r}"}
+
+        if tname == "cachyos_system_map":
+            if clean_app != "cachyos":
+                return {"ok": False, "error": "cachyos_system_map is only available to CachyOS-tan."}
+            from . import cachyos_tools as ct
+
+            cfg_now = _safe_load_config()
+            priv_now = (
+                load_room_privacy("cachyos", rooms_dir=rooms_dir)
+                if get_room_dir("cachyos", rooms_dir=rooms_dir).is_dir()
+                else {}
+            )
+            act = str(a.get("action") or "read").strip().lower()
+            if act == "crawl":
+                return ct.crawl_system_and_programs(
+                    blocked_paths=priv_now.get("blocked_paths", []),
+                    config=cfg_now,
+                    save_to_storage=True,
+                )
+            if act == "drives":
+                drives = [
+                    d
+                    for d in discover_mounted_drives()
+                    if not ct.is_path_blocked(d["mount"], blocked_paths=priv_now.get("blocked_paths", []), include_defaults=True)
+                ]
+                return {"ok": True, "drives": drives}
+            md = read_system_map_markdown(config=cfg_now, max_chars=8000)
+            if not md:
+                return {"ok": False, "error": "No system_map.md found yet. Call cachyos_system_map(action='crawl')."}
+            q = str(a.get("query") or "").strip().lower()
+            if q:
+                hits = [ln for ln in md.splitlines() if q in ln.lower()]
+                return {"ok": True, "query": q, "matches": hits[:60], "match_count": len(hits)}
+            return {"ok": True, "markdown": md[:4500]}
+
         if tname == "firefox_kit_tool":
             if clean_app != "firefox":
                 return {"ok": False, "error": "firefox_kit_tool is only available to Kit (firefox)."}
             from . import firefox_tools as ff
             from .rooms import load_room_decor
 
+            cfg_now = _safe_load_config()
             decor = load_room_decor("firefox", rooms_dir=rooms_dir)
             pm = ff.normalize_kit_privacy_mode(decor.get("kit_privacy_mode", "strict"))
             act = str(a.get("action") or "").strip().lower()
+            inst_id = str(a.get("instance_id") or "").strip()
             if act == "profile_info":
                 return ff.inspect_firefox_profile(privacy_mode=pm)
             if act == "history_search":
@@ -974,6 +1148,19 @@ def execute_agent_tool(
                 )
             if act == "fetch_page":
                 return ff.fetch_web_page(str(a.get("url") or ""))
+            if act == "strip_assets":
+                inc_raw = a.get("include_types")
+                inc_t = (
+                    tuple(str(x) for x in inc_raw)
+                    if isinstance(inc_raw, list) and inc_raw
+                    else ("image", "icon", "media")
+                )
+                return ff.strip_website_assets(
+                    url=str(a.get("url") or ""),
+                    config=cfg_now,
+                    max_files=int(a.get("max_files") or 25),
+                    include_types=inc_t,
+                )
             if act == "probe_media":
                 return ff.probe_media_url(str(a.get("url") or ""))
             if act == "download_media":
@@ -981,11 +1168,13 @@ def execute_agent_tool(
                     str(a.get("url") or ""),
                     audio_only=bool(a.get("audio_only", False)),
                     max_height=int(a.get("max_height") or 1080),
+                    config=cfg_now,
                 )
             if act == "jdownloader":
                 return ff.jdownloader_helper(
                     action=str(a.get("jdownloader_action") or "status"),
                     urls=list(a.get("urls") or ()),
+                    config=cfg_now,
                 )
             if act == "create_theme":
                 raw_colors = a.get("colors") if isinstance(a.get("colors"), dict) else {}
@@ -994,21 +1183,47 @@ def execute_agent_tool(
                     colors=raw_colors,
                     rooms_dir=rooms_dir,
                 )
-            if act == "queue_browser_action":
-                import urllib.request as _ur
-
+            if act == "capture_screenshot":
+                return ff.dispatch_browser_action(
+                    "capture_screenshot",
+                    instance_id=inst_id,
+                    wait_for_result=True,
+                    timeout_s=8.0,
+                    port=int(cfg_now.get("companion_port") or 18421),
+                )
+            if act == "extract_page_assets":
+                return ff.dispatch_browser_action(
+                    "extract_page_assets",
+                    instance_id=inst_id,
+                    wait_for_result=True,
+                    timeout_s=8.0,
+                    port=int(cfg_now.get("companion_port") or 18421),
+                )
+            if act == "browser_ui_action":
                 b_act = str(a.get("browser_action") or "").strip()
                 b_params = a.get("params") if isinstance(a.get("params"), dict) else {}
                 if not b_act:
                     return {"ok": False, "error": "Missing browser_action."}
-                req = _ur.Request(
-                    "http://127.0.0.1:18421/queue-action",
-                    data=json.dumps({"app": "firefox", "action": b_act, "params": b_params}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                return ff.dispatch_browser_action(
+                    b_act,
+                    params=b_params,
+                    instance_id=inst_id,
+                    wait_for_result=True,
+                    timeout_s=8.0,
+                    port=int(cfg_now.get("companion_port") or 18421),
                 )
-                with _ur.urlopen(req, timeout=3) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
+            if act == "queue_browser_action":
+                b_act = str(a.get("browser_action") or "").strip()
+                b_params = a.get("params") if isinstance(a.get("params"), dict) else {}
+                if not b_act:
+                    return {"ok": False, "error": "Missing browser_action."}
+                return ff.dispatch_browser_action(
+                    b_act,
+                    params=b_params,
+                    instance_id=inst_id,
+                    wait_for_result=False,
+                    port=int(cfg_now.get("companion_port") or 18421),
+                )
             return {"ok": False, "error": f"Unknown firefox_kit_tool action: {act!r}"}
 
         if tname == "run_shell":
