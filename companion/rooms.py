@@ -96,6 +96,11 @@ DEFAULT_DECOR = {
     "fx_params": {},
     "motion_params": {},
     "kit_privacy_mode": "strict",
+    "random_checks_enabled": True,
+    "micro_reactions_enabled": True,
+    "circadian_arc_enabled": True,
+    "texting_debounce_enabled": False,
+    "two_beat_bubbles_enabled": True,
 }
 
 ROOM_DECOR_OVERRIDES = {

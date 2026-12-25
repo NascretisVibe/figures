@@ -3,6 +3,7 @@
 import base64
 import io
 from pathlib import Path
+import random
 import subprocess
 import sys
 import threading
@@ -75,6 +76,14 @@ from .storage_room import (  # noqa: E402
     discover_mounted_drives,
     ensure_storage_room,
     get_storage_root,
+)
+from .presence import (  # noqa: E402
+    MicroReactionEngine,
+    QUICK_GESTURES,
+    SilentObservationLog,
+    TextingDebounceBuffer,
+    compute_circadian_profile,
+    split_two_beat_reply,
 )
 from .extensions import (  # noqa: E402
     CORE_API_VERSION,
@@ -405,6 +414,9 @@ def run_companion_app(
     bridge_overrides = BridgeOverrideController()
     autonomy = AutonomyScheduler()
     proactive_ctrl = ProactiveController()
+    micro_rx = MicroReactionEngine()
+    silent_obs = SilentObservationLog()
+    debounce_buf = TextingDebounceBuffer(delay_ms=1800)
     interaction_tracker = InteractionContextTracker()
     watcher = VisualChangeWatcher(
         threshold_pct=float(cfg.get("companion_watch_threshold_pct", 6.0)),
@@ -492,6 +504,9 @@ def run_companion_app(
         "snapshots": {},
         "firefox_instances": {},
         "firefox_target_instance": "auto",
+        "debounce_timer_id": None,
+        "beat2_timer_id": None,
+        "beat_seq": 0,
         "pending_media": [],
         "clipboard_seq": 0,
         "history": [],
@@ -770,6 +785,25 @@ def run_companion_app(
     choices_bar.set_no_show_all(True)
     choices_bar.hide()
     root.pack_start(choices_bar, False, False, 0)
+
+    # Compact quick-gesture chips + opt-in texting debounce toggle
+    gesture_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    gesture_bar.set_margin_top(1)
+    gesture_btns = {}
+    for _gid, _glabel, _gtip in QUICK_GESTURES:
+        _gb = Gtk.ToggleButton(label=_glabel) if _gid == "quiet" else Gtk.Button(label=_glabel)
+        _gb.set_tooltip_text(_gtip)
+        _gb.set_relief(Gtk.ReliefStyle.NONE)
+        gesture_bar.pack_start(_gb, False, False, 0)
+        gesture_btns[_gid] = _gb
+    debounce_toggle = Gtk.ToggleButton(label="Debounce 1.8s")
+    debounce_toggle.set_active(bool(initial_decor.get("texting_debounce_enabled", False)))
+    debounce_toggle.set_relief(Gtk.ReliefStyle.NONE)
+    debounce_toggle.set_tooltip_text(
+        "Combine rapid short messages sent within 1.8s into one companion turn (opt-in)"
+    )
+    gesture_bar.pack_end(debounce_toggle, False, False, 0)
+    root.pack_start(gesture_bar, False, False, 0)
 
     # Multiline Input bar (Enter to send, Shift+Enter for newline, Ctrl+V paste image)
     input_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1644,12 +1678,29 @@ def run_companion_app(
         react_grid.attach(_w, _col, _r, _span, 1)
     bb_box.pack_start(_make_section("Personality & Reactions", react_grid), False, False, 0)
 
+    micro_rx_check = Gtk.CheckButton(label="Micro-Reactions (0-LLM)")
+    micro_rx_check.set_active(bool(initial_decor.get("micro_reactions_enabled", True)))
+    micro_rx_check.set_tooltip_text("Subtle poses, particles & quiet 0.25s audio blips on live bridge tells (0 API cost)")
+    random_checks_check = Gtk.CheckButton(label="Random Checks (Boundary)")
+    random_checks_check.set_active(bool(initial_decor.get("random_checks_enabled", True)))
+    random_checks_check.set_tooltip_text("Jittered transition-boundary checks logging silent notes (+ rare opener when Proactive is ON)")
+    circadian_check = Gtk.CheckButton(label="Late-Night Arc")
+    circadian_check.set_active(bool(initial_decor.get("circadian_arc_enabled", True)))
+    circadian_check.set_tooltip_text("Gentle sleepy posture & calmer voice pacing between 00:00 and 05:00")
+    two_beat_check = Gtk.CheckButton(label="Two-Beat Bubbles")
+    two_beat_check.set_active(bool(initial_decor.get("two_beat_bubbles_enabled", True)))
+    two_beat_check.set_tooltip_text("Split short casual replies into two conversational bubble beats")
+
     sensor_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
     for _w, _col, _r, _span in (
         (proactive_check, 0, 0, 1),
         (narrator_box, 1, 0, 1),
         (xeyes_gaze_check, 0, 1, 1),
         (xeyes_ctx_check, 1, 1, 1),
+        (micro_rx_check, 0, 2, 1),
+        (random_checks_check, 1, 2, 1),
+        (circadian_check, 0, 3, 1),
+        (two_beat_check, 1, 3, 1),
     ):
         _detach(_w)
         sensor_grid.attach(_w, _col, _r, _span, 1)
@@ -1892,6 +1943,11 @@ def run_companion_app(
         chat_view.scroll_to_mark(mark, 0.0, True, 0.0, 1.0)
 
     def _voice_opts_from_state():
+        circ = compute_circadian_profile() if circadian_check.get_active() else None
+        p_mult = float(circ["voice_pitch_mult"]) if circ else 1.0
+        s_mult = float(circ["voice_speed_mult"]) if circ else 1.0
+        base_pitch = float(state.get("voice_pitch", 1.0) or 1.0)
+        base_speed = float(state.get("voice_speed", 1.0) or 1.0)
         return {
             "utau_bank": state.get("utau_bank", ""),
             "bytebeat_preset": state.get("bytebeat_preset", "42_melody"),
@@ -1906,8 +1962,8 @@ def run_companion_app(
             "mood_voice_map": dict(state.get("mood_voice_map") or {}),
             "tts_model": state.get("tts_model", "gemini-3.8-flash-lite-tts"),
             "tts_voice": state.get("tts_voice", "Kore"),
-            "voice_pitch": float(state.get("voice_pitch", 1.0) or 1.0),
-            "voice_speed": float(state.get("voice_speed", 1.0) or 1.0),
+            "voice_pitch": max(0.5, min(2.0, base_pitch * p_mult)),
+            "voice_speed": max(0.5, min(2.2, base_speed * s_mult)),
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
             "music_genre": str(state.get("music_genre") or "auto"),
@@ -2131,6 +2187,11 @@ def run_companion_app(
         decor["fresh_maturity_mode"] = bool(fresh_maturity_check.get_active())
         decor["xeyes_gaze_enabled"] = bool(xeyes_gaze_check.get_active())
         decor["xeyes_context_digest"] = bool(xeyes_ctx_check.get_active())
+        decor["micro_reactions_enabled"] = bool(micro_rx_check.get_active())
+        decor["random_checks_enabled"] = bool(random_checks_check.get_active())
+        decor["circadian_arc_enabled"] = bool(circadian_check.get_active())
+        decor["texting_debounce_enabled"] = bool(debounce_toggle.get_active())
+        decor["two_beat_bubbles_enabled"] = bool(two_beat_check.get_active())
         decor["music_genre"] = str(music_genre_combo.get_active_id() or "auto")
         state["music_genre"] = decor["music_genre"]
         decor["voice_params"] = dict(state.get("voice_params") or {})
@@ -2312,6 +2373,11 @@ def run_companion_app(
             fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
             xeyes_gaze_check.set_active(bool(decor.get("xeyes_gaze_enabled", False)))
             xeyes_ctx_check.set_active(bool(decor.get("xeyes_context_digest", False)))
+            micro_rx_check.set_active(bool(decor.get("micro_reactions_enabled", True)))
+            random_checks_check.set_active(bool(decor.get("random_checks_enabled", True)))
+            circadian_check.set_active(bool(decor.get("circadian_arc_enabled", True)))
+            debounce_toggle.set_active(bool(decor.get("texting_debounce_enabled", False)))
+            two_beat_check.set_active(bool(decor.get("two_beat_bubbles_enabled", True)))
             mg_val = str(decor.get("music_genre") or "auto")
             state["music_genre"] = mg_val if mg_val in MUSIC_GENRE_LABELS else "auto"
             music_genre_combo.set_active_id(state["music_genre"])
@@ -3327,6 +3393,7 @@ def run_companion_app(
                 )
 
             try:
+                obs_ctx = silent_obs.format_context_snippet(cur_app)
                 res = ask_companion(
                     user_message=user_text,
                     app_id=cur_app,
@@ -3344,6 +3411,7 @@ def run_companion_app(
                     allow_walkout=allow_walk,
                     allow_memory_write=allow_memory_write,
                     require_paid_model=state["require_paid_model"],
+                    extra_context=obs_ctx,
                     on_tool_event=_on_tool_ev,
                     cancel_event=cancel_ev,
                     edit_journal=turn_journal,
@@ -3405,7 +3473,11 @@ def run_companion_app(
                     _append_chat(tag, res["text"])
                     state["history"].append({"role": prof["mascot_name"], "text": res["text"]})
                     append_chat_turn(cur_app, prof["mascot_name"], res["text"], thread_id=cur_thread)
-                    _speak_in_bubble(res["text"], mood=res["mood"])
+                    _speak_reply_with_rhythm(
+                        res["text"],
+                        mood=res["mood"],
+                        effective_mode=meta.get("effective_mode") or state["mode_id"],
+                    )
                 for tc in t_calls:
                     if tc.get("name") == "call_companion" and isinstance(tc.get("result"), dict):
                         gr = tc["result"]
@@ -3741,6 +3813,87 @@ def run_companion_app(
         if paths:
             _attach_media_paths(paths)
 
+    def _speak_reply_with_rhythm(text, mood="idle", effective_mode="buddy"):
+        old_tid = state.get("beat2_timer_id")
+        if old_tid:
+            try:
+                GLib.source_remove(old_tid)
+            except Exception:
+                pass
+            state["beat2_timer_id"] = None
+        state["beat_seq"] = int(state.get("beat_seq") or 0) + 1
+        my_seq = state["beat_seq"]
+        if two_beat_check.get_active():
+            b1, b2, delay_ms = split_two_beat_reply(text, mode=effective_mode)
+            if b2 and delay_ms > 0:
+                _speak_in_bubble(b1, mood=mood)
+
+                def _fire_beat2():
+                    state["beat2_timer_id"] = None
+                    if state.get("beat_seq") == my_seq and not state["busy"]:
+                        _speak_in_bubble(b2, mood=mood)
+                    return False
+
+                state["beat2_timer_id"] = GLib.timeout_add(int(delay_ms), _fire_beat2)
+                return
+        _speak_in_bubble(text, mood=mood)
+
+    def _trigger_micro_reaction(rx):
+        if not isinstance(rx, dict):
+            return
+        if rx.get("silent_note"):
+            silent_obs.add(state["app_id"], rx["silent_note"])
+        if rx.get("is_transition_boundary"):
+            proactive_ctrl.note_transition_boundary(rx.get("kind") or "bridge_boundary")
+        if not micro_rx_check.get_active():
+            return
+        if proactive_ctrl.hold_enabled or state["busy"] or sm.speaking or typewriter.active:
+            return
+        sm.set_mood(rx.get("mood") or "idle")
+        trig = rx.get("motion_trigger") or ""
+        if trig == "spin_gaze":
+            canvas.set_look_target(0.85, -0.35)
+        elif trig == "happy_dance":
+            canvas.poke_puppet(fx=24.0, fy=-110.0)
+        elif trig == "poke":
+            canvas.poke_puppet(fx=18.0, fy=-75.0)
+        if rx.get("particle") and hasattr(canvas, "spawn_particles"):
+            try:
+                canvas.spawn_particles(rx["particle"])
+            except Exception:
+                pass
+        if rx.get("play_blip") and sound_engine.enabled:
+            try:
+                sound_engine.play_blip(state["app_id"])
+            except Exception:
+                pass
+
+    def _flush_debounced_send():
+        state["debounce_timer_id"] = None
+        if state["busy"] or not debounce_buf.has_pending():
+            return False
+        merged_txt, merged_media = debounce_buf.flush()
+        if not merged_txt and not merged_media:
+            return False
+        _run_llm_turn(
+            merged_txt or "Check out the attached media.",
+            escalate=escalate_check.get_active(),
+            use_snapshot=attach_snap_check.get_active(),
+            media_attachments=merged_media,
+        )
+        return False
+
+    def _reschedule_debounce_if_pending():
+        if not debounce_buf.has_pending():
+            return
+        old_id = state.get("debounce_timer_id")
+        if old_id:
+            try:
+                GLib.source_remove(old_id)
+            except Exception:
+                pass
+        state["debounce_timer_id"] = GLib.timeout_add(debounce_buf.delay_ms, _flush_debounced_send)
+
     def _on_send(*_args):
         if state["busy"]:
             status_lbl.set_text("Companion is already thinking—one moment!")
@@ -3758,6 +3911,11 @@ def run_companion_app(
             return
         if not text and pending_media:
             text = "Check out the attached media."
+        if debounce_toggle.get_active():
+            cnt = debounce_buf.enqueue(text, pending_media)
+            _reschedule_debounce_if_pending()
+            status_lbl.set_text(f"Queued {cnt} line(s) — sending in 1.8s (keep typing to combine)...")
+            return
         _run_llm_turn(
             text,
             escalate=escalate_check.get_active(),
@@ -4065,7 +4223,11 @@ def run_companion_app(
         )
 
     def _switch_app(app_id, sync_combo=True):
+        prev_app = state.get("app_id")
         clean_app = get_profile(app_id)["app_id"]
+        if prev_app and prev_app != clean_app:
+            silent_obs.add(clean_app, f"User just switched over from {prev_app}")
+            proactive_ctrl.note_transition_boundary("app_switch")
         state["app_id"] = clean_app
         prof = get_profile(clean_app)
         if sync_combo:
@@ -5417,6 +5579,12 @@ def run_companion_app(
 
         action_history.record_state_diff(prev_state, effective_payload)
         _refresh_history_view()
+
+        rx = micro_rx.evaluate(app_id, prev_state, effective_payload)
+        if rx and app_id == state["app_id"]:
+            _trigger_micro_reaction(rx)
+        elif rx and rx.get("silent_note"):
+            silent_obs.add(app_id, rx["silent_note"])
 
         if app_id != state["app_id"]:
             _switch_app(app_id, sync_combo=True)
@@ -8262,11 +8430,62 @@ def run_companion_app(
         "toggled",
         lambda b: (
             proactive_ctrl.set_hold(b.get_active()),
+            gesture_btns["quiet"].set_active(b.get_active())
+            if gesture_btns["quiet"].get_active() != b.get_active()
+            else None,
             status_lbl.set_text("Hold / DND ON (proactive check-ins paused)." if b.get_active() else "Hold / DND OFF."),
         ),
     )
-    msg_buf.connect("changed", lambda _b: proactive_ctrl.note_user_typing())
-    for _m2_cb in (proactive_check, ipa_check, fresh_maturity_check, xeyes_gaze_check, xeyes_ctx_check):
+    gesture_btns["look"].connect(
+        "clicked",
+        lambda _b: _run_llm_turn(
+            "Take a quick look at what I have open right now.",
+            escalate=escalate_check.get_active(),
+            use_snapshot=bool(state["snapshots"].get(state["app_id"])),
+        ),
+    )
+    gesture_btns["thumbs"].connect(
+        "clicked",
+        lambda _b: (
+            sm.set_mood("happy"),
+            canvas.poke_puppet(fx=24.0, fy=-115.0),
+            sound_engine.play_blip(state["app_id"]) if sound_engine.enabled else None,
+            silent_obs.add(state["app_id"], "User gave a quick thumbs-up"),
+            status_lbl.set_text("Sent 👍 (0 API cost)."),
+        ),
+    )
+    gesture_btns["quiet"].connect(
+        "toggled",
+        lambda b: (
+            hold_btn.set_active(b.get_active()) if hold_btn.get_active() != b.get_active() else None,
+            sm.set_mood("sleepy") if (b.get_active() and not state["busy"]) else None,
+        ),
+    )
+    gesture_btns["brb"].connect(
+        "clicked",
+        lambda _b: (
+            hold_btn.set_active(True),
+            silent_obs.add(state["app_id"], "User stepped away (BRB)"),
+            _speak_in_bubble("Gotcha, I'll hold down the desk till you're back.", mood="sleepy"),
+            status_lbl.set_text("BRB mode ON (Hold enabled, 0 API cost)."),
+        ),
+    )
+    msg_buf.connect(
+        "changed",
+        lambda _b: (proactive_ctrl.note_user_typing(), _reschedule_debounce_if_pending()),
+    )
+    for _m2_cb in (
+        proactive_check,
+        ipa_check,
+        fresh_maturity_check,
+        xeyes_gaze_check,
+        xeyes_ctx_check,
+        micro_rx_check,
+        random_checks_check,
+        circadian_check,
+        debounce_toggle,
+        two_beat_check,
+    ):
         _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     music_genre_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
@@ -8579,6 +8798,52 @@ def run_companion_app(
         now_m = time.monotonic()
         try:
             decor = load_room_decor(state["app_id"])
+            if decor.get("circadian_arc_enabled", True):
+                circ_now = compute_circadian_profile()
+                if circ_now["phase"] == "late_night" and sm.mood == "idle":
+                    sm.set_mood("sleepy")
+
+            rc_ok, _rc_reason = proactive_ctrl.should_trigger_random_check(
+                now_m,
+                random_checks_enabled=bool(decor.get("random_checks_enabled", True)),
+                fullscreen_active=is_fullscreen_window_active(),
+            )
+            if rc_ok:
+                proactive_ctrl.note_random_check_fired(now_m)
+                cur_app = state["app_id"]
+                astate = state["app_states"].get(cur_app)
+                if isinstance(astate, dict):
+                    focus_hint = (
+                        astate.get("active_title")
+                        or astate.get("active_domain")
+                        or astate.get("image_name")
+                        or astate.get("doc_name")
+                        or astate.get("summary")
+                        or ""
+                    )
+                    if focus_hint:
+                        silent_obs.add(cur_app, f"Quiet check-in: active on {str(focus_hint)[:90]}")
+                if decor.get("proactive_enabled") and random.random() < 0.35:
+                    cur_cfg = dict(cfg)
+                    acts = action_history.recent(8)
+
+                    def _rand_narr_worker():
+                        nr = run_screen_narrator(cur_app, cur_cfg, acts, app_state=astate, interval_s=300)
+                        if nr.get("speak") and nr.get("opener"):
+                            proactive_ctrl.note_proactive_fired()
+                            GLib.idle_add(
+                                lambda: (
+                                    _speak_reply_with_rhythm(nr["opener"], mood=nr.get("mood") or "idle", effective_mode="buddy"),
+                                    _append_chat(get_profile(cur_app)["mascot_name"], nr["opener"]),
+                                    False,
+                                )[-1]
+                            )
+                        elif nr.get("digest"):
+                            silent_obs.add(cur_app, nr["digest"])
+
+                    threading.Thread(target=_rand_narr_worker, daemon=True).start()
+                    return True
+
             if decor.get("proactive_enabled"):
                 idle_s = (now_m - proactive_ctrl.last_typing_ts) if proactive_ctrl.last_typing_ts > 0 else float(decor.get("proactive_idle_s", 180))
                 ok_p, _reason = proactive_ctrl.should_trigger(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import subprocess
 import time
@@ -64,12 +65,68 @@ def is_fullscreen_window_active(runner=None) -> bool:
 class ProactiveController:
     """Gates opt-in proactive companion check-ins and rolling Screen Narrator pings."""
 
-    def __init__(self, typing_grace_s: float = 12.0):
+    def __init__(
+        self,
+        typing_grace_s: float = 12.0,
+        random_min_s: float = 300.0,
+        random_max_s: float = 1080.0,
+        boundary_ttl_s: float = 45.0,
+        rng: Optional[random.Random] = None,
+    ):
         self.hold_enabled: bool = False
         self.last_typing_ts: float = 0.0
         self.last_proactive_ts: float = 0.0
         self.last_narrator_ts: float = 0.0
         self.typing_grace_s: float = max(1.0, float(typing_grace_s))
+        self.random_min_s: float = max(10.0, float(random_min_s))
+        self.random_max_s: float = max(self.random_min_s, float(random_max_s))
+        self.boundary_ttl_s: float = max(5.0, float(boundary_ttl_s))
+        self._rng: random.Random = rng or random.Random()
+        self.last_boundary_ts: float = 0.0
+        self.last_boundary_reason: str = ""
+        self.next_random_check_ts: float = 0.0
+
+    def schedule_next_random_check(self, now: float) -> float:
+        self.next_random_check_ts = float(now) + self._rng.uniform(self.random_min_s, self.random_max_s)
+        return self.next_random_check_ts
+
+    def note_transition_boundary(self, reason: str = "pause", now: Optional[float] = None) -> None:
+        self.last_boundary_ts = time.monotonic() if now is None else float(now)
+        self.last_boundary_reason = str(reason or "pause")[:48]
+
+    def has_recent_boundary(self, now: float) -> bool:
+        return self.last_boundary_ts > 0.0 and (float(now) - self.last_boundary_ts) <= self.boundary_ttl_s
+
+    def should_trigger_random_check(
+        self,
+        now: float,
+        random_checks_enabled: bool,
+        fullscreen_active: bool = False,
+        require_boundary: bool = True,
+    ) -> Tuple[bool, str]:
+        """Gate jittered random checks on Hold, typing grace, fullscreen, and natural transition boundaries."""
+        if not random_checks_enabled:
+            return False, "disabled"
+        if self.hold_enabled:
+            return False, "hold"
+        if self.last_typing_ts > 0.0 and (now - self.last_typing_ts) < self.typing_grace_s:
+            return False, "typing"
+        if fullscreen_active:
+            return False, "fullscreen"
+        if self.next_random_check_ts <= 0.0:
+            self.schedule_next_random_check(now)
+            return False, "scheduled"
+        if now < self.next_random_check_ts:
+            return False, "waiting"
+        if require_boundary and (not self.has_recent_boundary(now)) and (now - self.next_random_check_ts) < 120.0:
+            return False, "awaiting_boundary"
+        return True, self.last_boundary_reason or "fallback_idle"
+
+    def note_random_check_fired(self, now: Optional[float] = None) -> None:
+        ts = time.monotonic() if now is None else float(now)
+        self.last_boundary_ts = 0.0
+        self.last_boundary_reason = ""
+        self.schedule_next_random_check(ts)
 
     def set_hold(self, enabled: bool) -> None:
         self.hold_enabled = bool(enabled)
