@@ -85,6 +85,12 @@ class ProactiveController:
         self.last_boundary_ts: float = 0.0
         self.last_boundary_reason: str = ""
         self.next_random_check_ts: float = 0.0
+        self.snooze_until_ts: float = 0.0
+
+    def snooze(self, seconds: float = 300.0, now: Optional[float] = None) -> float:
+        ts = time.monotonic() if now is None else float(now)
+        self.snooze_until_ts = ts + max(5.0, float(seconds or 300.0))
+        return self.snooze_until_ts
 
     def schedule_next_random_check(self, now: float) -> float:
         self.next_random_check_ts = float(now) + self._rng.uniform(self.random_min_s, self.random_max_s)
@@ -109,6 +115,8 @@ class ProactiveController:
             return False, "disabled"
         if self.hold_enabled:
             return False, "hold"
+        if self.snooze_until_ts > 0.0 and now < self.snooze_until_ts:
+            return False, "snoozed"
         if self.last_typing_ts > 0.0 and (now - self.last_typing_ts) < self.typing_grace_s:
             return False, "typing"
         if fullscreen_active:
@@ -153,6 +161,8 @@ class ProactiveController:
             return False, "disabled"
         if self.hold_enabled:
             return False, "hold"
+        if self.snooze_until_ts > 0.0 and now < self.snooze_until_ts:
+            return False, "snoozed"
         if self.last_typing_ts > 0.0 and (now - self.last_typing_ts) < self.typing_grace_s:
             return False, "typing"
         if fullscreen_active:
@@ -238,4 +248,72 @@ def run_screen_narrator(
         "digest": str(parsed.get("digest") or "").strip()[:220],
         "opener": opener,
         "mood": mood,
+    }
+
+
+def run_gemma_passive_reporter(
+    app_id: str,
+    config: Optional[Dict[str, Any]] = None,
+    recent_actions: Optional[Sequence[str]] = None,
+    app_state: Optional[Dict[str, Any]] = None,
+    require_paid_model: bool = False,
+    chat_fn=None,
+) -> Dict[str, Any]:
+    """Low-cost passive reporter pinned to Gemma 4 (skips rooms locked to require_paid_model)."""
+    if require_paid_model:
+        return {"ok": False, "skipped": True, "reason": "require_paid_model"}
+    cfg = config or {}
+    model = str(cfg.get("companion_passive_reporter_model") or "gemma-4-31b-it").strip() or "gemma-4-31b-it"
+    api_key = get_api_key(cfg, "gemini") if chat_fn is None else "test-key"
+    if not api_key and chat_fn is None:
+        return {"ok": False, "skipped": True, "reason": "missing_gemini_key"}
+    actions = [str(a).strip() for a in (recent_actions or ()) if str(a).strip()][-6:]
+    state_hint = ""
+    if isinstance(app_state, dict):
+        state_hint = str(
+            app_state.get("active_title")
+            or app_state.get("active_domain")
+            or app_state.get("image_name")
+            or app_state.get("doc_name")
+            or app_state.get("summary")
+            or ""
+        )[:200]
+    prompt = (
+        f"App: {app_id}\n"
+        f"Current focus: {state_hint or '(quiet)'}\n"
+        f"Recent actions: {', '.join(actions) if actions else '(none)'}\n"
+        "Write ONE short passive observation note (do NOT interrupt chat unless genuinely urgent). "
+        'Reply JSON ONLY: {"note":"1 short sentence","mood":"idle|happy|thinking|sleepy|alert","urgent":false}'
+    )
+    call_fn = chat_fn or chat_complete
+    try:
+        resp = call_fn(
+            provider="gemini",
+            api_key=api_key,
+            model=model,
+            system_prompt="You are a quiet background observer for desktop companions. Output JSON only.",
+            user_prompt=prompt,
+            temperature=0.2,
+            max_tokens=140,
+            timeout=18,
+            thinking_level="none",
+        )
+    except Exception as exc:
+        return {"ok": False, "skipped": False, "error": str(exc)[:200], "model": model}
+    raw = str((resp or {}).get("text") or "").strip()
+    try:
+        parsed = extract_json_block(raw)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return {"ok": True, "note": raw[:140], "mood": "idle", "urgent": False, "model": model}
+    mood = str(parsed.get("mood") or "idle").strip().lower()
+    if mood not in VALID_MOODS:
+        mood = "idle"
+    return {
+        "ok": True,
+        "note": str(parsed.get("note") or "").strip()[:180],
+        "mood": mood,
+        "urgent": bool(parsed.get("urgent", False)),
+        "model": model,
     }

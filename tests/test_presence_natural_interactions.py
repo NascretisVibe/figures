@@ -11,9 +11,18 @@ from companion.presence import (
     SilentObservationLog,
     TextingDebounceBuffer,
     compute_circadian_profile,
+    detect_system_resume,
+    evaluate_sleep_condition,
     split_two_beat_reply,
 )
-from companion.proactive import ProactiveController
+from companion.proactive import ProactiveController, run_gemma_passive_reporter
+from companion.corridor import (
+    CompanionMessageBus,
+    fanout_corridor_guests,
+    format_signals_snippet,
+    run_corridor_round,
+)
+from shared.ai_lab.pngtuber import _synthesize_drowsy_pil
 
 
 class TestPresenceAndNaturalInteractions(unittest.TestCase):
@@ -120,7 +129,134 @@ class TestPresenceAndNaturalInteractions(unittest.TestCase):
         self.assertFalse(buf.has_pending())
 
         gids = [g[0] for g in QUICK_GESTURES]
-        self.assertEqual(gids, ["look", "thumbs", "quiet", "brb"])
+        self.assertEqual(gids, ["peek", "interact", "thanks", "wait", "quiet", "brb"])
+
+    def test_sleep_conditions_cachyos_resume_and_drowsy_fallback(self):
+        from PIL import Image
+
+        jumped, gap = detect_system_resume(1000.0, 100.0, 1180.0, 115.0, jump_threshold_s=45.0)
+        self.assertTrue(jumped)
+        self.assertGreater(gap, 150.0)
+        self.assertFalse(detect_system_resume(1000.0, 100.0, 1015.0, 115.0)[0])
+
+        # CachyOS-tan stays awake during late-night circadian hours when healthy
+        c_awake = evaluate_sleep_condition(
+            "cachyos",
+            idle_s=60.0,
+            hour=2,
+            circadian_enabled=True,
+            metrics={"ram_avail_gb": 8.0, "max_temp_c": 52.0, "uptime_hours": 12.0, "root_use_pct": 60.0},
+        )
+        self.assertFalse(c_awake["should_sleep"])
+
+        # CachyOS-tan gets sleepy on low RAM, high temp, long uptime, disk pressure, resume, or long idle
+        self.assertEqual(
+            evaluate_sleep_condition("cachyos", metrics={"ram_avail_gb": 1.2})["reason"],
+            "low_ram",
+        )
+        self.assertEqual(
+            evaluate_sleep_condition("cachyos", metrics={"max_temp_c": 85.0})["reason"],
+            "high_temp",
+        )
+        self.assertEqual(
+            evaluate_sleep_condition("cachyos", metrics={"uptime_hours": 96.0})["reason"],
+            "long_uptime",
+        )
+        self.assertEqual(
+            evaluate_sleep_condition("cachyos", metrics={"root_use_pct": 99.0})["reason"],
+            "disk_pressure",
+        )
+        self.assertEqual(evaluate_sleep_condition("cachyos", just_resumed=True)["reason"], "system_resume")
+        self.assertEqual(evaluate_sleep_condition("cachyos", idle_s=2000.0)["reason"], "long_idle")
+        # Regular companions sleep at 2 AM
+        self.assertEqual(evaluate_sleep_condition("firefox", hour=2, circadian_enabled=True)["reason"], "late_night")
+
+        base_img = Image.new("RGBA", (96, 96), (220, 200, 180, 255))
+        drowsy = _synthesize_drowsy_pil(base_img)
+        self.assertEqual(drowsy.size, (96, 96))
+        self.assertEqual(drowsy.mode, "RGBA")
+        self.assertNotEqual(drowsy.tobytes(), base_img.tobytes())
+
+    def test_gemma_passive_reporter_and_snooze(self):
+        ctrl = ProactiveController()
+        ctrl.snooze(300.0, now=100.0)
+        ok, reason = ctrl.should_trigger_random_check(150.0, random_checks_enabled=True)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "snoozed")
+
+        skipped = run_gemma_passive_reporter("cachyos", require_paid_model=True)
+        self.assertTrue(skipped["skipped"])
+
+        seen = {}
+
+        def _fake_chat(**kw):
+            seen.update(kw)
+            return {"text": '{"note":"Still browsing docs.","mood":"idle","urgent":false}'}
+
+        res = run_gemma_passive_reporter(
+            "firefox",
+            config={},
+            app_state={"active_domain": "docs.python.org"},
+            chat_fn=_fake_chat,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(seen["model"], "gemma-4-31b-it")
+        self.assertEqual(res["note"], "Still browsing docs.")
+
+    def test_message_bus_4_companion_corridor_and_kami_request_tool(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from companion.agent_tools import execute_agent_tool, get_gemini_tool_declarations
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "rooms"
+            bus = CompanionMessageBus(rooms_dir=rdir)
+            bus.send_signal("firefox", "pepako_puppet", "asset", "Grabbed icons!")
+            self.assertEqual(len(bus.peek_signals("pepako_puppet")), 1)
+            drained = bus.drain_signals("pepako_puppet")
+            self.assertEqual(len(drained), 1)
+            self.assertEqual(bus.peek_signals("pepako_puppet"), [])
+            self.assertIn("Mach Corridor Bus", format_signals_snippet(drained))
+
+            # Companion-to-Kami request tool creates inbox entry AND pings pepako_puppet
+            decls = get_gemini_tool_declarations("cachyos")
+            self.assertTrue(any(d["name"] == "request_kami_feature" for d in decls))
+            self.assertTrue(any(d["name"] == "send_companion_signal" for d in decls))
+            kr = execute_agent_tool(
+                "request_kami_feature",
+                {"kind": "missing_sprite", "title": "Need sleepy sprite"},
+                app_id="cachyos",
+                rooms_dir=rdir,
+            )
+            self.assertTrue(kr["ok"])
+            self.assertEqual(len(bus.peek_signals("pepako_puppet")), 1)
+
+            def _fake_chat(**_kw):
+                return {"text": json.dumps({"mood": "happy", "text": "Chiming in!"})}
+
+            g_res = fanout_corridor_guests(
+                "pepako_puppet",
+                ["gimp", "krita", "firefox", "cachyos"],
+                user_message="Hi everyone!",
+                primary_reply="Hello crew!",
+                config={"api_keys": {"gemini": "fake"}},
+                rooms_dir=rdir,
+                chat_fn=_fake_chat,
+                max_guests=3,
+            )
+            self.assertEqual(len(g_res), 3)
+            self.assertTrue(all(r["ok"] for r in g_res))
+
+            rnd = run_corridor_round(
+                "Team check-in",
+                ["pepako_puppet", "gimp", "krita", "firefox"],
+                config={"api_keys": {"gemini": "fake"}},
+                rooms_dir=rdir,
+                chat_fn=_fake_chat,
+            )
+            self.assertTrue(rnd["ok"])
+            self.assertEqual(len(rnd["replies"]), 4)
 
     def test_proactive_transition_boundary_random_checks(self):
         ctrl = ProactiveController(

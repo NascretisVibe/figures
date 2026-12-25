@@ -176,10 +176,11 @@ class TestProactiveAndCorridor(unittest.TestCase):
 
             rnd = run_corridor_round(
                 "working on a sprite",
-                ["gimp", "krita", "inkscape"],  # must cap to 2
+                ["gimp", "krita", "inkscape"],
                 cfg,
                 rooms_dir=rooms,
                 chat_fn=lambda **_kw: {"text": json.dumps({"mood": "idle", "text": "[SILENT]", "silent": True})},
+                max_participants=2,
             )
             self.assertEqual(len(rnd["participants"]), 2)
             self.assertTrue(all(r["silent"] for r in rnd["replies"]))

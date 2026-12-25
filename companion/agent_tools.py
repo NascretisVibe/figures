@@ -269,6 +269,42 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                 },
             },
         },
+        {
+            "name": "request_kami_feature",
+            "description": (
+                "Submit a feature, asset, sprite, interaction, setting, or code request to Kami's inbox "
+                "and ping Kami on the CompanionMessageBus."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "kind": {
+                        "type": "STRING",
+                        "description": "One of: missing_sprite, new_interaction, memory_cleanup, asset_needed, model_or_setting, code_change.",
+                    },
+                    "title": {"type": "STRING", "description": "Short request title."},
+                    "details": {"type": "STRING", "description": "Helpful context or specifics for Kami."},
+                },
+                "required": ["title"],
+            },
+        },
+        {
+            "name": "send_companion_signal",
+            "description": (
+                "Send a lightweight Mach-style async signal note to another companion room (or 'all' rooms) "
+                "via the CompanionMessageBus."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "to_app_id": {"type": "STRING", "description": "Target companion ID (e.g. 'pepako_puppet', 'firefox', 'cachyos', or 'all')."},
+                    "topic": {"type": "STRING", "description": "Short topic label (default 'note')."},
+                    "body": {"type": "STRING", "description": "Concise message body (max 280 chars)."},
+                    "priority": {"type": "STRING", "description": "'low', 'normal' (default), or 'high'."},
+                },
+                "required": ["to_app_id", "body"],
+            },
+        },
     ]
     if clean_app == "cachyos":
         try:
@@ -1092,6 +1128,44 @@ def execute_agent_tool(
                     return {"ok": True, "query": q, "matches": hits[:60], "match_count": len(hits)}
                 return {"ok": True, "markdown": md[:4500]}
             return {"ok": False, "error": f"Unknown storage_room_tool action: {act!r}"}
+
+        if tname == "request_kami_feature":
+            from .corridor import send_signal
+            from .orchestrator import submit_companion_request
+
+            title = str(a.get("title") or "").strip()
+            kind = str(a.get("kind") or "asset_needed").strip().lower()
+            details = str(a.get("details") or "").strip()
+            if not title:
+                return {"ok": False, "error": "Request title cannot be empty."}
+            rec = submit_companion_request(
+                from_app_id=clean_app,
+                kind=kind,
+                title=title,
+                details=details,
+                rooms_dir=rooms_dir,
+            )
+            send_signal(
+                from_app_id=clean_app,
+                to_app_id="pepako_puppet",
+                topic="feature_request",
+                body=f"[{kind}] {title}" + (f" — {details[:140]}" if details else ""),
+                priority="normal",
+                rooms_dir=rooms_dir,
+            )
+            return {"ok": True, "request": rec}
+
+        if tname == "send_companion_signal":
+            from .corridor import send_signal
+
+            return send_signal(
+                from_app_id=clean_app,
+                to_app_id=str(a.get("to_app_id") or ""),
+                topic=str(a.get("topic") or "note"),
+                body=str(a.get("body") or ""),
+                priority=str(a.get("priority") or "normal"),
+                rooms_dir=rooms_dir,
+            )
 
         if tname == "cachyos_system_map":
             if clean_app != "cachyos":

@@ -833,12 +833,14 @@ def ask_companion(
     else:
         schema_line = (
             '{"mood":"idle|happy|thinking|sleepy|alert","text":"your reply",'
-            f'"memory_note":{mem_hint},"persona_note":"rare short quirk/inside-joke self-note or empty","choices":[]'
-            f'{silent_hint}}}'
+            f'"memory_note":{mem_hint},"persona_note":"rare short quirk/inside-joke self-note or empty","choices":[],'
+            f'"kami_request":null{silent_hint}}}'
         )
         walkout_rule = (
             " Optionally include 0-4 clickable follow-up options in 'choices' as "
-            '[{"label":"short button","reply":"message sent when clicked"}].'
+            '[{"label":"short button","reply":"message sent when clicked"}]. '
+            'Optionally set "kami_request":{"kind":"asset_needed|new_interaction|missing_sprite|model_or_setting|code_change","title":"...","details":"..."} '
+            "ONLY when you genuinely need Kami to improve Figures or add something for you (normally null)."
             + silent_rule
         )
 
@@ -1108,6 +1110,7 @@ def ask_companion(
     terminate_session = False
     actions = []
     choices = []
+    kami_request = None
     was_cancelled = bool(resp.get("cancelled", False) or (cancel_event is not None and cancel_event.is_set()))
 
     try:
@@ -1120,6 +1123,13 @@ def ask_companion(
             persona_note = str(parsed.get("persona_note") or "").strip()
             terminate_session = bool(parsed.get("terminate_session", False)) and allow_walkout
             choices = sanitize_companion_choices(parsed.get("choices"))
+            raw_kr = parsed.get("kami_request")
+            if isinstance(raw_kr, dict) and str(raw_kr.get("title") or "").strip():
+                kami_request = {
+                    "kind": str(raw_kr.get("kind") or "asset_needed").strip().lower(),
+                    "title": str(raw_kr.get("title") or "").strip()[:120],
+                    "details": str(raw_kr.get("details") or "").strip()[:400],
+                }
             is_silent = bool(parsed.get("silent", False)) or (reply_text.upper() == "[SILENT]")
             if is_silent and reply_text.upper() == "[SILENT]":
                 reply_text = ""
@@ -1156,6 +1166,7 @@ def ask_companion(
         "terminate_session": terminate_session,
         "actions": actions,
         "choices": choices,
+        "kami_request": kami_request,
         "cancelled": was_cancelled,
         "meta": {
             "provider": active_provider,

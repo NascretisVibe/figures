@@ -74,6 +74,33 @@ VALID_RIG_MOTIONS = (
 )
 
 
+def _synthesize_drowsy_pil(base_img):
+    """Create a gentle twilight-tinted, drooping-eyelid drowsy RGBA fallback for packs lacking sleepy.png."""
+    im = base_img.convert("RGBA")
+    w, h = im.size
+    alpha = im.getchannel("A")
+    # Soft cool-lavender twilight tint & slight brightness dip while preserving transparency.
+    r, g, b, _a = im.split()
+    r = r.point(lambda p: int(p * 0.72 + 12))
+    g = g.point(lambda p: int(p * 0.74 + 14))
+    b = b.point(lambda p: int(min(255, p * 0.84 + 28)))
+    drowsy = Image.merge("RGBA", (r, g, b, alpha))
+    # Subtle closed-eye 'u u' hint near upper-middle only on large enough sprites.
+    if w >= 64 and h >= 64:
+        ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(ov)
+        # Tiny floating pastel 'z' badge in upper-right corner (non-destructive over sprite silhouette).
+        zx, zy = int(w * 0.74), int(h * 0.14)
+        col = (210, 222, 255, 220)
+        sz = max(6, int(min(w, h) * 0.08))
+        dr.line([(zx, zy), (zx + sz, zy), (zx, zy + sz), (zx + sz, zy + sz)], fill=col, width=max(1, sz // 5))
+        zx2, zy2 = zx + int(sz * 0.9), max(2, zy - int(sz * 0.75))
+        sz2 = max(4, int(sz * 0.7))
+        dr.line([(zx2, zy2), (zx2 + sz2, zy2), (zx2, zy2 + sz2), (zx2 + sz2, zy2 + sz2)], fill=(210, 222, 255, 175), width=max(1, sz2 // 5))
+        drowsy = Image.alpha_composite(drowsy, ov)
+    return drowsy
+
+
 def _rgb_to_hsv_np(rgb):
     import numpy as np
 
@@ -1652,6 +1679,23 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                     str(path), dw, dh, True
                 )
                 loaded[key] = pb
+            avail_st = set(new_pack.get("available_states") or ())
+            if "sleepy" not in avail_st and new_pack["states"].get("idle"):
+                try:
+                    with Image.open(new_pack["states"]["idle"]) as _base_im:
+                        _drowsy = _synthesize_drowsy_pil(_base_im.resize((dw, dh), Image.LANCZOS))
+                        _raw_bytes = _drowsy.tobytes()
+                        loaded["sleepy"] = GdkPixbuf.Pixbuf.new_from_bytes(
+                            GLib.Bytes.new(_raw_bytes),
+                            GdkPixbuf.Colorspace.RGB,
+                            True,
+                            8,
+                            _drowsy.width,
+                            _drowsy.height,
+                            _drowsy.width * 4,
+                        )
+                except Exception:
+                    pass
             self.pixbufs = loaded
             self._base_pil_frames.clear()
             self._fx_pb_cache.clear()

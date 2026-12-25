@@ -101,6 +101,8 @@ DEFAULT_DECOR = {
     "circadian_arc_enabled": True,
     "texting_debounce_enabled": False,
     "two_beat_bubbles_enabled": True,
+    "gemma_passive_reporter": False,
+    "corridor_partners": [],
 }
 
 ROOM_DECOR_OVERRIDES = {

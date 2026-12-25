@@ -1,16 +1,20 @@
-"""Zero-LLM natural presence helpers: micro-reactions, circadian arc, silent observations, two-beat bubbles & debounce."""
+"""Zero-LLM natural presence helpers: micro-reactions, circadian & sleep conditions, silent observations, two-beat bubbles & debounce."""
 
 from __future__ import annotations
 
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 import re
+import shutil
 import time
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 QUICK_GESTURES: Tuple[Tuple[str, str, str], ...] = (
-    ("look", "👀 Look", "Ask companion to check current app/tab/screenshot"),
-    ("thumbs", "👍", "Quick thumbs-up reaction (0 API tokens)"),
+    ("peek", "👀 Peek", "Auto-grab tab screenshot / snapshot and ask companion to peek"),
+    ("interact", "🤝 Interact", "Trigger a fun companion interaction right now (0 API tokens)"),
+    ("thanks", "👍 Thanks", "Quick thanks & happy reaction (0 API tokens)"),
+    ("wait", "⏳ Wait", "Pause check-ins for 5 min while you work/type (0 API tokens)"),
     ("quiet", "🤫 Quiet", "Toggle Hold / DND quiet mode (0 API tokens)"),
     ("brb", "☕ BRB", "Step away: enable Hold & sleepy pose (0 API tokens)"),
 )
@@ -54,6 +58,152 @@ def compute_circadian_profile(hour: Optional[int] = None) -> Dict[str, Any]:
         "voice_speed_mult": 0.95,
         "energy": "calm",
     }
+
+
+def detect_system_resume(
+    prev_wall_ts: float,
+    prev_mono_ts: float,
+    now_wall_ts: float,
+    now_mono_ts: float,
+    jump_threshold_s: float = 45.0,
+) -> Tuple[bool, float]:
+    """Detect wake-from-suspend when wall clock leaps far ahead of monotonic uptime delta."""
+    wall_dt = float(now_wall_ts) - float(prev_wall_ts)
+    mono_dt = float(now_mono_ts) - float(prev_mono_ts)
+    gap = wall_dt - mono_dt
+    return (gap >= float(jump_threshold_s), max(0.0, gap))
+
+
+def probe_system_fatigue_metrics() -> Dict[str, Any]:
+    """Fast, zero-subprocess read-only probe of uptime, RAM headroom, CPU thermal zones, and / disk %."""
+    uptime_hours: Optional[float] = None
+    try:
+        raw_up = Path("/proc/uptime").read_text(encoding="utf-8", errors="replace").split()
+        if raw_up:
+            uptime_hours = round(float(raw_up[0]) / 3600.0, 2)
+    except (OSError, ValueError):
+        pass
+
+    ram_avail_gb: Optional[float] = None
+    ram_used_pct: Optional[float] = None
+    try:
+        vals: Dict[str, int] = {}
+        for ln in Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = ln.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                try:
+                    vals[parts[0][:-1]] = int(parts[1])
+                except ValueError:
+                    continue
+        total_kb = vals.get("MemTotal", 0)
+        avail_kb = vals.get("MemAvailable", vals.get("MemFree", 0))
+        if total_kb > 0:
+            ram_avail_gb = round(avail_kb / (1024.0 * 1024.0), 2)
+            ram_used_pct = round(((total_kb - avail_kb) / total_kb) * 100.0, 1)
+    except OSError:
+        pass
+
+    max_temp_c: Optional[float] = None
+    therm_root = Path("/sys/class/thermal")
+    if therm_root.is_dir():
+        try:
+            for tz in therm_root.glob("thermal_zone*/temp"):
+                try:
+                    raw_t = float(tz.read_text(encoding="utf-8", errors="replace").strip())
+                    temp_c = raw_t / 1000.0 if raw_t > 200.0 else raw_t
+                    if 0.0 < temp_c < 140.0 and (max_temp_c is None or temp_c > max_temp_c):
+                        max_temp_c = round(temp_c, 1)
+                except (OSError, ValueError):
+                    continue
+        except OSError:
+            pass
+
+    root_use_pct: Optional[float] = None
+    try:
+        du = shutil.disk_usage("/")
+        if du.total > 0:
+            root_use_pct = round((du.used / du.total) * 100.0, 1)
+    except OSError:
+        pass
+
+    return {
+        "uptime_hours": uptime_hours,
+        "ram_avail_gb": ram_avail_gb,
+        "ram_used_pct": ram_used_pct,
+        "max_temp_c": max_temp_c,
+        "root_use_pct": root_use_pct,
+    }
+
+
+def evaluate_sleep_condition(
+    app_id: str,
+    idle_s: float = 0.0,
+    hour: Optional[int] = None,
+    circadian_enabled: bool = True,
+    just_resumed: bool = False,
+    metrics: Optional[Dict[str, Any]] = None,
+    long_idle_s: float = 1500.0,
+) -> Dict[str, Any]:
+    """Determine whether ``app_id`` should drift into sleepy mood (with special fatigue rules for CachyOS-tan)."""
+    aid = str(app_id or "").strip().lower()
+    if just_resumed:
+        return {
+            "should_sleep": True,
+            "reason": "system_resume",
+            "note": "PC just woke from sleep mode",
+        }
+
+    eff_idle_limit = max(60.0, float(long_idle_s or 1500.0))
+    if aid == "cachyos":
+        eff_idle_limit = max(eff_idle_limit, 1800.0)
+    if float(idle_s or 0.0) >= eff_idle_limit:
+        return {
+            "should_sleep": True,
+            "reason": "long_idle",
+            "note": "Long quiet period (display off / AFK)",
+        }
+
+    if aid == "cachyos":
+        m = metrics if isinstance(metrics, dict) else {}
+        ram_avail = m.get("ram_avail_gb")
+        if ram_avail is not None and float(ram_avail) < 2.0:
+            return {
+                "should_sleep": True,
+                "reason": "low_ram",
+                "note": f"Low free RAM ({float(ram_avail):.1f} GiB)",
+            }
+        max_temp = m.get("max_temp_c")
+        if max_temp is not None and float(max_temp) >= 80.0:
+            return {
+                "should_sleep": True,
+                "reason": "high_temp",
+                "note": f"High system temp ({float(max_temp):.0f}°C)",
+            }
+        uptime_h = m.get("uptime_hours")
+        if uptime_h is not None and float(uptime_h) >= 72.0:
+            return {
+                "should_sleep": True,
+                "reason": "long_uptime",
+                "note": f"PC up for {float(uptime_h):.0f}h without reboot",
+            }
+        root_pct = m.get("root_use_pct")
+        if root_pct is not None and float(root_pct) >= 96.0:
+            return {
+                "should_sleep": True,
+                "reason": "disk_pressure",
+                "note": f"Root disk at {float(root_pct):.0f}% (cache/storage heavy)",
+            }
+        return {"should_sleep": False, "reason": "awake", "note": ""}
+
+    if circadian_enabled:
+        circ = compute_circadian_profile(hour=hour)
+        if circ["phase"] == "late_night":
+            return {
+                "should_sleep": True,
+                "reason": "late_night",
+                "note": "Late-night hours",
+            }
+    return {"should_sleep": False, "reason": "awake", "note": ""}
 
 
 class MicroReactionEngine:
