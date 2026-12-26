@@ -224,6 +224,7 @@ class TestPngTuberEngine(unittest.TestCase):
                 "puppet_25d",
                 "pose_puppet",
                 "oscilloscope_crt",
+                "mesh_3d",
             },
         )
 

@@ -56,6 +56,7 @@ MOTION_STYLES = {
     "puppet_25d": "2.5D Parallax & Multi-Pose Physics",
     "pose_puppet": "Pose Puppet (Animation-Driven Moods)",
     "oscilloscope_crt": "Oscilloscope CRT (Live Waveform)",
+    "mesh_3d": "3D Mesh Renderer (.glb / .obj)",
 }
 
 VALID_JOINT_PINS = ("none", "brass_brad", "clockwork_gear", "paper_tab")
@@ -282,6 +283,7 @@ class PngTuberStateMachine:
         self.sleep_z_timer_s = 0.8
         self.thinking_elapsed_s = 0.0
         self.thinking_effort = 0.0
+        self.thinking_glow_active = False
         self.float_amplitude = float(float_amplitude or 0.0)
         self.float_speed = float(float_speed or 2.0)
         self.motion_style = "smooth"
@@ -372,8 +374,8 @@ class PngTuberStateMachine:
         return self.thinking_effort
 
     def thinking_intensity(self):
-        """Return active thinking glow intensity in [0.0, 1.0] (0 when not thinking)."""
-        if (self.mood or "idle") != "thinking":
+        """Return active thinking glow intensity in [0.0, 1.0] (0 when not thinking or glow suppressed)."""
+        if (self.mood or "idle") != "thinking" or not getattr(self, "thinking_glow_active", False):
             return 0.0
         return max(self.thinking_effort, min(1.0, self.thinking_elapsed_s / 12.0))
 
@@ -479,14 +481,19 @@ class PngTuberStateMachine:
                 }
             )
 
-    def set_mood(self, mood):
+    def set_mood(self, mood, *, thinking_glow=None):
         """Set resting mood, hop, and emit matching accent particles."""
         self.touch()
         self.auto_sleepy = False
         clean = (mood or "idle").strip().lower()
         target = clean if clean in VALID_MOODS else "idle"
-        if target != "thinking" or self.mood != "thinking":
+        if target == "thinking":
+            if self.mood != "thinking":
+                self.thinking_elapsed_s = 0.0
+            self.thinking_glow_active = True if thinking_glow is None else bool(thinking_glow)
+        else:
             self.thinking_elapsed_s = 0.0
+            self.thinking_glow_active = False
         self.mood = target
         if clean == "happy":
             self.bounce_vel = -100.0
@@ -1517,10 +1524,12 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             self.sprite_fx_speed = 1.0
             self.stage_frame = "none"
             self._decor_pb_cache = {}
+            self._mesh3d_cache = {}
             self._rig_pb_cache = {}
             self._auto_rig = None
             self._auto_rig_pils = {}
             self._last_has_decor = False
+            self._current_pack_dir = None
             self.accessory_id = ""
             self.placeholder_badge = ""
             from .sprite_engines import create_sprite_engine
@@ -1575,6 +1584,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             if hasattr(self.sm, "set_motion_style"):
                 clean = self.sm.set_motion_style(clean)
             self._sprite_engine = create_sprite_engine(clean)
+            if getattr(self, "_current_pack_dir", None) is not None and hasattr(self._sprite_engine, "configure"):
+                self._sprite_engine.configure({"pack_dir": str(self._current_pack_dir)})
             if getattr(self, "_audio_monitor", None) is not None and callable(
                 getattr(self._sprite_engine, "set_audio_monitor", None)
             ):
@@ -1743,6 +1754,14 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             self._auto_rig_pils.clear()
             if getattr(self, "_sprite_engine", None) is not None:
                 self._sprite_engine.reset()
+            pdir = new_pack.get("pack_dir")
+            self._current_pack_dir = Path(pdir) if pdir else None
+            if (
+                self._current_pack_dir is not None
+                and getattr(self, "_sprite_engine", None) is not None
+                and hasattr(self._sprite_engine, "configure")
+            ):
+                self._sprite_engine.configure({"pack_dir": str(self._current_pack_dir)})
             self.refresh_canvas_size()
 
         def _ensure_in_memory_rig(self):
@@ -1999,10 +2018,49 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 cr.stroke()
             cr.restore()
 
+        def _get_cached_mesh3d(self, path):
+            if not path:
+                return None
+            key = str(path)
+            if key in self._mesh3d_cache:
+                return self._mesh3d_cache[key]
+            try:
+                from .mesh3d import load_mesh_3d
+
+                mesh = load_mesh_3d(key)
+            except Exception:
+                mesh = None
+            if len(self._mesh3d_cache) > 16:
+                self._mesh3d_cache.clear()
+            self._mesh3d_cache[key] = mesh
+            return mesh
+
         def _draw_furniture(self, cr, item):
             fx, fy = item["x"], item["y"]
             sz = item["size"]
             style_hint = item.get("style_hint") or "cyber_neon"
+            mesh = self._get_cached_mesh3d(item.get("mesh_path"))
+            if mesh is not None:
+                from .mesh3d import render_mesh_cairo
+
+                bob = math.sin(float(item.get("spin_angle", 0.0)) * 2.0) * 1.8
+                cr.save()
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
+                cr.translate(fx, fy - 2.0)
+                cr.scale(1.0, 0.34)
+                cr.arc(0.0, 0.0, sz * 0.38, 0.0, math.tau)
+                cr.fill()
+                cr.restore()
+                render_mesh_cairo(
+                    cr,
+                    mesh,
+                    fx,
+                    fy - sz * 0.52 + bob,
+                    sz * 1.15,
+                    yaw=float(item.get("spin_angle", 0.0)),
+                    pitch=0.22,
+                )
+                return
             pb = self._get_cached_pixbuf(item.get("asset_path"), sz)
             if pb is not None:
                 cr.save()

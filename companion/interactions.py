@@ -19,7 +19,8 @@ BUILTIN_INTERACTIONS: List[Dict[str, Any]] = [
         "mood": "sleepy",
         "speech_lines": [
             "*stretches* Good moment to save your work.",
-            "Quick posture check—shoulders down.",
+            "Quick breather—grab a sip of water if you've been locked in.",
+            "*yawn* Still hanging out here whenever you need a hand.",
         ],
         "motion_trigger": "poke",
         "particles": "z",

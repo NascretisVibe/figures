@@ -623,7 +623,7 @@ APP_PROFILES = {
     "snap": {
         "app_id": "snap",
         "display_name": "Snap!",
-        "mascot_name": "Snap! Guide",
+        "mascot_name": "Alonzo",
         "character_dir": None,
         "greeting": "Blocks snapped and ready! Want to build custom blocks, lists, recursion, or map a Snap! idea to Python?",
         "persona_prompt": (
@@ -660,7 +660,7 @@ APP_PROFILES = {
     "scratch": {
         "app_id": "scratch",
         "display_name": "Scratch",
-        "mascot_name": "Scratch Guide",
+        "mascot_name": "Scratch Cat",
         "character_dir": None,
         "greeting": "Green flag ready! Alternate sibling under Snap! — ask about costumes, broadcasts, clones, or My Blocks.",
         "persona_prompt": (

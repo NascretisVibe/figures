@@ -2369,8 +2369,8 @@ def run_companion_app(
     def _is_animalese_effective(app_id, voice_mode):
         return _effective_sentence_mode(app_id, voice_mode) == "animalese"
 
-    def _speak_in_bubble(text, mood="idle"):
-        sm.set_mood(mood)
+    def _speak_in_bubble(text, mood="idle", *, thinking_glow=False):
+        sm.set_mood(mood, thinking_glow=thinking_glow)
         state["sentence_audio_active"] = False
         state["tts_req_seq"] += 1
         req_seq = state["tts_req_seq"]
@@ -2935,9 +2935,9 @@ def run_companion_app(
             except Exception:
                 pass
         if speech:
-            _speak_in_bubble(speech, mood=mood)
+            _speak_in_bubble(speech, mood=mood, thinking_glow=False)
         else:
-            sm.set_mood(mood)
+            sm.set_mood(mood, thinking_glow=False)
         status_lbl.set_text(f"Interaction: {payload.get('label') or state['last_interaction']}")
         _refresh_debug_inspector()
 
@@ -5976,12 +5976,21 @@ def run_companion_app(
                 if auto_react_check.get_active():
                     bubble_txt = reaction.get("bubble") or ""
                     mood = reaction.get("mood") or "idle"
+                    active_work = bool(
+                        mood == "thinking"
+                        and merged.get("event") in ("PreInvocation", "PreToolUse", "PostToolUse")
+                    )
                     if bubble_txt:
-                        _speak_in_bubble(bubble_txt, mood=mood)
+                        _speak_in_bubble(bubble_txt, mood=mood, thinking_glow=active_work)
                     else:
-                        sm.set_mood(mood)
+                        sm.set_mood(mood, thinking_glow=active_work)
                 else:
-                    sm.set_mood(reaction.get("mood") or "idle")
+                    mood = reaction.get("mood") or "idle"
+                    active_work = bool(
+                        mood == "thinking"
+                        and merged.get("event") in ("PreInvocation", "PreToolUse", "PostToolUse")
+                    )
+                    sm.set_mood(mood, thinking_glow=active_work)
                 conv_id = merged.get("conversation_id") or ""
                 if (
                     reaction.get("compact_hint")

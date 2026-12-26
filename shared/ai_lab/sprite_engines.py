@@ -2223,6 +2223,191 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
         cr.restore()
 
 
+class Mesh3DEngine(SpriteEngineBase):
+    """Lightweight real-time 3D mesh renderer (.glb / .obj) with mood-reactive spin & gaze."""
+
+    engine_id = "mesh_3d"
+    label = "3D Mesh Renderer (.glb / .obj)"
+    uses_rig = False
+    renders_procedural = True
+    paper_shadow = False
+
+    def __init__(self) -> None:
+        self.spin_speed: float = 0.75
+        self.pitch_deg: float = 12.0
+        self.look_tracking: bool = True
+        self.wireframe_edges: bool = False
+        self.model_path: str = ""
+        self.pack_dir: Optional[str] = None
+        self.yaw: float = 0.0
+        self.look_x: float = 0.0
+        self.look_y: float = 0.0
+        self.spin_boost: float = 0.0
+        self._mesh_cache_key: Optional[str] = None
+        self._mesh_obj: Any = None
+        self._audio_monitor: Any = None
+
+    def reset(self) -> None:
+        self.yaw = 0.0
+        self.spin_boost = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "spin_speed" in params:
+            self.spin_speed = _clamp(float(params["spin_speed"]), -3.0, 3.0)
+        if "pitch_deg" in params:
+            self.pitch_deg = _clamp(float(params["pitch_deg"]), -45.0, 45.0)
+        if "look_tracking" in params:
+            self.look_tracking = bool(params["look_tracking"])
+        if "wireframe_edges" in params:
+            self.wireframe_edges = bool(params["wireframe_edges"])
+        if "model_path" in params:
+            val = str(params["model_path"] or "").strip()
+            if val != self.model_path:
+                self.model_path = val
+                self._mesh_cache_key = None
+        if "pack_dir" in params:
+            val = str(params["pack_dir"] or "").strip()
+            if val != (self.pack_dir or ""):
+                self.pack_dir = val or None
+                self._mesh_cache_key = None
+
+    def set_look_target(self, nx: float, ny: float) -> None:
+        self.look_x = _clamp(float(nx), -1.0, 1.0)
+        self.look_y = _clamp(float(ny), -1.0, 1.0)
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        self.spin_boost += 4.2 if fx >= 0.0 else -4.2
+
+    def trigger_spin(self, turns: float = 1.0) -> None:
+        self.spin_boost += float(turns or 1.0) * 6.2
+
+    def _resolve_mesh_path(self) -> Optional[Path]:
+        if self.model_path:
+            mp = Path(self.model_path).expanduser()
+            if mp.is_file() and mp.suffix.lower() in (".glb", ".obj"):
+                return mp
+        if self.pack_dir:
+            pdir = Path(self.pack_dir)
+            if pdir.is_dir():
+                for fixed in ("model.glb", "model.obj"):
+                    cand = pdir / fixed
+                    if cand.is_file():
+                        return cand
+                for pat in ("*.glb", "*.obj"):
+                    matches = sorted(pdir.glob(pat))
+                    if matches:
+                        return matches[0]
+        return None
+
+    def _get_mesh(self) -> Any:
+        from .mesh3d import create_demo_prism_mesh, load_mesh_3d
+
+        target = self._resolve_mesh_path()
+        cache_key = str(target) if target is not None else "__demo_prism__"
+        if self._mesh_obj is not None and self._mesh_cache_key == cache_key:
+            return self._mesh_obj
+        if target is not None:
+            try:
+                self._mesh_obj = load_mesh_3d(target)
+                self._mesh_cache_key = cache_key
+                return self._mesh_obj
+            except Exception:
+                pass
+        self._mesh_obj = create_demo_prism_mesh()
+        self._mesh_cache_key = "__demo_prism__"
+        return self._mesh_obj
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        dt = _clamp(float(dt or 0.0), 0.0, 0.1)
+        mood = (getattr(state_machine, "mood", "idle") or "idle").lower()
+        speaking = bool(getattr(state_machine, "speaking", False))
+        speed_mult = 1.0
+        if mood == "asleep":
+            speed_mult = 0.08
+        elif mood == "sleepy":
+            speed_mult = 0.28
+        elif mood == "happy":
+            speed_mult = 1.85
+        elif mood == "thinking":
+            speed_mult = 0.45
+        elif mood == "alert":
+            speed_mult = 1.4
+        if speaking:
+            speed_mult += 0.35
+        self.yaw += (self.spin_speed * speed_mult + self.spin_boost) * dt
+        self.spin_boost *= math.exp(-3.4 * dt)
+
+    def draw_procedural(
+        self,
+        cr: Any,
+        state_machine: Any,
+        anchor_x: float,
+        anchor_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        from .mesh3d import render_mesh_cairo
+
+        mesh = self._get_mesh()
+        t = float(getattr(state_machine, "elapsed_s", 0.0) or 0.0)
+        mood = (getattr(state_machine, "mood", "idle") or "idle").lower()
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
+
+        sz = max(72.0, min(float(width), float(height)) * 0.94)
+        bob = math.sin(t * 2.2) * (3.0 if mood != "asleep" else 1.0)
+        hop = -abs(math.sin(t * 5.2)) * 8.0 if mood == "happy" else 0.0
+        cx = float(anchor_x)
+        cy = float(anchor_y) - sz * 0.50 + bob + hop
+
+        yaw = self.yaw + (math.sin(t * 7.5) * 0.14 if speaking else 0.0)
+        pitch = math.radians(self.pitch_deg)
+        roll = 0.0
+        scale_x = 1.0
+        scale_y = 1.0
+
+        if self.look_tracking and mood != "asleep":
+            yaw += self.look_x * 0.35
+            pitch += self.look_y * 0.22
+        if mood == "thinking":
+            roll = 0.14 + math.sin(t * 1.4) * 0.04
+        elif mood == "sleepy":
+            roll = -0.14
+            pitch += 0.16
+        elif mood == "asleep":
+            roll = -0.34
+            pitch += 0.24
+            cy += sz * 0.10
+        elif speaking and mouth_open:
+            scale_x = 0.96
+            scale_y = 1.06
+
+        # Soft ground shadow
+        cr.save()
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
+        cr.translate(float(anchor_x), float(anchor_y) - 4.0)
+        cr.scale(1.0, 0.26)
+        cr.arc(0.0, 0.0, sz * 0.36, 0.0, math.tau)
+        cr.fill()
+        cr.restore()
+
+        render_mesh_cairo(
+            cr,
+            mesh,
+            cx,
+            cy,
+            sz,
+            yaw=yaw,
+            pitch=pitch,
+            roll=roll,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            wireframe=self.wireframe_edges,
+        )
+
+
 SPRITE_ENGINE_REGISTRY: Dict[str, Type[SpriteEngineBase]] = {}
 
 
@@ -2245,6 +2430,7 @@ for _cls in (
     Puppet25DParallaxEngine,
     PosePuppetAnimationEngine,
     OscilloscopeCrtEngine,
+    Mesh3DEngine,
 ):
     register_sprite_engine(_cls)
 

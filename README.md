@@ -94,6 +94,14 @@ The HTTP IPC server listens on `http://127.0.0.1:18421` (`GET /health`, `GET /li
 python3 -W default -m unittest discover -s tests -q
 ```
 
+## Credits & Third-Party Mascot Packs
+
+Optional private companion packs are kept out of the clean public `figures` core repository and credited here for clarity:
+
+- **Chibi Godette Cutout** — artwork by [croben](https://croben.itch.io/).
+- **Scratch Cat** — default Scratch 3.0 sprite by the MIT Scratch Team (CC BY-SA 2.0).
+- **Alonzo** — Snap! mascot from UC Berkeley.
+
 ---
 
 *Built and handed over to **Kami** and the **Figures** workshop by **Neon & Helium** (Antigravity) — may your rigs stay crisp, your masks non-destructive, and your context lean.* ✨

@@ -26,7 +26,7 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "palette_tray", "label": "Paint Palette & Brushes", "slot": "right"},
     {"id": "photo_camera", "label": "Photo Camera (Cutout/Studio)", "slot": "right"},
     {"id": "synth_deck", "label": "Mini Cassette / Synth Deck", "slot": "left"},
-    {"id": "godette_plush", "label": "Godette 3D Plushie", "slot": "right"},
+    {"id": "godette_plush", "label": "Godette 3D Plushie (Spinning)", "slot": "right"},
 ]
 
 
@@ -103,6 +103,34 @@ def resolve_decor_asset_path(
                 return cand
         return None
 
+    return None
+
+
+def resolve_decor_mesh_path(
+    kind: str,
+    item_id: str,
+    app_id: Optional[str] = None,
+    assets_dir: Optional[Path] = None,
+    rooms_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    """Locate optional drop-in 3D mesh (.glb / .obj) for live spinning decor props."""
+    a_dir = Path(assets_dir) if assets_dir is not None else DEFAULT_ASSETS_DIR
+    r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    clean_kind = (kind or "").strip().lower()
+    clean_id = (item_id or "").strip().lower()
+    clean_app = (app_id or "").strip().lower()
+    if clean_kind not in ("charms", "furniture"):
+        return None
+    for ext in (".glb", ".obj"):
+        candidates: List[Path] = []
+        if clean_app:
+            candidates.append(r_dir / clean_app / "decor" / clean_kind / f"{clean_id}{ext}")
+            candidates.append(r_dir / clean_app / "decor" / f"{clean_id}{ext}")
+        candidates.append(a_dir / "decor" / clean_kind / f"{clean_id}{ext}")
+        candidates.append(a_dir / "decor" / f"{clean_id}{ext}")
+        for cand in candidates:
+            if cand.is_file():
+                return cand
     return None
 
 
@@ -402,6 +430,10 @@ class RoomDecorStage:
                     "asset_path": resolve_decor_asset_path(
                         "furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir
                     ),
+                    "mesh_path": resolve_decor_mesh_path(
+                        "furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir
+                    ),
+                    "spin_angle": self.elapsed_s * 1.15,
                 }
             )
 

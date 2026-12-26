@@ -515,6 +515,19 @@ def _register_builtins() -> None:
         ],
         "Zero-PNG procedural Cairo phosphor oscilloscope reacting live to speech amplitude, gaze, pokes, and mood.",
     )
+    register_engine_settings(
+        "motion",
+        "mesh_3d",
+        "3D Mesh Renderer (.glb / .obj)",
+        [
+            {"key": "spin_speed", "label": "Spin Speed (rad/s)", "kind": "float", "default": 0.75, "min": -3.0, "max": 3.0, "step": 0.05},
+            {"key": "pitch_deg", "label": "Camera Pitch (°)", "kind": "float", "default": 12.0, "min": -45.0, "max": 45.0, "step": 1.0},
+            {"key": "look_tracking", "label": "Follow Cursor Gaze", "kind": "bool", "default": True},
+            {"key": "wireframe_edges", "label": "Facet Wireframe Edges", "kind": "bool", "default": False},
+            {"key": "model_path", "label": "Override .glb/.obj Path", "kind": "text", "default": ""},
+        ],
+        "Lightweight real-time 3D software renderer for .glb/.obj companion meshes (zero OpenGL/Blender runtime needed).",
+    )
 
 
 _register_builtins()
