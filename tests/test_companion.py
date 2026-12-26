@@ -53,6 +53,8 @@ class TestCompanionProfilesAndRag(unittest.TestCase):
                 "lmms",
                 "godot",
                 "snap",
+                "scratch",
+                "turbowarp",
                 "cachyos",
                 "kde_kori",
                 "kde_konqi",

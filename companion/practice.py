@@ -181,6 +181,8 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "audacity": AUDACITY_TRACK,
     "lmms": LMMS_TRACK,
     "snap": SNAP_TRACK,
+    "scratch": SNAP_TRACK,
+    "turbowarp": SNAP_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)
@@ -279,6 +281,12 @@ POST_GRAD_CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "snap": [
         {"id": "snap_pg_t5_hof", "tier": 5, "title": "Studio: Custom Higher-Order Block Library", "goal": "Build and export a reusable XML block library containing 3 utility reporter/predicate blocks.", "hint": "File -> Export blocks... creates shareable XML libraries."},
         {"id": "snap_pg_t6_bridge_py", "tier": 6, "title": "Studio: Port a Snap! Prototype to Python/Godot", "goal": "Take one working Snap! mini-game or generator and rewrite its core loop cleanly in GDScript or Python.", "hint": "Map sprites to classes/scenes and broadcasts to signals."},
+    ],
+    "scratch": [
+        {"id": "scr_pg_t5_sb3", "tier": 5, "title": "Studio: Optimize & Profile a 300-Clone `.sb3`", "goal": "Keep frame times smooth with 'Run without screen refresh' and clean clone lifecycles.", "hint": "Test inside TurboWarp to compare compiler speedup."},
+    ],
+    "turbowarp": [
+        {"id": "tw_pg_t5_pack", "tier": 5, "title": "Studio: Package a Standalone Desktop/Web Build", "goal": "Export an `.sb3` game via TurboWarp Packager with custom icon, widescreen stage, and clean controls.", "hint": "Enable High Quality Pen only when needed for vector crispness."},
     ],
 }
 

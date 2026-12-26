@@ -26,6 +26,7 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "palette_tray", "label": "Paint Palette & Brushes", "slot": "right"},
     {"id": "photo_camera", "label": "Photo Camera (Cutout/Studio)", "slot": "right"},
     {"id": "synth_deck", "label": "Mini Cassette / Synth Deck", "slot": "left"},
+    {"id": "godette_plush", "label": "Godette 3D Plushie", "slot": "right"},
 ]
 
 
@@ -38,9 +39,9 @@ def style_hint_for_app(app_id: Optional[str]) -> str:
         return "watercolor"
     if key == "inkscape":
         return "vector"
-    if key == "audacity":
+    if key in ("audacity", "lmms"):
         return "retro_audio"
-    if key == "firefox":
+    if key in ("firefox", "snap", "scratch", "turbowarp"):
         return "vector"
     return "cyber_neon"
 

@@ -200,10 +200,14 @@ from .profiles import (  # noqa: E402
     APP_PROFILES,
     COMPANION_MODES,
     get_companion_category,
+    get_companion_parent,
+    get_companion_siblings,
+    get_companion_variants,
     get_default_app_id,
     get_mode,
     get_profile,
     group_profile_ids,
+    is_variant_companion,
     list_character_styles,
     list_mode_ids,
     list_profile_ids,
@@ -786,11 +790,13 @@ def run_companion_app(
             picker_list_box.remove(ch)
         q = str(filter_text or "").strip().lower()
         cur_id = state.get("app_id") or profile["app_id"]
+        cur_parent = get_companion_parent(cur_id)
         disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
         vis_ids = [
             pid for pid in list_profile_ids(base_only=bool(state.get("base_only")))
             if pid == "pepako_puppet" or pid == cur_id or pid not in disabled_set
         ]
+        vis_set = set(vis_ids)
         if q:
             vis_ids = [
                 pid for pid in vis_ids
@@ -798,19 +804,23 @@ def run_companion_app(
                 or q in get_profile(pid)["display_name"].lower()
                 or q in get_profile(pid)["mascot_name"].lower()
             ]
-        groups = group_profile_ids(vis_ids)
+            top_ids = vis_ids
+        else:
+            top_ids = [pid for pid in vis_ids if not is_variant_companion(pid)]
+        groups = group_profile_ids(top_ids)
         if not groups:
             picker_list_box.pack_start(Gtk.Label(label="No matching companions.", xalign=0.0), False, False, 4)
             picker_vbox.show_all()
             return
-        cur_cat, _ = get_companion_category(cur_id)
         for cid, clabel, ids in groups:
-            def _make_btn(pid):
+            def _make_btn(pid, indent=0):
                 prof = get_profile(pid)
                 dot = "● " if pid == cur_id else "   "
                 suffix = "" if prof["character_dir"] else " (placeholder)"
                 btn = Gtk.Button(label=f"{dot}{prof['mascot_name']}  ·  {prof['display_name']}{suffix}")
                 btn.set_relief(Gtk.ReliefStyle.NONE)
+                if indent:
+                    btn.set_margin_start(indent)
                 try:
                     btn.get_child().set_xalign(0.0)
                     btn.get_child().set_ellipsize(3)
@@ -825,21 +835,24 @@ def run_companion_app(
                 btn.connect("clicked", _pick)
                 return btn
 
-            if cid == "models" and not q:
-                exp = Gtk.Expander(label=f"{clabel} ({len(ids)})")
-                exp.set_expanded(cur_cat == "models")
-                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                for pid in ids:
-                    inner.pack_start(_make_btn(pid), False, False, 0)
-                exp.add(inner)
-                picker_list_box.pack_start(exp, False, False, 2)
-            else:
-                hdr = Gtk.Label(xalign=0.0)
-                hdr.set_markup(f"<small><b>{GLib.markup_escape_text(clabel)}</b></small>")
-                hdr.set_margin_top(4)
-                picker_list_box.pack_start(hdr, False, False, 0)
-                for pid in ids:
-                    picker_list_box.pack_start(_make_btn(pid), False, False, 0)
+            hdr = Gtk.Label(xalign=0.0)
+            hdr.set_markup(f"<small><b>{GLib.markup_escape_text(clabel)}</b></small>")
+            hdr.set_margin_top(4)
+            picker_list_box.pack_start(hdr, False, False, 0)
+            for pid in ids:
+                picker_list_box.pack_start(_make_btn(pid), False, False, 0)
+                if not q:
+                    v_kids = [vid for vid in get_companion_variants(pid) if vid in vis_set]
+                    if v_kids:
+                        v_lbl = "Models / Crew" if pid == "antigravity_tan" else "Alternates"
+                        exp = Gtk.Expander(label=f"{v_lbl} ({len(v_kids)})")
+                        exp.set_margin_start(14)
+                        exp.set_expanded(cur_parent == pid or cur_id in v_kids)
+                        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                        for vid in v_kids:
+                            inner.pack_start(_make_btn(vid, indent=6), False, False, 0)
+                        exp.add(inner)
+                        picker_list_box.pack_start(exp, False, False, 1)
         picker_vbox.show_all()
 
     picker_search.connect("search-changed", lambda e: _rebuild_picker_list(e.get_text()))
@@ -6536,14 +6549,16 @@ def run_companion_app(
 
         menu.append(Gtk.SeparatorMenuItem())
 
-        # 3. Companions submenu (Core at top + clean category submenus + Studio/Forge)
+        # 3. Companions submenu (Core at top + category submenus with nested variants + Sibling Corridor + Studio/Forge)
         comp_sub = Gtk.Menu()
         disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
         visible_ids = [
             pid for pid in list_profile_ids(base_only=bool(state.get("base_only")))
             if pid == "pepako_puppet" or pid == state["app_id"] or pid not in disabled_set
         ]
-        grouped = group_profile_ids(visible_ids)
+        vis_set = set(visible_ids)
+        top_ids = [pid for pid in visible_ids if not is_variant_companion(pid)]
+        grouped = group_profile_ids(top_ids)
         for cid, clabel, ids in grouped:
             if cid == "core":
                 for pid in ids:
@@ -6561,9 +6576,45 @@ def run_companion_app(
                     sub_i = Gtk.MenuItem(label=f"{prefix}{p_info['mascot_name']} — {p_info['display_name']}")
                     sub_i.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
                     cat_menu.append(sub_i)
+                    v_kids = [vid for vid in get_companion_variants(pid) if vid in vis_set]
+                    if v_kids:
+                        v_menu = Gtk.Menu()
+                        for vid in v_kids:
+                            v_info = get_profile(vid)
+                            v_dot = "● " if state["app_id"] == vid else "   "
+                            vi = Gtk.MenuItem(label=f"{v_dot}{v_info['mascot_name']} — {v_info['display_name']}")
+                            vi.connect("activate", lambda _i, target=vid: _switch_app(target, sync_combo=True))
+                            v_menu.append(vi)
+                        v_lbl = f"{p_info['mascot_name']} Models / Crew ({len(v_kids)})" if pid == "antigravity_tan" else f"{p_info['mascot_name']} Alternates ({len(v_kids)})"
+                        v_item = Gtk.MenuItem(label=v_lbl)
+                        v_item.set_submenu(v_menu)
+                        cat_menu.append(v_item)
                 cat_item = Gtk.MenuItem(label=f"{clabel} ({len(ids)})")
                 cat_item.set_submenu(cat_menu)
                 comp_sub.append(cat_item)
+        sibs = [s for s in get_companion_siblings(state["app_id"], limit=3) if s in vis_set]
+        if sibs:
+            comp_sub.append(Gtk.SeparatorMenuItem())
+            sib_names = ", ".join(get_profile(s)["mascot_name"] for s in sibs)
+            m_sib_corr = Gtk.MenuItem(label=f"Open Sibling Corridor ({sib_names})")
+
+            def _open_sib_corr(_i, _sibs=sibs):
+                cur_a = state["app_id"]
+                d_cur = load_room_decor(cur_a)
+                d_cur["corridor_partners"] = list(_sibs)
+                d_cur["corridor_partner"] = _sibs[0]
+                save_room_decor(cur_a, d_cur)
+                state["syncing_ui"] = True
+                try:
+                    corridor_combo.set_active_id(_sibs[0])
+                finally:
+                    state["syncing_ui"] = False
+                status_lbl.set_text(
+                    f"Sibling Corridor active with: {', '.join(get_profile(s)['mascot_name'] for s in _sibs)}"
+                )
+
+            m_sib_corr.connect("activate", _open_sib_corr)
+            comp_sub.append(m_sib_corr)
         comp_sub.append(Gtk.SeparatorMenuItem())
         m_studio_q = Gtk.MenuItem(label="Companion Studio & Manager...")
         m_studio_q.connect("activate", lambda _i: _open_companion_studio_dialog())
@@ -6776,7 +6827,19 @@ def run_companion_app(
         m_sz_dn.connect("activate", lambda _i: _adjust_mascot_scale(delta=-0.15))
         m_sz_rst = Gtk.MenuItem(label="Size: Reset (100%)")
         m_sz_rst.connect("activate", lambda _i: _adjust_mascot_scale(reset=True))
-        for bi in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, Gtk.SeparatorMenuItem(), m_sz_up, m_sz_dn, m_sz_rst, Gtk.SeparatorMenuItem(), m_ws):
+        is_napping = sm.mood in ("sleepy", "asleep")
+        m_nap = Gtk.MenuItem(label="Wake Up" if is_napping else "Take a Nap (Asleep)")
+
+        def _toggle_nap(_i, _nap=is_napping):
+            if _nap:
+                sm.set_mood("idle")
+                status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} woke up.")
+            else:
+                sm.set_mood("asleep")
+                status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} is taking a nap (asleep).")
+
+        m_nap.connect("activate", _toggle_nap)
+        for bi in (m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, m_nap, Gtk.SeparatorMenuItem(), m_sz_up, m_sz_dn, m_sz_rst, Gtk.SeparatorMenuItem(), m_ws):
             beh_sub.append(bi)
         m_beh = Gtk.MenuItem(label="Behavior & Window")
         m_beh.set_submenu(beh_sub)
@@ -9421,6 +9484,12 @@ def run_companion_app(
         box = dlg.get_content_area()
         box.set_border_width(10)
         box.set_spacing(6)
+        sibs_here = get_companion_siblings(cur_app, limit=3)
+        if sibs_here:
+            sib_btn = Gtk.Button(
+                label=f"Select Siblings ({', '.join(get_profile(s)['mascot_name'] for s in sibs_here)})"
+            )
+            box.pack_start(sib_btn, False, False, 0)
         sc = Gtk.ScrolledWindow()
         sc.set_vexpand(True)
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -9432,6 +9501,11 @@ def run_companion_app(
             cb.set_active(pid in cur_set)
             inner.pack_start(cb, False, False, 0)
             checks[pid] = cb
+        if sibs_here:
+            def _pick_sibs(_b):
+                for _k, _cb in checks.items():
+                    _cb.set_active(_k in sibs_here)
+            sib_btn.connect("clicked", _pick_sibs)
         sc.add(inner)
         box.pack_start(sc, True, True, 0)
         dlg.show_all()
@@ -9536,6 +9610,7 @@ def run_companion_app(
             silent_obs.add(state["app_id"], "User stepped away (☕ BRB)", kind="gesture"),
             _append_chat("Gesture", "☕ BRB logged."),
             _speak_in_bubble(pick_phrase(state["app_id"], "brb"), mood="asleep"),
+            setattr(sm, "post_speak_mood", "asleep"),
             status_lbl.set_text("BRB mode ON (logged, Hold enabled, 0 API cost)."),
         ),
     )

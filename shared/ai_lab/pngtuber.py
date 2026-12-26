@@ -233,6 +233,7 @@ class PngTuberStateMachine:
         blink_max_s=5.4,
         blink_duration_s=0.13,
         sleepy_after_s=240.0,
+        asleep_after_s=300.0,
         pose_shifted_moods=None,
         available_states=None,
         float_amplitude=0.0,
@@ -273,8 +274,10 @@ class PngTuberStateMachine:
         self.scale_y = 1.0
 
         self.sleepy_after_s = float(sleepy_after_s)
+        self.asleep_after_s = float(asleep_after_s)
         self.idle_seconds = 0.0
         self.auto_sleepy = False
+        self.post_speak_mood = None
         self.fidget_timer_s = self._rng.uniform(14.0, 24.0)
         self.sleep_z_timer_s = 0.8
         self.thinking_elapsed_s = 0.0
@@ -503,6 +506,7 @@ class PngTuberStateMachine:
             self.bounce_vel = -25.0
             self.emit_particles("z", count=2)
         elif clean == "asleep":
+            self.is_blinking = False
             self.bounce_vel = -10.0
             self.emit_particles("z", count=3)
         else:
@@ -528,6 +532,11 @@ class PngTuberStateMachine:
         self.speaking = False
         self.talk_mouth_open = False
         self.speak_remaining_s = 0.0
+        if self.post_speak_mood in VALID_MOODS:
+            self.mood = self.post_speak_mood
+            if self.mood == "asleep":
+                self.is_blinking = False
+        self.post_speak_mood = None
 
     def tick(self, dt):
         """Advance timers, mouth flap, blink, fidget, sleepy drift, particles, and spring physics."""
@@ -538,8 +547,11 @@ class PngTuberStateMachine:
         else:
             self.thinking_elapsed_s = 0.0
 
-        # Blink state machine
-        if self.is_blinking:
+        # Blink state machine (paused while fast asleep)
+        if (self.mood or "idle") == "asleep":
+            self.is_blinking = False
+            self.blink_elapsed_s = 0.0
+        elif self.is_blinking:
             self.blink_elapsed_s += dt
             if self.blink_elapsed_s >= self.blink_duration_s:
                 self.is_blinking = False
@@ -581,6 +593,11 @@ class PngTuberStateMachine:
                     self.mood = "sleepy"
                     self.auto_sleepy = True
                     self.emit_particles("z", count=2)
+            elif self.mood == "sleepy" and self.auto_sleepy:
+                if self.asleep_after_s > 0 and self.idle_seconds >= self.asleep_after_s:
+                    self.mood = "asleep"
+                    self.is_blinking = False
+                    self.emit_particles("z", count=3)
             if self.mood in ("sleepy", "asleep"):
                 self.sleep_z_timer_s -= dt
                 if self.sleep_z_timer_s <= 0.0:

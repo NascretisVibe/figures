@@ -14,6 +14,8 @@ CHARACTER_DIR_CANDIDATES = {
     "lmms": [_ASSETS_DIR / "lmms_custom"],
     "godot": [_ASSETS_DIR / "godot_godette"],
     "snap": [_ASSETS_DIR / "snap_custom"],
+    "scratch": [_ASSETS_DIR / "scratch_custom"],
+    "turbowarp": [_ASSETS_DIR / "turbowarp_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -54,6 +56,8 @@ _COMPANION_CATEGORY_MAP = {
     "lmms": "creative",
     "godot": "dev_code",
     "snap": "dev_code",
+    "scratch": "dev_code",
+    "turbowarp": "dev_code",
     "kde_kori": "kde",
     "kde_konqi": "kde",
     "kde_katie": "kde",
@@ -93,6 +97,75 @@ def group_profile_ids(app_ids):
         if aid not in buckets[cid]:
             buckets[cid].append(aid)
     return [(cid, lbl, buckets[cid]) for cid, lbl in COMPANION_CATEGORIES if buckets[cid]]
+
+
+COMPANION_VARIANTS = {
+    "antigravity_tan": (
+        "antigravity",
+        "antigravity_helium",
+        "antigravity_helium_solo",
+        "antigravity_hydrogen",
+        "antigravity_carbon",
+        "antigravity_neon_agent",
+        "antigravity_hydrogen_solo",
+        "antigravity_opus",
+        "antigravity_sonnet_solo",
+        "antigravity_sonnet",
+        "antigravity_nanobanana",
+    ),
+    "snap": ("scratch", "turbowarp"),
+}
+
+_VARIANT_TO_PARENT = {
+    vid: parent
+    for parent, kids in COMPANION_VARIANTS.items()
+    for vid in kids
+}
+
+COMPANION_SIBLING_GROUPS = (
+    (
+        "antigravity_tan",
+        "antigravity",
+        "antigravity_helium",
+        "antigravity_carbon",
+        "antigravity_opus",
+        "antigravity_sonnet",
+        "antigravity_nanobanana",
+    ),
+    ("snap", "scratch", "turbowarp"),
+    ("kde_konqi", "kde_kori", "kde_katie"),
+    ("gimp", "krita", "inkscape"),
+    ("audacity", "lmms"),
+)
+
+
+def get_companion_parent(app_id):
+    """Return parent companion ID if ``app_id`` is a nested variant/alternate, else None."""
+    clean = str(app_id or "").strip().lower()
+    return _VARIANT_TO_PARENT.get(clean)
+
+
+def is_variant_companion(app_id):
+    """Return True if ``app_id`` belongs nested under a parent companion."""
+    return get_companion_parent(app_id) is not None
+
+
+def get_companion_variants(app_id):
+    """Return ordered list of variant/alternate IDs nested under ``app_id``."""
+    clean = str(app_id or "").strip().lower()
+    return list(COMPANION_VARIANTS.get(clean, ()))
+
+
+def get_companion_siblings(app_id, limit=3):
+    """Return up to ``limit`` sibling/family companion IDs for Corridor pairing."""
+    clean = str(app_id or "").strip().lower()
+    found = []
+    for grp in COMPANION_SIBLING_GROUPS:
+        if clean in grp:
+            for member in grp:
+                if member != clean and member not in found:
+                    found.append(member)
+    return found[: max(0, int(limit or 3))]
 
 
 def _resolve_character_dir(candidates, fallback=None):
@@ -581,6 +654,72 @@ APP_PROFILES = {
             {
                 "title": "Bridging Snap! to Python & GDScript",
                 "text": "A custom Snap! block maps straight to `def fn(x):`, `broadcast` maps to Godot signals, and `map`/`keep` map cleanly to Python list comprehensions.",
+            },
+        ],
+    },
+    "scratch": {
+        "app_id": "scratch",
+        "display_name": "Scratch",
+        "mascot_name": "Scratch Guide",
+        "character_dir": None,
+        "greeting": "Green flag ready! Alternate sibling under Snap! — ask about costumes, broadcasts, clones, or My Blocks.",
+        "persona_prompt": (
+            "You are a cheerful, clear Scratch block-coding mentor (an alternate sibling under Snap!). "
+            "Focus on crisp block sequences, visual game feel, clones, broadcasts, and playful remixing."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Sprites, Costumes & Stage",
+                "text": "Each sprite carries its own Costumes, Sounds, and Scripts. Switch costumes inside loops for crisp frame animation.",
+            },
+            {
+                "title": "Events & Broadcasts",
+                "text": "Use `broadcast [message]` and `when I receive [message]` to coordinate level transitions, menus, and multi-sprite interactions.",
+            },
+            {
+                "title": "Clones & Collisions",
+                "text": "Spawn projectiles/enemies with `create clone of [myself]`, run their loop under `when I start as a clone`, and always call `delete this clone` to stay under the 300-clone cap.",
+            },
+            {
+                "title": "Custom My Blocks",
+                "text": "Use 'Make a Block' with 'Run without screen refresh' for instant physics/raycast loops without slow frame stalls.",
+            },
+            {
+                "title": "Sharing & `.sb3` Projects",
+                "text": "File -> Save to your computer exports an `.sb3` archive (a ZIP of `project.json` + assets) that opens cleanly in Scratch or TurboWarp.",
+            },
+        ],
+    },
+    "turbowarp": {
+        "app_id": "turbowarp",
+        "display_name": "TurboWarp",
+        "mascot_name": "TurboWarp Guide",
+        "character_dir": None,
+        "greeting": "Compiler armed at 60 FPS! Alternate sibling under Snap! — ask about JS compilation, extensions, or packaging `.sb3` apps.",
+        "persona_prompt": (
+            "You are TurboWarp's crisp, performance-minded Scratch-compatible guide (an alternate sibling under Snap!). "
+            "Help push `.sb3` projects cleanly with 60 FPS interpolation, custom stage sizes, extensions, and standalone packaging."
+        ),
+        "builtin_docs": [
+            {
+                "title": "60 FPS & JavaScript Compiler",
+                "text": "TurboWarp compiles Scratch blocks to JavaScript (often 20x-100x faster). Toggle '60 FPS' or 'Interpolation' carefully if frame-counted physics expect 30 FPS.",
+            },
+            {
+                "title": "Custom Stage Size & Limits",
+                "text": "Use Advanced Settings to unlock widescreen stages (e.g. 640x360), higher clone limits, and disable fencing for smooth off-screen sprites.",
+            },
+            {
+                "title": "TurboWarp Extensions",
+                "text": "Load extra blocks (Gamepad, Files, Local Storage, WebSockets, Box2D) while keeping track of whether vanilla Scratch compatibility matters.",
+            },
+            {
+                "title": "Packager to HTML / Desktop",
+                "text": "TurboWarp Packager bundles any `.sb3` into a standalone HTML file, Electron desktop build, or ZIP ready for itch.io.",
+            },
+            {
+                "title": "Vanilla `.sb3` Compatibility",
+                "text": "Avoid TurboWarp-only extension blocks if you want your `.sb3` to still run cleanly on scratch.mit.edu.",
             },
         ],
     },

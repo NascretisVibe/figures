@@ -145,7 +145,7 @@ def evaluate_sleep_condition(
     circadian_enabled: bool = True,
     just_resumed: bool = False,
     metrics: Optional[Dict[str, Any]] = None,
-    long_idle_s: float = 1500.0,
+    long_idle_s: float = 420.0,
 ) -> Dict[str, Any]:
     """Determine whether ``app_id`` should drift into sleepy/asleep mood (with special fatigue rules for CachyOS-tan)."""
     aid = str(app_id or "").strip().lower()
@@ -157,9 +157,9 @@ def evaluate_sleep_condition(
             "note": "PC just woke from sleep mode",
         }
 
-    eff_idle_limit = max(60.0, float(long_idle_s or 1500.0))
+    eff_idle_limit = max(60.0, float(long_idle_s or 420.0))
     if aid == "cachyos":
-        eff_idle_limit = max(eff_idle_limit, 1800.0)
+        eff_idle_limit = max(eff_idle_limit, 600.0)
     if float(idle_s or 0.0) >= eff_idle_limit:
         return {
             "should_sleep": True,

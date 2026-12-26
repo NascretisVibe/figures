@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-26T19:45:42.282333+00:00",
+  "generated_at": "2026-12-26T20:27:30.303774+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -14,7 +14,9 @@
     "cachyos_custom",
     "carbon_orchestrator",
     "claude_tan",
+    "decor",
     "firefox_kit",
+    "godot_godette",
     "helium_agent",
     "helium_solo",
     "hydrogen_agent",
