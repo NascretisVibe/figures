@@ -321,6 +321,24 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "In Snap!, use File -> Export project... (.xml) into Downloads/Documents, then click 'Sync Now' or 'Start Live Watcher'.",
         ],
     },
+    "scratch": {
+        "target": "scratch",
+        "title": "Scratch 3.0 & TurboWarp Bridge (.sb3 + Electron CDP)",
+        "kind": "auto_install",
+        "bridge_subdir": "scratch",
+        "manifest_rel": "figures_scratch_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": (
+            "Installs ~/.local/bin/figures-scratch-bridge and figures-scratch-launch to inspect/build runnable .sb3 "
+            "games and drive Flatpak edu.mit.Scratch live via Electron CDP (127.0.0.1:9229) without hijacking your mouse."
+        ),
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install scratch).",
+            "Launch Scratch via ~/.local/bin/figures-scratch-launch (adds --remote-debugging-port=9229).",
+            "Click 'Sync Now' or 'Start Live Watcher' so Scratch Cat can inspect, build, and push .sb3 projects live.",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -344,6 +362,8 @@ def _guide_key(app_id: str) -> str:
         return "kde"
     if clean.startswith("antigravity"):
         return "antigravity"
+    if clean == "turbowarp":
+        return "scratch"
     return clean
 
 
@@ -453,6 +473,17 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
         return "godot binary not on PATH (project.godot/.tscn read-only inspection works standalone)"
     if gkey == "snap":
         return "Watches exported Snap! .xml files in ~/Downloads and ~/Documents"
+    if gkey == "scratch":
+        has_fp = bool(shutil.which("flatpak"))
+        cdp_up = False
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:9229/json", timeout=0.35) as _r:
+                cdp_up = _r.status == 200
+        except Exception:
+            cdp_up = False
+        fp_txt = "Flatpak ready" if has_fp else "flatpak not found"
+        cdp_txt = "CDP :9229 LIVE" if cdp_up else "CDP :9229 offline (use figures-scratch-launch)"
+        return f"{fp_txt} · {cdp_txt} · .sb3 compiler/inspector"
     return ""
 
 
@@ -465,7 +496,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -568,6 +599,7 @@ def list_all_bridge_setups(
             "lmms",
             "godot",
             "snap",
+            "scratch",
             "kde_konqi",
             "cachyos",
             "antigravity_tan",
@@ -650,7 +682,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch"):
             script_name = f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -684,7 +716,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR

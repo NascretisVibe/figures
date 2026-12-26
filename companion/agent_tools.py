@@ -293,6 +293,20 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "inspect_project": "read_only",
         "list_sprites_and_blocks": "read_only",
     },
+    "scratch": {
+        "inspect_project": "read_only",
+        "list_sprites_and_blocks": "read_only",
+        "cdp_status": "read_only",
+        "capture_stage": "read_only",
+        "launch_scratch_cdp": "assisted",
+        "click_green_flag": "assisted",
+        "click_stop": "assisted",
+        "select_sprite": "assisted",
+        "pick_library_sprite": "assisted",
+        "build_sb3": "user_mode",
+        "add_sprite_to_sb3": "user_mode",
+        "load_sb3_live": "user_mode",
+    },
     "kde": {
         "sync_now": "read_only",
     },
@@ -336,6 +350,8 @@ def _bridge_tier_map(app_id: str) -> Optional[Dict[str, str]]:
     clean = sanitize_room_id(app_id)
     if clean.startswith("kde_"):
         return _BRIDGE_ACTION_TIERS["kde"]
+    if clean == "turbowarp":
+        return _BRIDGE_ACTION_TIERS["scratch"]
     return _BRIDGE_ACTION_TIERS.get(clean)
 
 
@@ -1769,6 +1785,26 @@ def execute_agent_tool(
                     act,
                     params=params,
                     xml_path=params.get("xml_path") or None,
+                )
+
+            if clean_app in ("scratch", "turbowarp"):
+                try:
+                    from bridges.scratch.figures_scratch_bridge import execute_scratch_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "scratch", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                gate_roots = (
+                    allowed_roots
+                    if act in ("build_sb3", "add_sprite_to_sb3", "load_sb3_live")
+                    else None
+                )
+                return execute_scratch_action(
+                    act,
+                    params=params,
+                    sb3_path=params.get("sb3_path") or None,
+                    allowed_roots=gate_roots,
+                    cdp_port=int(params.get("cdp_port") or 9229),
                 )
 
             if clean_app.startswith("kde_"):

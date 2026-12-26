@@ -63,6 +63,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_agy_tools.py",
         "tests/test_firefox_tools.py",
         "tests/test_bridges_and_polish.py",
+        "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
 )
@@ -78,6 +79,8 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "lmms": ("bridges/lmms",),
     "godot": ("bridges/godot", "assets/decor/furniture/godette_plush.png", "assets/decor/furniture/godette_plush.glb"),
     "snap": ("bridges/snap",),
+    "scratch": ("bridges/scratch",),
+    "turbowarp": ("bridges/scratch",),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",

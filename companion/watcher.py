@@ -22,6 +22,8 @@ APP_PROCESS_PATTERNS = {
     "audacity": ("audacity",),
     "lmms": ("lmms",),
     "godot": ("godot", "godot4"),
+    "scratch": ("scratch-desktop", "edu.mit.scratch"),
+    "turbowarp": ("turbowarp",),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -33,6 +35,8 @@ APP_LINK_PRIORITY = (
     "audacity",
     "lmms",
     "godot",
+    "scratch",
+    "turbowarp",
     "firefox",
     "antigravity_tan",
 )
