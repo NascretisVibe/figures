@@ -116,12 +116,23 @@ from .pack_manager import (  # noqa: E402
 )
 from .studio import (  # noqa: E402
     EDITABLE_FILES as STUDIO_EDITABLE_FILES,
+    STANDARD_SPRITE_STATES as STUDIO_SPRITE_STATES,
+    attach_companion_mesh,
+    auto_align_sprite_to_idle,
     create_handcrafted_companion,
+    import_companion_sprite,
+    inspect_companion_sprites,
     list_managed_companions,
     load_companion_file,
     save_companion_file,
     set_companion_enabled,
+    update_companion_character_meta,
     validate_companion,
+)
+from .core_updater import (  # noqa: E402
+    apply_safe_core_update,
+    create_core_rollback_snapshot,
+    inspect_core_update_status,
 )
 from .fonts import resolve_bubble_font, sync_companion_fonts  # noqa: E402
 from .heuristics import HeuristicEngine  # noqa: E402
@@ -379,7 +390,7 @@ def run_companion_app(
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
     try:
         GLib.set_prgname("figures")
@@ -1999,6 +2010,66 @@ def run_companion_app(
         "Automatically start the active companion's bridge watcher when switching (never starts if Bridge Access is Off)."
     )
     tab_ext.pack_start(auto_watch_bridge_check, False, False, 0)
+    core_upd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    core_upd_lbl = Gtk.Label(label="Core Updates (kami-local guard): click Check Updates.", xalign=0.0)
+    core_upd_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+    core_upd_check_btn = Gtk.Button(label="Check Updates")
+    core_upd_snap_btn = Gtk.Button(label="Snapshot kami-local")
+    core_upd_apply_btn = Gtk.Button(label="Safe Apply")
+    core_upd_row.pack_start(core_upd_lbl, True, True, 0)
+    core_upd_row.pack_start(core_upd_check_btn, False, False, 0)
+    core_upd_row.pack_start(core_upd_snap_btn, False, False, 0)
+    core_upd_row.pack_start(core_upd_apply_btn, False, False, 0)
+    tab_ext.pack_start(core_upd_row, False, False, 0)
+
+    def _on_core_upd_check(_b=None):
+        core_upd_check_btn.set_sensitive(False)
+        core_upd_lbl.set_text("Checking upstream core updates...")
+
+        def _worker():
+            res = inspect_core_update_status(fetch=True)
+
+            def _done():
+                core_upd_check_btn.set_sensitive(True)
+                core_upd_lbl.set_text(res.get("summary") or str(res.get("recommendation")))
+                ov = res.get("overlapping_files") or []
+                if ov:
+                    core_upd_lbl.set_tooltip_text("Overlapping files:\n" + "\n".join(ov))
+                else:
+                    core_upd_lbl.set_tooltip_text(res.get("summary") or "")
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_core_upd_snap(_b=None):
+        res = create_core_rollback_snapshot(label="manual")
+        core_upd_lbl.set_text(res.get("summary") or "Snapshot failed.")
+        settings_status_lbl.set_text(res.get("summary") or "Snapshot failed.")
+
+    def _on_core_upd_apply(_b=None):
+        core_upd_apply_btn.set_sensitive(False)
+        core_upd_lbl.set_text("Checking overlap & applying safe update...")
+
+        def _worker():
+            res = apply_safe_core_update()
+
+            def _done():
+                core_upd_apply_btn.set_sensitive(True)
+                core_upd_lbl.set_text(res.get("summary") or "Safe apply stopped.")
+                settings_status_lbl.set_text(res.get("summary") or "Safe apply stopped.")
+                if res.get("ok"):
+                    _refresh_extensions_list()
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    core_upd_check_btn.connect("clicked", _on_core_upd_check)
+    core_upd_snap_btn.connect("clicked", _on_core_upd_snap)
+    core_upd_apply_btn.connect("clicked", _on_core_upd_apply)
     ext_list = Gtk.ListBox()
     ext_scroll = Gtk.ScrolledWindow()
     ext_scroll.set_vexpand(False)
@@ -7368,9 +7439,276 @@ def run_companion_app(
         _load_editor_file()
         nb.append_page(e_box, Gtk.Label(label="Hand Editor"))
 
+        # Tab 4: Visual Sprite Maker
+        v_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        v_box.set_border_width(8)
+        v_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        vis_app_combo = Gtk.ComboBoxText()
+        for pid in list_profile_ids(base_only=bool(state.get("base_only"))):
+            vis_app_combo.append(pid, pid)
+        vis_app_combo.set_active_id(state["app_id"])
+        vis_state_combo = Gtk.ComboBoxText()
+        for st_key in STUDIO_SPRITE_STATES:
+            vis_state_combo.append(st_key, st_key)
+        vis_state_combo.set_active_id("idle")
+        vis_onion_cb = Gtk.CheckButton(label="Onion-Skin idle")
+        vis_blink_cb = Gtk.CheckButton(label="Preview Blink/Talk")
+        for w in (vis_app_combo, vis_state_combo, vis_onion_cb, vis_blink_cb):
+            v_top.pack_start(w, w is vis_app_combo, w is vis_app_combo, 0)
+        v_box.pack_start(v_top, False, False, 0)
+
+        v_main = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        v_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        vis_preview = Gtk.Image()
+        vis_preview.set_size_request(220, 220)
+        vis_dim_lbl = Gtk.Label(label="No sprite loaded", xalign=0.5)
+        vis_dim_lbl.set_line_wrap(True)
+        v_left.pack_start(vis_preview, False, False, 0)
+        v_left.pack_start(vis_dim_lbl, False, False, 0)
+        v_main.pack_start(v_left, False, False, 0)
+
+        v_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        vis_norm_cb = Gtk.CheckButton(label="Normalize imported sprite to 512×512 (bottom-aligned)")
+        vis_norm_cb.set_active(True)
+        vis_imp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        vis_replace_btn = Gtk.Button(label="Replace State Image...")
+        vis_align_btn = Gtk.Button(label="Auto-Align to Idle")
+        vis_imp_row.pack_start(vis_replace_btn, True, True, 0)
+        vis_imp_row.pack_start(vis_align_btn, True, True, 0)
+        v_right.pack_start(vis_norm_cb, False, False, 0)
+        v_right.pack_start(vis_imp_row, False, False, 0)
+
+        vis_eng_combo = Gtk.ComboBoxText()
+        vis_eng_combo.append("", "(Default / Auto)")
+        for mid, mlbl in MOTION_STYLES.items():
+            vis_eng_combo.append(mid, mlbl)
+        vis_size_spin = Gtk.SpinButton.new_with_range(96, 480, 10)
+        vis_size_spin.set_value(220)
+        vis_credits_entry = Gtk.Entry()
+        vis_credits_entry.set_placeholder_text("Artist / source credits (optional)")
+        for lbl_txt, widget in (
+            ("Motion Engine:", vis_eng_combo),
+            ("Display Size (px):", vis_size_spin),
+            ("Credits:", vis_credits_entry),
+        ):
+            rr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            ll = Gtk.Label(label=lbl_txt, xalign=0.0)
+            ll.set_width_chars(16)
+            rr.pack_start(ll, False, False, 0)
+            rr.pack_start(widget, True, True, 0)
+            v_right.pack_start(rr, False, False, 0)
+
+        vis_mesh_btn = Gtk.Button(label="Attach 3D Mesh (.glb/.obj)...")
+        vis_save_meta_btn = Gtk.Button(label="Save Metadata & Reload Mascot")
+        vis_export_btn = Gtk.Button(label="Export .companionpack.zip...")
+        vis_act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        vis_act_row.pack_start(vis_save_meta_btn, True, True, 0)
+        vis_act_row.pack_start(vis_export_btn, True, True, 0)
+        v_right.pack_start(vis_mesh_btn, False, False, 0)
+        v_right.pack_start(vis_act_row, False, False, 0)
+        v_main.pack_start(v_right, True, True, 0)
+        v_box.pack_start(v_main, True, True, 0)
+
+        vis_state = {"timer_id": 0, "cycle_idx": 0}
+
+        def _make_checkerboard(sz=220, tile=16):
+            from PIL import Image as _PILImage
+
+            im = _PILImage.new("RGBA", (sz, sz), (218, 222, 228, 255))
+            px = im.load()
+            for yy in range(sz):
+                for xx in range(sz):
+                    if ((xx // tile) + (yy // tile)) % 2 == 1:
+                        px[xx, yy] = (186, 192, 200, 255)
+            return im
+
+        _checker_base = _make_checkerboard(220, 16)
+
+        def _pil_to_pixbuf(pil_img):
+            raw = pil_img.convert("RGBA").tobytes()
+            return GdkPixbuf.Pixbuf.new_from_bytes(
+                GLib.Bytes.new(raw),
+                GdkPixbuf.Colorspace.RGB,
+                True,
+                8,
+                pil_img.width,
+                pil_img.height,
+                pil_img.width * 4,
+            )
+
+        def _refresh_vis_preview(override_state=None):
+            from PIL import Image as _PILImage
+
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            st_k = override_state or vis_state_combo.get_active_id() or "idle"
+            info = inspect_companion_sprites(aid)
+            st_info = (info.get("states") or {}).get(st_k) or {}
+            idle_info = (info.get("states") or {}).get("idle") or {}
+            comp = _checker_base.copy()
+            if vis_onion_cb.get_active() and st_k != "idle" and idle_info.get("exists"):
+                try:
+                    with _PILImage.open(idle_info["path"]) as im_idle:
+                        oi = im_idle.convert("RGBA").resize((220, 220), _PILImage.Resampling.LANCZOS)
+                        alpha = oi.getchannel("A").point(lambda v: int(v * 0.45))
+                        oi.putalpha(alpha)
+                        comp.alpha_composite(oi)
+                except Exception:
+                    pass
+            if st_info.get("exists"):
+                try:
+                    with _PILImage.open(st_info["path"]) as im_st:
+                        fg = im_st.convert("RGBA").resize((220, 220), _PILImage.Resampling.LANCZOS)
+                        comp.alpha_composite(fg)
+                    bb = st_info.get("bbox")
+                    vis_dim_lbl.set_text(
+                        f"{st_k}.png · {st_info['width']}×{st_info['height']}"
+                        + (f" · bbox={bb}" if bb else "")
+                    )
+                except Exception:
+                    vis_dim_lbl.set_text(f"{st_k}.png (unreadable)")
+            else:
+                vis_dim_lbl.set_text(f"{st_k}.png missing (click Replace State Image...)")
+            vis_preview.set_from_pixbuf(_pil_to_pixbuf(comp))
+
+        def _load_vis_meta(_w=None):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            info = inspect_companion_sprites(aid)
+            vis_eng_combo.set_active_id(info.get("sprite_engine") or "")
+            ds = info.get("display_size") or [220, 220]
+            vis_size_spin.set_value(int(ds[0]))
+            vis_credits_entry.set_text(info.get("credits") or "")
+            _refresh_vis_preview()
+
+        def _vis_cycle_tick():
+            seq = ("idle", "blink", "idle", "talk")
+            st_now = seq[vis_state["cycle_idx"] % len(seq)]
+            vis_state["cycle_idx"] += 1
+            _refresh_vis_preview(override_state=st_now)
+            return True
+
+        def _on_vis_blink_toggled(cb):
+            if vis_state["timer_id"]:
+                GLib.source_remove(vis_state["timer_id"])
+                vis_state["timer_id"] = 0
+            if cb.get_active():
+                vis_state["cycle_idx"] = 0
+                vis_state["timer_id"] = GLib.timeout_add(400, _vis_cycle_tick)
+            else:
+                _refresh_vis_preview()
+
+        def _on_vis_replace(_b):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            st_k = vis_state_combo.get_active_id() or "idle"
+            fc = Gtk.FileChooserDialog(
+                title=f"Choose image for {aid}/{st_k}.png",
+                transient_for=dlg,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("Images (PNG, JPG, WebP)")
+            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                flt.add_pattern(pat)
+            fc.add_filter(flt)
+            if fc.run() == Gtk.ResponseType.OK:
+                res = import_companion_sprite(
+                    aid,
+                    st_k,
+                    fc.get_filename(),
+                    normalize_512=vis_norm_cb.get_active(),
+                    bottom_align=True,
+                )
+                if res.get("ok"):
+                    _refresh_vis_preview()
+                    dlg_status.set_text(f"Imported {aid}/{st_k}.png ({res['width']}×{res['height']})")
+                else:
+                    dlg_status.set_text(str(res.get("error") or "Import failed."))
+            fc.destroy()
+
+        def _on_vis_align(_b):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            st_k = vis_state_combo.get_active_id() or "blink"
+            res = auto_align_sprite_to_idle(aid, st_k)
+            if res.get("ok"):
+                _refresh_vis_preview()
+                dlg_status.set_text(f"Aligned {st_k}.png to idle.png (scale={res['scale']})")
+            else:
+                dlg_status.set_text(str(res.get("error") or "Align failed."))
+
+        def _on_vis_attach_mesh(_b):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            fc = Gtk.FileChooserDialog(
+                title=f"Attach 3D mesh for {aid}",
+                transient_for=dlg,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("3D Meshes (.glb, .obj)")
+            flt.add_pattern("*.glb")
+            flt.add_pattern("*.obj")
+            fc.add_filter(flt)
+            if fc.run() == Gtk.ResponseType.OK:
+                res = attach_companion_mesh(aid, fc.get_filename(), compact_glb=True)
+                if res.get("ok"):
+                    dlg_status.set_text(f"Attached {res['model_file']} ({res['bytes'] // 1024} KB) to {aid}.")
+                else:
+                    dlg_status.set_text(str(res.get("error") or "Mesh attach failed."))
+            fc.destroy()
+
+        def _on_vis_save_meta(_b):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            res = update_companion_character_meta(
+                aid,
+                sprite_engine=vis_eng_combo.get_active_id() or "",
+                display_size=int(vis_size_spin.get_value()),
+                credits=vis_credits_entry.get_text().strip(),
+            )
+            if res.get("ok"):
+                if aid == state["app_id"]:
+                    _switch_app(aid, sync_combo=True)
+                dlg_status.set_text(f"Saved character.json metadata for '{aid}'.")
+            else:
+                dlg_status.set_text(str(res.get("error") or "Save failed."))
+
+        def _on_vis_export_pack(_b):
+            aid = vis_app_combo.get_active_id() or state["app_id"]
+            fc = Gtk.FileChooserDialog(
+                title=f"Export {aid}.companionpack.zip",
+                transient_for=dlg,
+                action=Gtk.FileChooserAction.SAVE,
+            )
+            fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+            fc.set_current_name(f"{aid}.companionpack.zip")
+            if fc.run() == Gtk.ResponseType.OK:
+                try:
+                    out_p = export_companion_pack([aid], Path(fc.get_filename()))
+                    dlg_status.set_text(f"Exported pack -> {out_p.get('path') or fc.get_filename()}")
+                except Exception as exc:
+                    dlg_status.set_text(f"Export failed: {exc}")
+            fc.destroy()
+
+        vis_app_combo.connect("changed", _load_vis_meta)
+        vis_state_combo.connect("changed", lambda _w: _refresh_vis_preview())
+        vis_onion_cb.connect("toggled", lambda _w: _refresh_vis_preview())
+        vis_blink_cb.connect("toggled", _on_vis_blink_toggled)
+        vis_replace_btn.connect("clicked", _on_vis_replace)
+        vis_align_btn.connect("clicked", _on_vis_align)
+        vis_mesh_btn.connect("clicked", _on_vis_attach_mesh)
+        vis_save_meta_btn.connect("clicked", _on_vis_save_meta)
+        vis_export_btn.connect("clicked", _on_vis_export_pack)
+        _load_vis_meta()
+        nb.append_page(v_box, Gtk.Label(label="Visual Sprite Maker"))
+
+        def _cleanup_studio_dlg(d, _r):
+            if vis_state["timer_id"]:
+                GLib.source_remove(vis_state["timer_id"])
+                vis_state["timer_id"] = 0
+            d.destroy()
+
         area.pack_start(nb, True, True, 0)
         area.pack_start(dlg_status, False, False, 0)
-        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.connect("response", _cleanup_studio_dlg)
         dlg.show_all()
 
     def _on_style_changed(_combo):

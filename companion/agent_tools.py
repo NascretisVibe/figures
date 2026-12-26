@@ -769,7 +769,8 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                         "type": "STRING",
                         "description": (
                             "'list', 'create', 'read_file', 'write_file', 'validate', 'set_appearance', "
-                            "'extensions_list', 'extensions_check', or 'extensions_approve'."
+                            "'inspect_sprites', 'extensions_list', 'extensions_check', 'extensions_approve', "
+                            "'core_update_status', 'core_update_snapshot', or 'core_update_apply'."
                         ),
                     },
                     "app_id": {"type": "STRING", "description": "Target companion ID."},
@@ -1379,6 +1380,22 @@ def execute_agent_tool(
 
                 ext_id = str(a.get("app_id") or a.get("filename") or "").strip()
                 return approve_extension_for_core(ext_id)
+            if action == "inspect_sprites":
+                from .studio import inspect_companion_sprites
+
+                return inspect_companion_sprites(target_app)
+            if action == "core_update_status":
+                from .core_updater import inspect_core_update_status
+
+                return inspect_core_update_status(fetch=False)
+            if action == "core_update_snapshot":
+                from .core_updater import create_core_rollback_snapshot
+
+                return create_core_rollback_snapshot(label=str(a.get("display_name") or "kami"))
+            if action == "core_update_apply":
+                from .core_updater import apply_safe_core_update
+
+                return apply_safe_core_update()
             return {"ok": False, "error": f"Unknown companion_studio action: {action!r}"}
 
         if tname == "call_companion":

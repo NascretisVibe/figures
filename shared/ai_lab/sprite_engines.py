@@ -2242,6 +2242,9 @@ class Mesh3DEngine(SpriteEngineBase):
         self.yaw: float = 0.0
         self.look_x: float = 0.0
         self.look_y: float = 0.0
+        self.target_look_x: float = 0.0
+        self.target_look_y: float = 0.0
+        self._talk_squash: float = 0.0
         self.spin_boost: float = 0.0
         self._mesh_cache_key: Optional[str] = None
         self._mesh_obj: Any = None
@@ -2249,6 +2252,11 @@ class Mesh3DEngine(SpriteEngineBase):
 
     def reset(self) -> None:
         self.yaw = 0.0
+        self.look_x = 0.0
+        self.look_y = 0.0
+        self.target_look_x = 0.0
+        self.target_look_y = 0.0
+        self._talk_squash = 0.0
         self.spin_boost = 0.0
 
     def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
@@ -2274,14 +2282,19 @@ class Mesh3DEngine(SpriteEngineBase):
                 self._mesh_cache_key = None
 
     def set_look_target(self, nx: float, ny: float) -> None:
-        self.look_x = _clamp(float(nx), -1.0, 1.0)
-        self.look_y = _clamp(float(ny), -1.0, 1.0)
+        tx = _clamp(float(nx), -1.0, 1.0)
+        ty = _clamp(float(ny), -1.0, 1.0)
+        if abs(tx - self.target_look_x) >= 0.03:
+            self.target_look_x = tx
+        if abs(ty - self.target_look_y) >= 0.03:
+            self.target_look_y = ty
 
     def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
-        self.spin_boost += 4.2 if fx >= 0.0 else -4.2
+        delta = 4.2 if fx >= 0.0 else -4.2
+        self.spin_boost = _clamp(self.spin_boost + delta, -6.0, 6.0)
 
     def trigger_spin(self, turns: float = 1.0) -> None:
-        self.spin_boost += float(turns or 1.0) * 6.2
+        self.spin_boost = _clamp(self.spin_boost + float(turns or 1.0) * 6.0, -6.0, 6.0)
 
     def _resolve_mesh_path(self) -> Optional[Path]:
         if self.model_path:
@@ -2323,6 +2336,12 @@ class Mesh3DEngine(SpriteEngineBase):
         dt = _clamp(float(dt or 0.0), 0.0, 0.1)
         mood = (getattr(state_machine, "mood", "idle") or "idle").lower()
         speaking = bool(getattr(state_machine, "speaking", False))
+        mouth_open = bool(getattr(state_machine, "talk_mouth_open", False))
+        gaze_alpha = 1.0 - math.exp(-5.0 * dt)
+        self.look_x += (self.target_look_x - self.look_x) * gaze_alpha
+        self.look_y += (self.target_look_y - self.look_y) * gaze_alpha
+        squash_target = 1.0 if (speaking and mouth_open) else 0.0
+        self._talk_squash += (squash_target - self._talk_squash) * (1.0 - math.exp(-12.0 * dt))
         speed_mult = 1.0
         if mood == "asleep":
             speed_mult = 0.08
@@ -2369,8 +2388,8 @@ class Mesh3DEngine(SpriteEngineBase):
         scale_y = 1.0
 
         if self.look_tracking and mood != "asleep":
-            yaw += self.look_x * 0.35
-            pitch += self.look_y * 0.22
+            yaw += self.look_x * 0.24
+            pitch += self.look_y * 0.14
         if mood == "thinking":
             roll = 0.14 + math.sin(t * 1.4) * 0.04
         elif mood == "sleepy":
@@ -2380,9 +2399,9 @@ class Mesh3DEngine(SpriteEngineBase):
             roll = -0.34
             pitch += 0.24
             cy += sz * 0.10
-        elif speaking and mouth_open:
-            scale_x = 0.96
-            scale_y = 1.06
+        if self._talk_squash > 0.01:
+            scale_x = 1.0 - 0.03 * self._talk_squash
+            scale_y = 1.0 + 0.04 * self._talk_squash
 
         # Soft ground shadow
         cr.save()

@@ -520,3 +520,339 @@ def set_companion_enabled(
     updated = sorted(cur_set)
     cfg["disabled_companions"] = updated
     return {"ok": True, "app_id": cid, "enabled": bool(enabled), "disabled_companions": updated}
+
+
+STANDARD_SPRITE_STATES = ("idle", "blink", "talk", "thinking", "happy", "sleepy", "asleep", "alert")
+
+
+def _atomic_write_json(path: Path, doc: Dict[str, Any]) -> None:
+    _atomic_write_text(path, json.dumps(doc, indent=2) + "\n")
+
+
+def _fit_rgba_bottom_center(img, canvas_size: int = 512, target_max: int = 440, bottom_pad: int = 20):
+    from PIL import Image
+
+    im = img.convert("RGBA")
+    bb = im.getbbox()
+    if bb is None:
+        return Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    crop = im.crop(bb)
+    cw, ch = crop.size
+    scale = min(target_max / float(max(cw, 1)), target_max / float(max(ch, 1)))
+    nw = max(1, int(round(cw * scale)))
+    nh = max(1, int(round(ch * scale)))
+    resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    out.paste(resized, ((canvas_size - nw) // 2, canvas_size - bottom_pad - nh))
+    return out
+
+
+def resolve_companion_sprite_dir(
+    app_id: str,
+    packs_dir: Optional[Path | str] = None,
+    create_if_missing: bool = False,
+) -> Optional[Path]:
+    """Locate the active sprite pack folder for ``app_id`` (external pack dir or built-in assets/<pack>)."""
+    cid = sanitize_pack_id(app_id)
+    p_root = _packs_root(packs_dir)
+    ext_candidates = (p_root / cid / "character", p_root / cid)
+    for cand in ext_candidates:
+        if (cand / "character.json").is_file() or any((cand / f"{s}.png").is_file() for s in STANDARD_SPRITE_STATES):
+            return cand
+
+    prof = get_profile(cid, packs_dir=p_root)
+    if prof.get("app_id") == cid:
+        char_dir = prof.get("character_dir")
+        if char_dir is not None and Path(char_dir).is_dir():
+            return Path(char_dir)
+
+    for cand in CHARACTER_DIR_CANDIDATES.get(cid, ()):
+        if Path(cand).is_dir():
+            return Path(cand)
+
+    if create_if_missing:
+        target = p_root / cid
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+    return None
+
+
+def inspect_companion_sprites(
+    app_id: str,
+    packs_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Inspect all 8 standard sprite states, dimensions, bboxes, and character metadata."""
+    from PIL import Image
+
+    cid = sanitize_pack_id(app_id)
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=False)
+    manifest: Dict[str, Any] = {}
+    if sdir is not None and (sdir / "character.json").is_file():
+        try:
+            loaded = json.loads((sdir / "character.json").read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest = loaded
+        except (OSError, json.JSONDecodeError):
+            manifest = {}
+
+    state_map = manifest.get("states") if isinstance(manifest.get("states"), dict) else {}
+    states_out: Dict[str, Dict[str, Any]] = {}
+    missing: List[str] = []
+    for st in STANDARD_SPRITE_STATES:
+        rel = str(state_map.get(st) or f"{st}.png")
+        fp = (sdir / rel) if sdir is not None else None
+        exists = bool(fp is not None and fp.is_file())
+        w = h = 0
+        bbox = None
+        if exists and fp is not None:
+            try:
+                with Image.open(fp) as im:
+                    im_rgba = im.convert("RGBA")
+                    w, h = im_rgba.size
+                    bbox = im_rgba.getbbox()
+            except Exception:
+                exists = False
+        if not exists:
+            missing.append(st)
+        states_out[st] = {
+            "file": rel,
+            "path": str(fp) if fp is not None else "",
+            "exists": exists,
+            "width": w,
+            "height": h,
+            "bbox": bbox,
+        }
+
+    ds = manifest.get("display_size")
+    if isinstance(ds, (list, tuple)) and len(ds) >= 2:
+        disp_size = [int(ds[0]), int(ds[1])]
+    else:
+        disp_size = [220, 220]
+
+    return {
+        "ok": True,
+        "app_id": cid,
+        "sprite_dir": str(sdir) if sdir is not None else "",
+        "exists": bool(sdir is not None and sdir.is_dir()),
+        "name": str(manifest.get("name") or get_profile(cid, packs_dir=packs_dir).get("mascot_name") or cid),
+        "sprite_engine": str(manifest.get("sprite_engine") or ""),
+        "display_size": disp_size,
+        "credits": str(manifest.get("credits") or ""),
+        "model_file": str(manifest.get("model_file") or ""),
+        "states": states_out,
+        "missing_states": missing,
+    }
+
+
+def _load_or_init_character_manifest(sdir: Path, app_id: str) -> Dict[str, Any]:
+    mp = sdir / "character.json"
+    doc: Dict[str, Any] = {}
+    if mp.is_file():
+        try:
+            loaded = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                doc = loaded
+        except (OSError, json.JSONDecodeError):
+            doc = {}
+    doc.setdefault("name", app_id.replace("_", " ").title())
+    doc.setdefault("display_size", [220, 220])
+    if not isinstance(doc.get("states"), dict):
+        doc["states"] = {}
+    return doc
+
+
+def import_companion_sprite(
+    app_id: str,
+    state_key: str,
+    src_image_path: str | Path,
+    normalize_512: bool = True,
+    bottom_align: bool = True,
+    packs_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Import a PNG/JPG/WebP into a companion's sprite pack and update ``character.json``."""
+    from PIL import Image
+
+    cid = sanitize_pack_id(app_id)
+    st = str(state_key or "idle").strip().lower()
+    if st not in STANDARD_SPRITE_STATES:
+        return {"ok": False, "error": f"Unsupported sprite state: {state_key!r}"}
+    src = Path(src_image_path).expanduser()
+    if not src.is_file():
+        return {"ok": False, "error": f"Image file not found: {src}"}
+
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=True)
+    assert sdir is not None
+    try:
+        with Image.open(src) as raw_im:
+            im = raw_im.convert("RGBA")
+            if normalize_512:
+                if bottom_align:
+                    im = _fit_rgba_bottom_center(im, canvas_size=512, target_max=440, bottom_pad=20)
+                else:
+                    im = im.resize((512, 512), Image.Resampling.LANCZOS)
+            out_name = f"{st}.png"
+            out_path = sdir / out_name
+            im.save(out_path, format="PNG")
+            w, h = im.size
+            bbox = im.getbbox()
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not import image: {exc}"}
+
+    doc = _load_or_init_character_manifest(sdir, cid)
+    doc["states"][st] = out_name
+    _atomic_write_json(sdir / "character.json", doc)
+    return {
+        "ok": True,
+        "app_id": cid,
+        "state": st,
+        "path": str(out_path),
+        "width": w,
+        "height": h,
+        "bbox": bbox,
+    }
+
+
+def auto_align_sprite_to_idle(
+    app_id: str,
+    state_key: str = "blink",
+    packs_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Scale and bottom-center ``state_key`` so its height & anchor align flush with ``idle.png``."""
+    from PIL import Image
+
+    cid = sanitize_pack_id(app_id)
+    st = str(state_key or "blink").strip().lower()
+    if st not in STANDARD_SPRITE_STATES or st == "idle":
+        return {"ok": False, "error": f"Choose a non-idle state to align (got {state_key!r})."}
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=False)
+    if sdir is None:
+        return {"ok": False, "error": f"No sprite folder found for '{cid}'."}
+    idle_path = sdir / "idle.png"
+    target_path = sdir / f"{st}.png"
+    if not idle_path.is_file() or not target_path.is_file():
+        return {"ok": False, "error": f"Both idle.png and {st}.png must exist to align."}
+
+    with Image.open(idle_path) as i_raw, Image.open(target_path) as t_raw:
+        idle_im = i_raw.convert("RGBA")
+        tgt_im = t_raw.convert("RGBA")
+        i_bb = idle_im.getbbox()
+        t_bb = tgt_im.getbbox()
+        if i_bb is None or t_bb is None:
+            return {"ok": False, "error": "One of the images is completely transparent."}
+        cw, ch = idle_im.size
+        i_h = max(1, i_bb[3] - i_bb[1])
+        i_cx = (i_bb[0] + i_bb[2]) * 0.5
+        i_bot = i_bb[3]
+
+        crop = tgt_im.crop(t_bb)
+        t_w = max(1, t_bb[2] - t_bb[0])
+        t_h = max(1, t_bb[3] - t_bb[1])
+        scale = i_h / float(t_h)
+        nw = max(1, int(round(t_w * scale)))
+        nh = max(1, int(round(t_h * scale)))
+        if nw > cw:
+            shrink = cw / float(nw)
+            nw = cw
+            nh = max(1, int(round(nh * shrink)))
+        resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+        out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        px = int(round(i_cx - nw * 0.5))
+        py = max(0, i_bot - nh)
+        out.paste(resized, (px, py))
+        out.save(target_path, format="PNG")
+        return {
+            "ok": True,
+            "app_id": cid,
+            "state": st,
+            "scale": round(scale, 4),
+            "path": str(target_path),
+            "bbox": out.getbbox(),
+        }
+
+
+def update_companion_character_meta(
+    app_id: str,
+    *,
+    name: Optional[str] = None,
+    sprite_engine: Optional[str] = None,
+    display_size: Optional[int | Sequence[int]] = None,
+    credits: Optional[str] = None,
+    model_file: Optional[str] = None,
+    packs_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Update ``character.json`` metadata fields atomically."""
+    cid = sanitize_pack_id(app_id)
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=True)
+    assert sdir is not None
+    doc = _load_or_init_character_manifest(sdir, cid)
+    if name is not None and str(name).strip():
+        doc["name"] = str(name).strip()
+    if sprite_engine is not None:
+        eng = str(sprite_engine).strip().lower()
+        if eng:
+            doc["sprite_engine"] = eng
+        else:
+            doc.pop("sprite_engine", None)
+    if display_size is not None:
+        if isinstance(display_size, (list, tuple)) and len(display_size) >= 2:
+            w = max(96, min(480, int(display_size[0])))
+            h = max(96, min(480, int(display_size[1])))
+        else:
+            w = h = max(96, min(480, int(display_size)))
+        doc["display_size"] = [w, h]
+    if credits is not None:
+        cr_txt = str(credits).strip()
+        if cr_txt:
+            doc["credits"] = cr_txt
+        else:
+            doc.pop("credits", None)
+    if model_file is not None:
+        mf_txt = str(model_file).strip()
+        if mf_txt:
+            doc["model_file"] = mf_txt
+        else:
+            doc.pop("model_file", None)
+    mp = sdir / "character.json"
+    _atomic_write_json(mp, doc)
+    return {"ok": True, "app_id": cid, "manifest_path": str(mp), "manifest": doc}
+
+
+def attach_companion_mesh(
+    app_id: str,
+    src_mesh_path: str | Path,
+    compact_glb: bool = True,
+    packs_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Attach a ``.glb`` (auto-compacted by default) or ``.obj`` mesh as ``model.glb``/``model.obj``."""
+    import shutil
+
+    cid = sanitize_pack_id(app_id)
+    src = Path(src_mesh_path).expanduser()
+    if not src.is_file():
+        return {"ok": False, "error": f"Mesh file not found: {src}"}
+    ext = src.suffix.lower()
+    if ext not in (".glb", ".obj"):
+        return {"ok": False, "error": f"Unsupported mesh format: {ext} (use .glb or .obj)"}
+
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=True)
+    assert sdir is not None
+    dst_name = f"model{ext}"
+    dst = sdir / dst_name
+    try:
+        if ext == ".glb" and compact_glb:
+            from shared.ai_lab.mesh3d import repack_glb_compact
+
+            repack_glb_compact(src, dst, max_tex_size=256)
+        else:
+            shutil.copy2(src, dst)
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not attach mesh: {exc}"}
+
+    update_companion_character_meta(cid, model_file=dst_name, packs_dir=packs_dir)
+    return {
+        "ok": True,
+        "app_id": cid,
+        "model_file": dst_name,
+        "path": str(dst),
+        "bytes": dst.stat().st_size,
+    }
