@@ -299,6 +299,43 @@ def _register_builtins() -> None:
     )
     register_engine_settings(
         "voice",
+        "oscilloscope_synth",
+        "Oscilloscope Vocal Synth (XY Lissajous)",
+        [
+            {
+                "key": "shape_preset",
+                "label": "XY Shape",
+                "kind": "choice",
+                "default": "auto_mood",
+                "choices": [
+                    ("auto_mood", "Auto (Follow Mood)"),
+                    ("sphere", "3D Rotating Sphere / Ball"),
+                    ("lissajous", "Lissajous Knot"),
+                    ("starflower", "Starflower Rose Curve"),
+                    ("torus", "Torus Ring"),
+                    ("orbit", "Epicycle Orbit"),
+                ],
+            },
+            {"key": "carrier_hz", "label": "Carrier Pitch (Hz)", "kind": "float", "default": 165.0, "min": 80.0, "max": 440.0, "step": 5.0},
+            {"key": "modulation_depth", "label": "Speech Modulation", "kind": "float", "default": 0.65, "min": 0.1, "max": 1.0, "step": 0.05},
+            {
+                "key": "harmonic_ratio",
+                "label": "Harmonic Ratio",
+                "kind": "choice",
+                "default": "auto",
+                "choices": [
+                    ("auto", "Auto (Vowel Formant)"),
+                    ("3:2", "3:2 Fifth"),
+                    ("4:3", "4:3 Fourth"),
+                    ("5:4", "5:4 Major Third"),
+                    ("7:5", "7:5 Complex Knot"),
+                ],
+            },
+        ],
+        "Stereo XY oscilloscope-music voice (Left=X, Right=Y) that draws live spheres, knots, and flowers on the CRT scope.",
+    )
+    register_engine_settings(
+        "voice",
         "synth",
         "Procedural Synth Blips",
         [
@@ -455,6 +492,7 @@ def _register_builtins() -> None:
                 "default": "auto_mood",
                 "choices": [
                     ("auto_mood", "Auto (Follow Mood)"),
+                    ("live_audio", "Live Audio (Auto XY / Wave)"),
                     ("waveform", "Waveform Scope"),
                     ("lissajous", "Lissajous Phase Spiral"),
                     ("dual", "Dual Wave + Lissajous"),

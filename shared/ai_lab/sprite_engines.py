@@ -34,6 +34,9 @@ class SpriteEngineBase:
     renders_procedural: bool = False
     paper_shadow: bool = False
 
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
+
     def reset(self) -> None:
         return None
 
@@ -160,6 +163,9 @@ class WasuLinkagePuppetEngine(SpriteEngineBase):
         self.pull_vel: float = 0.0
         self._last_mood: str = "idle"
         self._poke_kick: float = 0.0
+
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
 
     def reset(self) -> None:
         self.pull_pos = 0.0
@@ -384,6 +390,9 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self.paper_mario_flip_cfg: bool = True
         self.snap_hands_cfg: bool = True
         self._elapsed_s: float = 0.0
+
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
 
     def reset(self) -> None:
         self.pull_y = 0.0
@@ -772,6 +781,9 @@ class SouptoysPhysicsPuppetEngine(SpriteEngineBase):
         self._last_mood: str = "idle"
         self._last_mouth_open: bool = False
 
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
+
     def reset(self) -> None:
         self._parts.clear()
         self._last_vx = 0.0
@@ -1032,6 +1044,9 @@ class WasuPhysicsPaperDollEngine(SpriteEngineBase):
         self.paper_mario_flip_cfg: bool = True
         self.snap_hands_cfg: bool = True
         self._elapsed_s: float = 0.0
+
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
 
     def reset(self) -> None:
         self.pull_y = 0.0
@@ -1424,6 +1439,9 @@ class Puppet25DParallaxEngine(SouptoysPhysicsPuppetEngine):
         self._look_ttl: float = 0.0
         self._lie_down: float = 0.0
 
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
+
     def reset(self) -> None:
         super().reset()
         self.yaw = 0.0
@@ -1582,6 +1600,9 @@ class PosePuppetAnimationEngine(Puppet25DParallaxEngine):
     def __init__(self) -> None:
         super().__init__()
         self._pose_state: Dict[str, Dict[str, float]] = {}
+
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
 
     def reset(self) -> None:
         super().reset()
@@ -1879,6 +1900,7 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
         self.look_x: float = 0.0
         self.look_y: float = 0.0
         self.spin_timer: float = 0.0
+        self._audio_monitor: Any = None
         self.params: Dict[str, Any] = {
             "phosphor_theme": "auto_mood",
             "trace_mode": "auto_mood",
@@ -1887,6 +1909,9 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
             "scanlines": True,
             "show_grid": True,
         }
+
+    def set_audio_monitor(self, monitor: Any) -> None:
+        self._audio_monitor = monitor
 
     def reset(self) -> None:
         self.phase = 0.0
@@ -1950,7 +1975,7 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
 
     def _resolve_trace_mode(self, mood: str) -> str:
         mode = str(self.params.get("trace_mode") or "auto_mood").lower()
-        if mode in ("waveform", "lissajous", "dual"):
+        if mode in ("waveform", "lissajous", "dual", "live_audio"):
             return mode
         if mood == "thinking":
             return "lissajous"
@@ -2109,7 +2134,17 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
 
         scx = scr_x + scr_w * 0.5
         scy = scr_y + scr_h * 0.5
-        amp_scale = 1.0 + self.poke_impulse * 0.45 + self.talk_env * 0.35
+        live_frame = None
+        if self._audio_monitor is not None and callable(getattr(self._audio_monitor, "sample_window", None)):
+            if tr_mode in ("live_audio", "waveform", "lissajous", "dual") or self.params.get("trace_mode") == "auto_mood":
+                try:
+                    live_frame = self._audio_monitor.sample_window(max_points=180)
+                except Exception:
+                    live_frame = None
+        if isinstance(live_frame, dict) and float(live_frame.get("rms") or 0.0) <= 0.004:
+            live_frame = None
+        live_rms = float(live_frame.get("rms") or 0.0) if isinstance(live_frame, dict) else 0.0
+        amp_scale = 1.0 + self.poke_impulse * 0.45 + self.talk_env * 0.35 + min(0.55, live_rms * 0.9)
         look_shift = self.look_x * 0.55
 
         def _stroke_trace(pts: List[Tuple[float, float]], col: Tuple[float, float, float], alpha_mul: float = 1.0) -> None:
@@ -2134,15 +2169,26 @@ class OscilloscopeCrtEngine(SpriteEngineBase):
                 cr.set_line_width(lw)
                 cr.stroke()
 
-        if tr_mode == "dual":
+        if isinstance(live_frame, dict) and live_frame.get("points"):
+            live_pts = list(live_frame["points"])
+            if live_frame.get("mode") == "xy":
+                if len(live_pts) > 40:
+                    _stroke_trace(live_pts[: len(live_pts) // 2], (r_col, g_col, b_col), alpha_mul=0.35)
+                _stroke_trace(live_pts, (r_col, g_col, b_col), alpha_mul=1.0)
+            else:
+                if tr_mode == "dual":
+                    pts_b = compute_trace_points(self.phase * 1.15, mood=mood, talking=True, mode="lissajous", amp_scale=amp_scale * 0.65, phase_shift=-look_shift)
+                    _stroke_trace(pts_b, (0.35, 0.88, 1.0) if (r_col, g_col, b_col) != (0.26, 0.90, 1.0) else (1.0, 0.76, 0.25), alpha_mul=0.45)
+                _stroke_trace(live_pts, (r_col, g_col, b_col), alpha_mul=1.0)
+        elif tr_mode == "dual":
             pts_a = compute_trace_points(self.phase, mood=mood, talking=talking, mode="waveform", amp_scale=amp_scale, phase_shift=look_shift)
             pts_b = compute_trace_points(self.phase * 1.15, mood=mood, talking=talking, mode="lissajous", amp_scale=amp_scale * 0.72, phase_shift=-look_shift)
             _stroke_trace(pts_b, (0.35, 0.88, 1.0) if (r_col, g_col, b_col) != (0.26, 0.90, 1.0) else (1.0, 0.76, 0.25), alpha_mul=0.55)
             _stroke_trace(pts_a, (r_col, g_col, b_col), alpha_mul=1.0)
         else:
-            pts = compute_trace_points(self.phase, mood=mood, talking=talking, mode=tr_mode, amp_scale=amp_scale, phase_shift=look_shift)
+            pts = compute_trace_points(self.phase, mood=mood, talking=talking, mode="waveform" if tr_mode == "live_audio" else tr_mode, amp_scale=amp_scale, phase_shift=look_shift)
             if talking:
-                pts_echo = compute_trace_points(self.phase - 0.14, mood=mood, talking=talking, mode=tr_mode, amp_scale=amp_scale * 0.72, phase_shift=look_shift + 0.4)
+                pts_echo = compute_trace_points(self.phase - 0.14, mood=mood, talking=talking, mode="waveform" if tr_mode == "live_audio" else tr_mode, amp_scale=amp_scale * 0.72, phase_shift=look_shift + 0.4)
                 _stroke_trace(pts_echo, (r_col, g_col, b_col), alpha_mul=0.35)
             _stroke_trace(pts, (r_col, g_col, b_col), alpha_mul=0.72 if mood == "asleep" else 1.0)
 

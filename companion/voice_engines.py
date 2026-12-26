@@ -571,9 +571,15 @@ def render_utau_sentence_wav(
     pitch_mult: float = 1.0,
     speed_mult: float = 1.0,
     sample_rate: int = SAMPLE_RATE,
+    use_ipa: bool = False,
 ) -> Optional[Tuple[Path, float, str]]:
     """Render text via UTAU CV/English Delta voicebank WAVs (or explicit built-in formant preset)."""
-    syllables = text_to_cv_syllables(text)[:48]
+    if use_ipa:
+        from .voice_pipeline import ipa_to_utau_syllables
+
+        syllables = ipa_to_utau_syllables(text)[:48]
+    else:
+        syllables = text_to_cv_syllables(text)[:48]
     if not syllables:
         return None
 
@@ -628,7 +634,8 @@ def render_utau_sentence_wav(
         return None
     buf = _normalize_peak(np.concatenate(chunks), target=0.60)
     written = _write_wav_mono_16bit(buf, Path(out_path), sample_rate=sample_rate)
-    return written, round(buf.size / float(sample_rate), 3), ("utau_bank" if used_bank else "utau_formant")
+    base_lbl = "utau_bank" if used_bank else "utau_formant"
+    return written, round(buf.size / float(sample_rate), 3), (f"{base_lbl}_ipa" if use_ipa else base_lbl)
 
 
 # ---------------------------------------------------------------------------
@@ -2107,6 +2114,7 @@ def render_animalese_js_sentence_wav(
     speed: float = 1.0,
     letter_wav_path: Optional[Path] = None,
     sample_rate: int = SAMPLE_RATE,
+    use_ipa: bool = False,
 ) -> Dict[str, Any]:
     """Port of Acedio's animalese.js: word shortening + pitch-shifted 26-letter strip."""
     raw = str(text or "").strip()
@@ -2114,17 +2122,23 @@ def render_animalese_js_sentence_wav(
         raw = "a"
     is_question = "?" in raw
     is_exclaim = "!" in raw
-    letters = (
-        _shorten_animalese_words(raw)
-        if shorten
-        else "".join(c for c in raw.lower() if "a" <= c <= "z")
-    )
+    if use_ipa:
+        from .voice_pipeline import ipa_to_animalese_letters
+
+        raw_for_letters = ipa_to_animalese_letters(raw)
+        letters = "".join(c for c in raw_for_letters.lower() if "a" <= c <= "z")
+    else:
+        letters = (
+            _shorten_animalese_words(raw)
+            if shorten
+            else "".join(c for c in raw.lower() if "a" <= c <= "z")
+        )
     if not letters:
         letters = "a"
     letters = letters[:96]
 
     strip_arr = None
-    engine = "animalese_js_synth"
+    engine = "animalese_js_ipa" if use_ipa else "animalese_js_synth"
     candidate_strip = Path(letter_wav_path) if letter_wav_path else (DEFAULT_ASSETS_VOICES_DIR / "animalese.wav")
     if candidate_strip.is_file():
         strip_arr = _read_wav_mono_f32(candidate_strip, target_sr=sample_rate)
@@ -2210,13 +2224,14 @@ def render_samuel_sentence_wav(
     speed: float = 1.0,
     nasal: float = 0.18,
     sample_rate: int = SAMPLE_RATE,
+    use_ipa: bool = False,
 ) -> Dict[str, Any]:
     """Render quirky Pink Trombone-inspired formant-trajectory speech (Samuel style)."""
     clean = " ".join((text or "").split())
     if not clean:
         clean = "hello"
 
-    sam_bin = find_samuel_binary()
+    sam_bin = find_samuel_binary() if not use_ipa else None
     if sam_bin:
         try:
             proc = subprocess.run(
@@ -2248,16 +2263,28 @@ def render_samuel_sentence_wav(
 
     # Build smooth articulatory trajectory frames
     pts: List[Tuple[float, float, float, float, float, float]] = []
-    for ch in chars:
-        if ch in " ,.?!":
-            pts.append((420.0, 1200.0, 2400.0, 0.0, 0.0, 0.0))
-        else:
-            pts.append(_SAMUEL_TARGETS.get(ch, (480.0, 1450.0, 2500.0, 0.72, 0.22, float(nasal))))
+    dur_weights: List[float] = []
+    if use_ipa:
+        from .voice_pipeline import ipa_to_samuel_frames
 
-    total_samples = max(hop * 4, int(round(len(pts) * seg_dur * sample_rate)))
+        for f1v, f2v, f3v, vv, nv, nsv, dw in ipa_to_samuel_frames(clean, nasal=nasal)[:96]:
+            pts.append((f1v, f2v, f3v, vv, nv, nsv))
+            dur_weights.append(max(0.45, float(dw)))
+    if not pts:
+        for ch in chars:
+            if ch in " ,.?!":
+                pts.append((420.0, 1200.0, 2400.0, 0.0, 0.0, 0.0))
+                dur_weights.append(1.1)
+            else:
+                pts.append(_SAMUEL_TARGETS.get(ch, (480.0, 1450.0, 2500.0, 0.72, 0.22, float(nasal))))
+                dur_weights.append(1.0)
+
+    total_dur = max(0.18, sum(dur_weights) * seg_dur)
+    total_samples = max(hop * 4, int(round(total_dur * sample_rate)))
     t_all = np.arange(total_samples, dtype=np.float32) / float(sample_rate)
     t_norm = t_all / max(1e-4, t_all[-1])
-    kn = np.linspace(0.0, 1.0, len(pts), dtype=np.float32)
+    cum_w = np.cumsum(np.asarray(dur_weights, dtype=np.float32))
+    kn = (cum_w - dur_weights[0] * 0.5) / max(1e-4, float(cum_w[-1]))
     arr_pts = np.asarray(pts, dtype=np.float32)
 
     f1 = np.interp(t_norm, kn, arr_pts[:, 0])
@@ -2299,6 +2326,172 @@ def render_samuel_sentence_wav(
     return {
         "wav_path": wav_file,
         "duration_s": _read_wav_duration_s(wav_file),
-        "engine": "samuel_pink_trombone",
-        "phonemes": len([c for c in chars if "a" <= c <= "z"]),
+        "engine": "samuel_ipa" if use_ipa else "samuel_pink_trombone",
+        "phonemes": len(pts),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Oscilloscope Vocal Synth (True Stereo XY Oscilloscope Music WAV)
+# ---------------------------------------------------------------------------
+
+
+def _write_wav_stereo_16bit(
+    left: np.ndarray,
+    right: np.ndarray,
+    out_path: Path,
+    sample_rate: int = 44100,
+) -> Path:
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    n = min(int(left.size), int(right.size))
+    l_clamped = np.clip(left[:n], -0.98, 0.98)
+    r_clamped = np.clip(right[:n], -0.98, 0.98)
+    interleaved = np.empty(n * 2, dtype=np.int16)
+    interleaved[0::2] = (l_clamped * 32767.0).astype(np.int16)
+    interleaved[1::2] = (r_clamped * 32767.0).astype(np.int16)
+    with wave.open(str(out), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(interleaved.tobytes())
+    return out
+
+
+def _resolve_osc_shape(shape_preset: str, mood: str) -> str:
+    preset = str(shape_preset or "auto_mood").strip().lower()
+    if preset in ("sphere", "lissajous", "starflower", "torus", "orbit"):
+        return preset
+    m = str(mood or "idle").strip().lower()
+    if m == "thinking":
+        return "lissajous"
+    if m in ("excited",):
+        return "starflower"
+    if m == "alert":
+        return "torus"
+    if m in ("sleepy", "asleep"):
+        return "orbit"
+    return "sphere"
+
+
+def render_oscilloscope_vocal_wav(
+    text: str,
+    out_path: Path,
+    pitch: float = 1.0,
+    speed: float = 1.0,
+    mood: str = "idle",
+    shape_preset: str = "auto_mood",
+    carrier_hz: float = 165.0,
+    modulation_depth: float = 0.65,
+    harmonic_ratio: str = "auto",
+    use_ipa: bool = False,
+    sample_rate: int = 44100,
+) -> Dict[str, Any]:
+    """Synthesize true stereo XY Oscilloscope Music speech (L=X, R=Y) drawing spheres/knots/flowers."""
+    clean = " ".join((text or "").split())
+    if not clean:
+        clean = "hello"
+    sr = max(16000, int(sample_rate))
+    pitch_f = max(0.5, min(2.2, float(pitch or 1.0)))
+    speed_f = max(0.5, min(2.5, float(speed or 1.0)))
+    base_f0 = max(65.0, min(520.0, float(carrier_hz or 165.0) * pitch_f))
+    mod_d = max(0.1, min(1.0, float(modulation_depth if modulation_depth is not None else 0.65)))
+    shape = _resolve_osc_shape(shape_preset, mood)
+
+    from .voice_pipeline import text_to_phoneme_tokens
+
+    toks = text_to_phoneme_tokens(clean) if use_ipa else []
+    if not toks:
+        for ch in clean.lower()[:72]:
+            if ch in " ,.?!;:":
+                toks.append({"ipa": ch, "kind": "pause", "duration_ms": 95 if ch in ".!?" else 55})
+            elif ch in "aeiouy":
+                toks.append({"ipa": ch, "kind": "vowel", "duration_ms": 82})
+            elif "a" <= ch <= "z":
+                toks.append({"ipa": ch, "kind": "consonant", "duration_ms": 50})
+    toks = toks[:64] or [{"ipa": "o", "kind": "vowel", "duration_ms": 180}]
+
+    ratio_map = {"3:2": (3.0, 2.0), "4:3": (4.0, 3.0), "5:4": (5.0, 4.0), "7:5": (7.0, 5.0)}
+    fixed_ratio = ratio_map.get(str(harmonic_ratio or "auto").strip())
+
+    l_chunks: List[np.ndarray] = []
+    r_chunks: List[np.ndarray] = []
+    phase_acc = 0.0
+    lat_acc = 0.0
+
+    for idx, tok in enumerate(toks):
+        kind = str(tok.get("kind") or "consonant")
+        sym = str(tok.get("ipa") or "a")
+        dur_s = max(0.025, float(tok.get("duration_ms") or 65) / 1000.0 / speed_f)
+        n_samp = max(64, int(round(dur_s * sr)))
+        if kind == "pause":
+            z = np.zeros(n_samp, dtype=np.float32)
+            l_chunks.append(z)
+            r_chunks.append(z)
+            continue
+
+        # Subtle vowel-driven harmonic pitch offset
+        seed_val = (ord(sym[0]) if sym else 97) % 7
+        vowel_mul = 1.0 + ((seed_val - 3) * 0.045 * mod_d if kind == "vowel" else -0.06 * mod_d)
+        f0 = base_f0 * vowel_mul
+        if fixed_ratio is not None:
+            ra, rb = fixed_ratio
+        else:
+            auto_ratios = ((3.0, 2.0), (4.0, 3.0), (5.0, 4.0), (7.0, 5.0))
+            ra, rb = auto_ratios[seed_val % len(auto_ratios)]
+
+        t = np.arange(n_samp, dtype=np.float32) / float(sr)
+        w = phase_acc + 2.0 * math.pi * f0 * t
+        lat = lat_acc + 2.0 * math.pi * (f0 * 0.25) * t
+        phase_acc = float(w[-1] % (2.0 * math.pi))
+        lat_acc = float(lat[-1] % (2.0 * math.pi))
+
+        rot = 0.35 * idx + 1.8 * t
+        if shape == "sphere":
+            # 3D latitude-swept sphere / ball projected onto X/Y stereo channels
+            lon = w * (3.0 if kind == "vowel" else 2.0)
+            rad = np.cos(lat * (1.0 + 0.3 * mod_d))
+            tilt = 0.55 + 0.25 * math.sin(rot[0])
+            x = rad * np.cos(lon)
+            y = rad * np.sin(lon) * math.cos(tilt) + np.sin(lat * (1.0 + 0.3 * mod_d)) * math.sin(tilt)
+        elif shape == "lissajous":
+            x = np.sin(ra * w * 0.5 + 0.45 * np.sin(rot * 0.8))
+            y = np.sin(rb * w * 0.5)
+        elif shape == "starflower":
+            petals = 5.0 if kind == "vowel" else 3.0
+            rad = 0.56 + (0.38 * mod_d) * np.cos(petals * w * 0.25 + rot * 0.5)
+            x = rad * np.cos(w)
+            y = rad * np.sin(w)
+        elif shape == "torus":
+            v = w * 2.0
+            u = lat
+            rad = 0.58 + (0.30 * mod_d) * np.cos(v)
+            x = rad * np.cos(u)
+            y = rad * np.sin(u) * 0.72 + (0.28 * mod_d) * np.sin(v)
+        else:  # orbit
+            x = 0.68 * np.cos(w) + (0.26 * mod_d) * np.cos(3.0 * w + rot)
+            y = 0.68 * np.sin(w) + (0.26 * mod_d) * np.sin(3.0 * w + rot)
+
+        # Smooth raised-cosine envelope per syllable so transitions never click
+        env = np.hanning(n_samp).astype(np.float32)
+        env = np.clip(0.18 + 0.82 * env, 0.0, 1.0)
+        amp = 0.78 if kind == "vowel" else 0.56
+        l_chunks.append((x * env * amp).astype(np.float32))
+        r_chunks.append((y * env * amp).astype(np.float32))
+
+    left = np.concatenate(l_chunks) if l_chunks else np.zeros(1, dtype=np.float32)
+    right = np.concatenate(r_chunks) if r_chunks else np.zeros(1, dtype=np.float32)
+    peak = max(float(np.max(np.abs(left))), float(np.max(np.abs(right)))) if left.size else 0.0
+    if peak > 0.0:
+        gain = 0.84 / peak
+        left = left * gain
+        right = right * gain
+
+    wav_file = _write_wav_stereo_16bit(left, right, out_path, sample_rate=sr)
+    return {
+        "wav_path": wav_file,
+        "duration_s": _read_wav_duration_s(wav_file),
+        "engine": "oscilloscope_synth_ipa" if use_ipa else "oscilloscope_synth",
+        "channels": 2,
+        "shape": shape,
     }

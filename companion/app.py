@@ -199,14 +199,17 @@ except ImportError:
 from .profiles import (  # noqa: E402
     APP_PROFILES,
     COMPANION_MODES,
+    get_companion_category,
     get_default_app_id,
     get_mode,
     get_profile,
+    group_profile_ids,
     list_character_styles,
     list_mode_ids,
     list_profile_ids,
     resolve_character_style_dir,
 )
+from .voice_pipeline import get_ipa_backend_name, text_to_ipa  # noqa: E402
 from .practice import (  # noqa: E402
     GIMP_PRACTICE_CANVASES,
     add_custom_challenge,
@@ -677,6 +680,8 @@ def run_companion_app(
     canvas.set_stage_frame(state["stage_frame"])
     canvas.set_motion_style(state["motion_style"])
     canvas.configure_motion_engine(resolve_engine_params("motion", state["motion_style"], state.get("motion_params")))
+    if hasattr(canvas, "set_audio_monitor"):
+        canvas.set_audio_monitor(sound_engine.scope_monitor)
     canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
 
     quick_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -741,9 +746,103 @@ def run_companion_app(
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     root.set_border_width(10)
 
-    # Top bar: App Persona + Mode + IPC status + Mascot toggle
+    # Top bar: Grouped Companion Picker + Mode + Settings + Workshop + Mascot toggle
     top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     app_combo = Gtk.ComboBoxText()
+    app_combo.set_no_show_all(True)
+    app_combo.hide()
+
+    app_picker_btn = Gtk.MenuButton()
+    app_picker_lbl = Gtk.Label(xalign=0.0)
+    app_picker_lbl.set_ellipsize(3)
+    app_picker_btn.add(app_picker_lbl)
+    app_picker_btn.set_tooltip_text("Switch active companion (grouped by category)")
+
+    picker_pop = Gtk.Popover.new(app_picker_btn)
+    picker_pop.set_border_width(8)
+    picker_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    picker_vbox.set_size_request(310, 390)
+    picker_search = Gtk.SearchEntry()
+    picker_search.set_placeholder_text("Filter companions...")
+    picker_vbox.pack_start(picker_search, False, False, 0)
+    picker_scroll = Gtk.ScrolledWindow()
+    picker_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    picker_scroll.set_vexpand(True)
+    picker_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    picker_scroll.add(picker_list_box)
+    picker_vbox.pack_start(picker_scroll, True, True, 0)
+    picker_pop.add(picker_vbox)
+    app_picker_btn.set_popover(picker_pop)
+
+    def _update_picker_button_label(active_id):
+        prof = get_profile(active_id)
+        suffix = "" if prof["character_dir"] else " (placeholder)"
+        app_picker_lbl.set_text(f"{prof['mascot_name']}{suffix} ▾")
+        app_picker_btn.set_tooltip_text(f"{prof['display_name']} — {prof['mascot_name']}")
+
+    def _rebuild_picker_list(filter_text=""):
+        for ch in list(picker_list_box.get_children()):
+            picker_list_box.remove(ch)
+        q = str(filter_text or "").strip().lower()
+        cur_id = state.get("app_id") or profile["app_id"]
+        disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
+        vis_ids = [
+            pid for pid in list_profile_ids(base_only=bool(state.get("base_only")))
+            if pid == "pepako_puppet" or pid == cur_id or pid not in disabled_set
+        ]
+        if q:
+            vis_ids = [
+                pid for pid in vis_ids
+                if q in pid.lower()
+                or q in get_profile(pid)["display_name"].lower()
+                or q in get_profile(pid)["mascot_name"].lower()
+            ]
+        groups = group_profile_ids(vis_ids)
+        if not groups:
+            picker_list_box.pack_start(Gtk.Label(label="No matching companions.", xalign=0.0), False, False, 4)
+            picker_list_box.show_all()
+            return
+        cur_cat, _ = get_companion_category(cur_id)
+        for cid, clabel, ids in groups:
+            def _make_btn(pid):
+                prof = get_profile(pid)
+                dot = "● " if pid == cur_id else "   "
+                suffix = "" if prof["character_dir"] else " (placeholder)"
+                btn = Gtk.Button(label=f"{dot}{prof['mascot_name']}  ·  {prof['display_name']}{suffix}")
+                btn.set_relief(Gtk.ReliefStyle.NONE)
+                try:
+                    btn.get_child().set_xalign(0.0)
+                    btn.get_child().set_ellipsize(3)
+                except Exception:
+                    pass
+
+                def _pick(_b, target=pid):
+                    picker_pop.popdown()
+                    app_linker.note_manual_switch(target)
+                    _switch_app(target, sync_combo=True)
+
+                btn.connect("clicked", _pick)
+                return btn
+
+            if cid == "models" and not q:
+                exp = Gtk.Expander(label=f"{clabel} ({len(ids)})")
+                exp.set_expanded(cur_cat == "models")
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                for pid in ids:
+                    inner.pack_start(_make_btn(pid), False, False, 0)
+                exp.add(inner)
+                picker_list_box.pack_start(exp, False, False, 2)
+            else:
+                hdr = Gtk.Label(xalign=0.0)
+                hdr.set_markup(f"<small><b>{GLib.markup_escape_text(clabel)}</b></small>")
+                hdr.set_margin_top(4)
+                picker_list_box.pack_start(hdr, False, False, 0)
+                for pid in ids:
+                    picker_list_box.pack_start(_make_btn(pid), False, False, 0)
+        picker_list_box.show_all()
+
+    picker_search.connect("search-changed", lambda e: _rebuild_picker_list(e.get_text()))
+    app_picker_btn.connect("clicked", lambda _b: _rebuild_picker_list(picker_search.get_text()))
 
     def _populate_app_combo(select_id=None):
         prev_sync = state.get("syncing_ui", False)
@@ -759,6 +858,7 @@ def run_companion_app(
                 suffix = "" if prof["character_dir"] else " (placeholder)"
                 app_combo.append(pid, f"{prof['display_name']} — {prof['mascot_name']}{suffix}")
             app_combo.set_active_id(target)
+            _update_picker_button_label(target)
         finally:
             state["syncing_ui"] = prev_sync
 
@@ -769,10 +869,9 @@ def run_companion_app(
         mode_combo.append(mid, COMPANION_MODES[mid]["label"])
     mode_combo.set_active_id(state["mode_id"])
 
-    ipc_lbl = Gtk.Label(xalign=0.0)
-    ipc_lbl.set_hexpand(True)
+    ipc_lbl = Gtk.Label(xalign=1.0)
     ipc_lbl.set_ellipsize(3)
-    ipc_lbl.set_max_width_chars(24)
+    ipc_lbl.set_max_width_chars(38)
     _shrinkable_combo(app_combo, 120)
 
     mascot_check = Gtk.CheckButton(label="Show Mascot")
@@ -786,10 +885,11 @@ def run_companion_app(
     ui_mode_btn.set_tooltip_text("Toggle between Clean daily mode and Workshop / Debug lab")
 
     top_box.pack_start(Gtk.Label(label="App:"), False, False, 0)
-    top_box.pack_start(app_combo, False, False, 0)
+    top_box.pack_start(app_picker_btn, False, False, 0)
     top_box.pack_start(Gtk.Label(label="Mode:"), False, False, 0)
     top_box.pack_start(mode_combo, False, False, 0)
-    top_box.pack_start(ipc_lbl, True, True, 0)
+    top_spacer = Gtk.Box()
+    top_box.pack_start(top_spacer, True, True, 0)
     top_box.pack_start(settings_btn, False, False, 0)
     top_box.pack_start(ui_mode_btn, False, False, 0)
     top_box.pack_start(mascot_check, False, False, 0)
@@ -804,6 +904,8 @@ def run_companion_app(
     groups_recall_btn = Gtk.Button(label="Groups & Recall...")
     groups_recall_btn.set_tooltip_text("Manage thread groups, edit medium-term memory, and search past threads")
     corridor_combo = _shrinkable_combo(Gtk.ComboBoxText(), 80)
+    corridor_combo.append("", "Solo")
+    corridor_combo.set_active_id("")
     corridor_combo.set_tooltip_text("Optional primary Corridor partner")
     crew_btn = Gtk.Button(label="Crew...")
     crew_btn.set_tooltip_text("Pick up to 3 extra companions for simultaneous Corridor replies")
@@ -1009,7 +1111,10 @@ def run_companion_app(
         agy_rephrase_btn,
     ):
         agy_bar.pack_start(_ab, False, False, 0)
-    root.pack_start(agy_bar, False, False, 0)
+    agy_bar_wrap = _wrap_hstrip(agy_bar)
+    agy_bar_wrap.set_no_show_all(True)
+    agy_bar_wrap.hide()
+    root.pack_start(agy_bar_wrap, False, False, 0)
 
     # KDE / Kameleon quick CLI action bar (shown only for kde_* dragon Kompanions)
     kde_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1022,7 +1127,10 @@ def run_companion_app(
     kde_gui_btn = Gtk.Button(label="Open Kameleon")
     for _kb in (kde_profiles_btn, kde_load_btn, kde_save_btn, kde_doctor_btn, kde_studio_btn, kde_gui_btn):
         kde_bar.pack_start(_kb, False, False, 0)
-    root.pack_start(kde_bar, False, False, 0)
+    kde_bar_wrap = _wrap_hstrip(kde_bar)
+    kde_bar_wrap.set_no_show_all(True)
+    kde_bar_wrap.hide()
+    root.pack_start(kde_bar_wrap, False, False, 0)
 
     # GIMP Wilber Sandbox Demo quick bar (shown only for gimp)
     _WILBER_DEMO_CHOICES = [
@@ -1043,7 +1151,10 @@ def run_companion_app(
     gimp_send_demo_btn = Gtk.Button(label="Queue Demo for GIMP")
     gimp_bar.pack_start(gimp_demo_combo, True, True, 0)
     gimp_bar.pack_start(gimp_send_demo_btn, False, False, 0)
-    root.pack_start(gimp_bar, False, False, 0)
+    gimp_bar_wrap = _wrap_hstrip(gimp_bar)
+    gimp_bar_wrap.set_no_show_all(True)
+    gimp_bar_wrap.hide()
+    root.pack_start(gimp_bar_wrap, False, False, 0)
 
     # CachyOS-tan read-only system tools & privacy blocklist bar (shown only for cachyos)
     cachyos_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1056,12 +1167,18 @@ def run_companion_app(
     cachy_priv_btn = Gtk.Button(label="Privacy Blocklist...")
     for _cb in (cachy_sys_btn, cachy_disk_btn, cachy_upd_btn, cachy_svc_btn, cachy_crawl_btn, cachy_priv_btn):
         cachyos_bar.pack_start(_cb, False, False, 0)
-    root.pack_start(cachyos_bar, False, False, 0)
+    cachyos_bar_wrap = _wrap_hstrip(cachyos_bar)
+    cachyos_bar_wrap.set_no_show_all(True)
+    cachyos_bar_wrap.hide()
+    root.pack_start(cachyos_bar_wrap, False, False, 0)
 
     # Dynamic modular mini-app quick-action bar (loaded from mini_app.json per room/pack)
     mini_app_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     mini_app_bar.set_no_show_all(True)
-    root.pack_start(mini_app_bar, False, False, 0)
+    mini_app_bar_wrap = _wrap_hstrip(mini_app_bar)
+    mini_app_bar_wrap.set_no_show_all(True)
+    mini_app_bar_wrap.hide()
+    root.pack_start(mini_app_bar_wrap, False, False, 0)
 
     # Separate scrollable Memory, Models & Sensor Settings window (keeps chat_win compact on FHD monitors)
     settings_win = Gtk.Window(title="Figures — Memory, Models & Sensor Settings")
@@ -1870,16 +1987,18 @@ def run_companion_app(
     tab_ext.pack_start(auto_watch_bridge_check, False, False, 0)
     ext_list = Gtk.ListBox()
     ext_scroll = Gtk.ScrolledWindow()
-    ext_scroll.set_vexpand(True)
+    ext_scroll.set_vexpand(False)
+    ext_scroll.set_min_content_height(90)
     ext_scroll.add(ext_list)
-    tab_ext.pack_start(ext_scroll, True, True, 0)
+    tab_ext.pack_start(ext_scroll, False, True, 0)
     ext_bridges_lbl = Gtk.Label(label="App Bridges (status, access level & live watchers):", xalign=0.0)
     tab_ext.pack_start(ext_bridges_lbl, False, False, 0)
     bridges_list = Gtk.ListBox()
     bridges_scroll = Gtk.ScrolledWindow()
-    bridges_scroll.set_min_content_height(155)
+    bridges_scroll.set_vexpand(True)
+    bridges_scroll.set_min_content_height(220)
     bridges_scroll.add(bridges_list)
-    tab_ext.pack_start(bridges_scroll, False, True, 0)
+    tab_ext.pack_start(bridges_scroll, True, True, 0)
     settings_nb.append_page(tab_ext, Gtk.Label(label="Extensions & Bridges"))
 
     def _bridge_watcher_running(bkey):
@@ -2148,8 +2267,11 @@ def run_companion_app(
 
     status_lbl = Gtk.Label(xalign=0.0)
     status_lbl.set_ellipsize(3)
-    status_lbl.set_max_width_chars(32)
-    root.pack_start(status_lbl, False, False, 0)
+    status_lbl.set_max_width_chars(38)
+    footer_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    footer_bar.pack_start(status_lbl, True, True, 0)
+    footer_bar.pack_end(ipc_lbl, False, False, 0)
+    root.pack_start(footer_bar, False, False, 0)
 
     chat_win.add(root)
 
@@ -2195,6 +2317,7 @@ def run_companion_app(
             "voice_speed": max(0.5, min(2.2, base_speed * s_mult)),
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
+            "voice_ipa_enabled": bool(ipa_check.get_active()),
             "music_genre": str(state.get("music_genre") or "auto"),
             "voice_params": dict(state.get("voice_params") or {}),
         }
@@ -2215,6 +2338,7 @@ def run_companion_app(
             "gemini_tts",
             "dandy",
             "music_snippets",
+            "oscilloscope_synth",
             "wavetable",
             "microchop",
             "synth",
@@ -2861,6 +2985,7 @@ def run_companion_app(
         actions = (manifest or {}).get("quick_actions") or []
         if not actions:
             mini_app_bar.hide()
+            mini_app_bar_wrap.hide()
             return
         title = manifest.get("title") or "Mini-App"
         lbl = Gtk.Label(label=f"{title}:")
@@ -2870,6 +2995,7 @@ def run_companion_app(
             btn.connect("clicked", lambda _b, a=act: _on_mini_app_action(a))
             mini_app_bar.pack_start(btn, False, False, 0)
         _show_widget_tree(mini_app_bar)
+        mini_app_bar_wrap.show()
 
     def _open_settings_window(*_args):
         settings_win.show_all()
@@ -3254,23 +3380,31 @@ def run_companion_app(
 
         if is_agy:
             _show_widget_tree(agy_bar)
+            agy_bar_wrap.show()
         else:
             agy_bar.hide()
+            agy_bar_wrap.hide()
 
         if clean_app.startswith("kde_"):
             _show_widget_tree(kde_bar)
+            kde_bar_wrap.show()
         else:
             kde_bar.hide()
+            kde_bar_wrap.hide()
 
         if clean_app == "gimp":
             _show_widget_tree(gimp_bar)
+            gimp_bar_wrap.show()
         else:
             gimp_bar.hide()
+            gimp_bar_wrap.hide()
 
         if clean_app == "cachyos":
             _show_widget_tree(cachyos_bar)
+            cachyos_bar_wrap.show()
         else:
             cachyos_bar.hide()
+            cachyos_bar_wrap.hide()
 
         if is_canvas or clean_app == "firefox":
             _show_widget_tree(attach_snap_check)
@@ -4594,6 +4728,7 @@ def run_companion_app(
             state["syncing_ui"] = True
             app_combo.set_active_id(clean_app)
             state["syncing_ui"] = False
+        _update_picker_button_label(clean_app)
         decor = load_room_decor(clean_app)
         desired_style = str(decor.get("sprite_style") or "")
         style_dir = resolve_character_style_dir(clean_app, desired_style)
@@ -6198,9 +6333,12 @@ def run_companion_app(
             transient_for=chat_win,
             flags=0,
         )
-        dlg.set_default_size(580, 320)
+        dlg.set_default_size(600, 340)
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         copy_btn = dlg.add_button("Copy Commands", 10)
+        has_pkexec = bool(needs_elevation and shutil.which("pkexec"))
+        if has_pkexec:
+            dlg.add_button("Run via PolicyKit (pkexec)", 20)
         run_btn = dlg.add_button("Run in Terminal", Gtk.ResponseType.OK)
         area = dlg.get_content_area()
         area.set_border_width(12)
@@ -6215,8 +6353,8 @@ def run_companion_app(
             warn = Gtk.Label(xalign=0.0)
             warn.set_line_wrap(True)
             warn.set_markup(
-                "<span foreground='#c0392b'><b>Elevation required:</b> these commands include sudo/pkexec. "
-                "You will be prompted directly inside a visible terminal (Figures never runs elevated commands silently).</span>"
+                "<span foreground='#c0392b'><b>Elevation required:</b> choose PolicyKit (native OS password dialog) "
+                "or Run in Terminal (visible sudo prompt). Figures never runs elevated commands silently.</span>"
             )
             area.pack_start(warn, False, False, 0)
 
@@ -6238,6 +6376,45 @@ def run_companion_app(
                 clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
                 clip.set_text("\n".join(cmd_list), -1)
                 status_lbl.set_text("Copied proposed OS commands to clipboard.")
+                return
+            if resp == 20 and has_pkexec:
+                stripped = []
+                for c in cmd_list:
+                    scmd = c.strip()
+                    if scmd.startswith("sudo "):
+                        scmd = scmd[5:].strip()
+                    elif scmd.startswith("pkexec "):
+                        scmd = scmd[7:].strip()
+                    if scmd:
+                        stripped.append(scmd)
+                pk_script = " && ".join(stripped)
+                status_lbl.set_text("Awaiting PolicyKit authentication...")
+
+                def _pk_worker():
+                    try:
+                        proc = subprocess.run(
+                            ["pkexec", "bash", "-c", pk_script],
+                            capture_output=True,
+                            text=True,
+                            timeout=180,
+                            check=False,
+                        )
+                        rc = proc.returncode
+                        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[:1200]
+                    except Exception as exc:
+                        rc = -1
+                        out = str(exc)
+
+                    def _pk_done():
+                        note = f"PolicyKit finished (exit {rc})." + (f"\n{out}" if out else "")
+                        _append_chat("CachyOS PolicyKit", note)
+                        status_lbl.set_text(f"PolicyKit finished (exit {rc}).")
+                        return False
+
+                    GLib.idle_add(_pk_done)
+
+                threading.Thread(target=_pk_worker, daemon=True).start()
+                dlg.destroy()
                 return
             if resp == Gtk.ResponseType.OK:
                 shell_script = (
@@ -6358,28 +6535,34 @@ def run_companion_app(
 
         menu.append(Gtk.SeparatorMenuItem())
 
-        # 3. Companions submenu (Kami at top + enabled list + Studio/Forge)
+        # 3. Companions submenu (Core at top + clean category submenus + Studio/Forge)
         comp_sub = Gtk.Menu()
         disabled_set = {str(x).strip().lower() for x in (cfg.get("disabled_companions") or []) if str(x).strip()}
-        visible_ids = list_profile_ids(base_only=bool(state.get("base_only")))
-        if "pepako_puppet" in visible_ids:
-            p_kami = get_profile("pepako_puppet")
-            dot = "● " if state["app_id"] == "pepako_puppet" else "   "
-            mi_k = Gtk.MenuItem(label=f"{dot}{p_kami['display_name']} — {p_kami['mascot_name']} (Core)")
-            mi_k.connect("activate", lambda _i: _switch_app("pepako_puppet", sync_combo=True))
-            comp_sub.append(mi_k)
-        other_ids = [
-            pid for pid in visible_ids
-            if pid != "pepako_puppet" and (pid == state["app_id"] or pid not in disabled_set)
+        visible_ids = [
+            pid for pid in list_profile_ids(base_only=bool(state.get("base_only")))
+            if pid == "pepako_puppet" or pid == state["app_id"] or pid not in disabled_set
         ]
-        if other_ids:
-            comp_sub.append(Gtk.SeparatorMenuItem())
-            for pid in other_ids:
-                p_info = get_profile(pid)
-                prefix = "● " if state["app_id"] == pid else "   "
-                sub_i = Gtk.MenuItem(label=f"{prefix}{p_info['display_name']} — {p_info['mascot_name']}")
-                sub_i.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
-                comp_sub.append(sub_i)
+        grouped = group_profile_ids(visible_ids)
+        for cid, clabel, ids in grouped:
+            if cid == "core":
+                for pid in ids:
+                    p_info = get_profile(pid)
+                    dot = "● " if state["app_id"] == pid else "   "
+                    mi_k = Gtk.MenuItem(label=f"{dot}{p_info['mascot_name']} — {p_info['display_name']} (Core)")
+                    mi_k.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
+                    comp_sub.append(mi_k)
+                comp_sub.append(Gtk.SeparatorMenuItem())
+            else:
+                cat_menu = Gtk.Menu()
+                for pid in ids:
+                    p_info = get_profile(pid)
+                    prefix = "● " if state["app_id"] == pid else "   "
+                    sub_i = Gtk.MenuItem(label=f"{prefix}{p_info['mascot_name']} — {p_info['display_name']}")
+                    sub_i.connect("activate", lambda _i, target=pid: _switch_app(target, sync_combo=True))
+                    cat_menu.append(sub_i)
+                cat_item = Gtk.MenuItem(label=f"{clabel} ({len(ids)})")
+                cat_item.set_submenu(cat_menu)
+                comp_sub.append(cat_item)
         comp_sub.append(Gtk.SeparatorMenuItem())
         m_studio_q = Gtk.MenuItem(label="Companion Studio & Manager...")
         m_studio_q.connect("activate", lambda _i: _open_companion_studio_dialog())
@@ -7903,6 +8086,7 @@ def run_companion_app(
             diag_lbl.set_markup(f"<small><b>Check:</b> {GLib.markup_escape_text(diag_txt)}</small>")
             area.pack_start(diag_lbl, False, False, 0)
 
+        has_br = bool(info.get("has_bridge"))
         acc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         acc_row.pack_start(Gtk.Label(label="Bridge Access Level:", xalign=1.0), False, False, 0)
         acc_combo = Gtk.ComboBoxText()
@@ -7910,13 +8094,15 @@ def run_companion_app(
             acc_combo.append(lvl, BRIDGE_ACCESS_LABELS.get(lvl, lvl))
         acc_combo.set_active_id(str(info.get("access_level") or get_bridge_access_level(target_app)))
         acc_row.pack_start(acc_combo, True, True, 0)
-        area.pack_start(acc_row, False, False, 0)
+        if has_br:
+            area.pack_start(acc_row, False, False, 0)
 
         path_txt = info.get("manifest_path") or info.get("source_dir") or info.get("helper_url") or "(not found locally)"
         path_entry = Gtk.Entry()
         path_entry.set_editable(False)
         path_entry.set_text(path_txt)
-        area.pack_start(path_entry, False, False, 0)
+        if has_br:
+            area.pack_start(path_entry, False, False, 0)
 
         steps_buf = Gtk.TextBuffer()
         steps_lines = [f"{i}. {s}" for i, s in enumerate(info.get("manual_steps") or (), start=1)]
@@ -8145,7 +8331,8 @@ def run_companion_app(
         copy_btn.connect("clicked", _do_copy)
         check_btn.connect("clicked", _do_check)
         ask_btn.connect("clicked", _do_ask)
-        for b in (inst_btn, open_btn, copy_btn, check_btn, ask_btn):
+        buttons_to_pack = (inst_btn, open_btn, copy_btn, check_btn, ask_btn) if has_br else (ask_btn,)
+        for b in buttons_to_pack:
             btn_row.pack_start(b, False, False, 0)
         area.pack_start(btn_row, False, False, 0)
         dlg.connect("response", lambda d, _r: d.destroy())
@@ -8210,6 +8397,13 @@ def run_companion_app(
         cadence_grid.attach(speed_scale, 1, 1, 4, 1)
         cadence_grid.attach(chopped_global_check, 0, 2, 3, 1)
         cadence_grid.attach(s_ipa_check, 3, 2, 2, 1)
+        ipa_preview_lbl = Gtk.Label(xalign=0.0)
+        ipa_preview_lbl.set_ellipsize(3)
+        _sample_ipa = text_to_ipa("hello knight through bridge")
+        ipa_preview_lbl.set_markup(
+            f'<small>IPA [{get_ipa_backend_name()}]: "hello knight through bridge" → /{GLib.markup_escape_text(_sample_ipa)}/</small>'
+        )
+        cadence_grid.attach(ipa_preview_lbl, 0, 3, 5, 1)
         cadence_frame = Gtk.Frame(label="Playback & Cadence")
         cadence_frame.add(cadence_grid)
         box.pack_start(cadence_frame, False, False, 0)
@@ -8772,7 +8966,10 @@ def run_companion_app(
         tree.append_column(Gtk.TreeViewColumn("Done", tog_r, active=0))
         tree.append_column(Gtk.TreeViewColumn("Tier", Gtk.CellRendererText(), text=2))
         tree.append_column(Gtk.TreeViewColumn("Challenge", Gtk.CellRendererText(), text=3))
-        col_g = Gtk.TreeViewColumn("Goal / Tip", Gtk.CellRendererText(), text=4)
+        goal_r = Gtk.CellRendererText()
+        goal_r.set_property("wrap-mode", 2)  # Pango.WrapMode.WORD_CHAR
+        goal_r.set_property("wrap-width", 420)
+        col_g = Gtk.TreeViewColumn("Goal / Tip", goal_r, text=4)
         col_g.set_expand(True)
         tree.append_column(col_g)
         scroll = Gtk.ScrolledWindow()

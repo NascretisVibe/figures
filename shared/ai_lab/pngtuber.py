@@ -1509,6 +1509,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             from .sprite_engines import create_sprite_engine
 
             self._sprite_engine = create_sprite_engine(getattr(sm, "motion_style", "smooth"))
+            self._audio_monitor = None
             self._load_pixbufs(initial_pack)
             self.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
             self.connect("motion-notify-event", self._on_pointer_motion)
@@ -1544,6 +1545,12 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 self.refresh_canvas_size()
                 self.queue_draw()
 
+        def set_audio_monitor(self, monitor):
+            self._audio_monitor = monitor
+            eng = getattr(self, "_sprite_engine", None)
+            if eng is not None and callable(getattr(eng, "set_audio_monitor", None)):
+                eng.set_audio_monitor(monitor)
+
         def set_motion_style(self, style_id="smooth"):
             from .sprite_engines import create_sprite_engine
 
@@ -1551,6 +1558,10 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             if hasattr(self.sm, "set_motion_style"):
                 clean = self.sm.set_motion_style(clean)
             self._sprite_engine = create_sprite_engine(clean)
+            if getattr(self, "_audio_monitor", None) is not None and callable(
+                getattr(self._sprite_engine, "set_audio_monitor", None)
+            ):
+                self._sprite_engine.set_audio_monitor(self._audio_monitor)
             self.queue_draw()
 
         def step_engine(self, dt):

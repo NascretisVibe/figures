@@ -37,6 +37,7 @@ from .voice_engines import (
     render_bytebeat_sentence_wav,
     render_gemini_tts_sentence_wav,
     render_gibberlink_sentence_wav,
+    render_oscilloscope_vocal_wav,
     render_samuel_sentence_wav,
     render_tracker_sentence_wav,
     render_tracker_snippet_wav,
@@ -57,10 +58,100 @@ SENTENCE_VOICE_MODES = (
     "gemini_tts",
     "dandy",
     "music_snippets",
+    "oscilloscope_synth",
     "wavetable",
     "microchop",
     "synth",
 )
+
+
+class AudioScopeMonitor:
+    """Thread-safe live PCM tap exposing real-time mono waveform or stereo XY points for CRT scopes."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._start_ts = 0.0
+        self._duration_s = 0.0
+        self._sr = SAMPLE_RATE
+        self._left = None
+        self._right = None
+        self._is_stereo = False
+
+    def clear(self):
+        with self._lock:
+            self._left = None
+            self._right = None
+            self._duration_s = 0.0
+            self._is_stereo = False
+
+    def load_wav_playback(self, wav_path, start_ts=None):
+        p = Path(wav_path)
+        if not p.is_file() or p.suffix.lower() != ".wav":
+            return False
+        try:
+            import numpy as np
+
+            with wave.open(str(p), "rb") as wf:
+                nch = wf.getnchannels()
+                sw = wf.getsampwidth()
+                sr = wf.getframerate()
+                nframes = wf.getnframes()
+                if sw != 2 or nframes <= 0 or nch not in (1, 2):
+                    return False
+                raw = wf.readframes(min(nframes, sr * 20))
+            data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            if nch == 2:
+                left = data[0::2]
+                right = data[1::2]
+                is_stereo = True
+            else:
+                left = data
+                right = data
+                is_stereo = False
+            dur_s = float(left.size) / float(max(1, sr))
+        except Exception:
+            return False
+        with self._lock:
+            self._start_ts = float(start_ts) if start_ts is not None else time.monotonic()
+            self._duration_s = dur_s
+            self._sr = max(1, int(sr))
+            self._left = left
+            self._right = right
+            self._is_stereo = is_stereo
+        return True
+
+    def sample_window(self, now_ts=None, max_points=160):
+        cur_t = float(now_ts) if now_ts is not None else time.monotonic()
+        with self._lock:
+            if self._left is None or self._duration_s <= 0.0:
+                return None
+            elapsed = cur_t - self._start_ts
+            if elapsed < -0.02 or elapsed > (self._duration_s + 0.05):
+                return None
+            sr = self._sr
+            left = self._left
+            right = self._right
+            is_stereo = self._is_stereo
+
+        win_n = max(64, int(sr * 0.032))
+        start_idx = max(0, min(max(0, left.size - 1), int(max(0.0, elapsed) * sr)))
+        end_idx = min(left.size, start_idx + win_n)
+        if end_idx - start_idx < 8:
+            return None
+        seg_l = left[start_idx:end_idx]
+        seg_r = right[start_idx:end_idx]
+        rms = float((seg_l ** 2 + seg_r ** 2).mean() ** 0.5)
+        n_pts = max(16, min(int(max_points), int(seg_l.size)))
+        if seg_l.size > n_pts:
+            step = max(1, seg_l.size // n_pts)
+            seg_l = seg_l[::step][:n_pts]
+            seg_r = seg_r[::step][:n_pts]
+        if is_stereo:
+            pts = [(float(max(-1.0, min(1.0, x))), float(max(-1.0, min(1.0, y)))) for x, y in zip(seg_l, seg_r)]
+            return {"mode": "xy", "points": pts, "rms": rms}
+        m = max(1, seg_l.size - 1)
+        pts = [(float(-1.0 + 2.0 * (i / m)), float(max(-1.0, min(1.0, y)))) for i, y in enumerate(seg_l)]
+        return {"mode": "waveform", "points": pts, "rms": rms}
 
 
 def render_synth_sentence_wav(
@@ -772,6 +863,7 @@ class SoundEngine:
         self._chop_cache = {}
         self._chop_threads = set()
         self._wt_cycles = {}
+        self.scope_monitor = AudioScopeMonitor()
 
     @staticmethod
     def _detect_player():
@@ -1038,12 +1130,15 @@ class SoundEngine:
             )
             if steal_voice:
                 self._active_voice_proc = proc
+                if audio_path.suffix.lower() == ".wav":
+                    self.scope_monitor.load_wav_playback(audio_path)
             return True
         except OSError:
             return False
 
     def stop_voice(self):
         """Immediately stop any active speech/utterance subprocess."""
+        self.scope_monitor.clear()
         if self._active_voice_proc is not None:
             try:
                 if self._active_voice_proc.poll() is None:
@@ -1109,6 +1204,12 @@ class SoundEngine:
         mode, opts = resolve_voice_for_mood(voice_mode, voice_opts, mood=mood)
         pitch_mult = float(opts.get("voice_pitch", 1.0) or 1.0)
         speed_mult = float(opts.get("voice_speed", 1.0) or 1.0)
+        use_ipa = bool(opts.get("voice_ipa_enabled", False))
+        spoken_text = text
+        if use_ipa and mode in ("animalese", "wavetable", "microchop", "synth"):
+            from .voice_pipeline import ipa_to_animalese_letters
+
+            spoken_text = ipa_to_animalese_letters(text)
         if mode == "auto":
             if clean in ("krita", "antigravity_tan"):
                 mode = "animalese"
@@ -1118,16 +1219,20 @@ class SoundEngine:
                 mode = "wavetable"
             else:
                 mode = "synth"
+            if use_ipa and mode in ("animalese", "wavetable", "microchop", "synth"):
+                from .voice_pipeline import ipa_to_animalese_letters
+
+                spoken_text = ipa_to_animalese_letters(text)
 
         if mode == "animalese":
             ok, dur_s, wav_path = self.play_animalese_sentence(
                 clean,
-                text,
+                spoken_text,
                 animalese_bank=animalese_bank,
                 pitch_mult=pitch_mult,
                 speed_mult=speed_mult,
             )
-            return ok, dur_s, wav_path, "animalese"
+            return ok, dur_s, wav_path, ("animalese_ipa" if use_ipa else "animalese")
 
         out_path = self.cache_dir / f"utterance_{mode}_{clean}.wav"
         dur_s = 0.0
@@ -1141,6 +1246,7 @@ class SoundEngine:
                 pitch=pitch_mult,
                 shorten=bool(opts.get("animalese_js_shorten", True)),
                 speed=speed_mult,
+                use_ipa=use_ipa,
             )
             wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
 
@@ -1150,6 +1256,7 @@ class SoundEngine:
                 out_path,
                 pitch=pitch_mult,
                 speed=speed_mult,
+                use_ipa=use_ipa,
             )
             wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
 
@@ -1174,6 +1281,7 @@ class SoundEngine:
                 bank_dir=bank_dir,
                 pitch_mult=pitch_mult,
                 speed_mult=speed_mult,
+                use_ipa=use_ipa,
             )
             if res is not None:
                 wav_path, dur_s, label = res
@@ -1229,7 +1337,7 @@ class SoundEngine:
                 cycle = (0.7 * np.sin(t) + 0.3 * np.sin(2.0 * t)).astype(np.float32)
                 label = "builtin_cycle"
             res = render_wavetable_sentence_wav(
-                text,
+                spoken_text,
                 cycle,
                 out_path,
                 style=clean,
@@ -1253,7 +1361,7 @@ class SoundEngine:
             )
             res = (
                 render_microchop_sentence_wav(
-                    text,
+                    spoken_text,
                     clips,
                     out_path,
                     pitch_mult=pitch_mult,
@@ -1264,10 +1372,10 @@ class SoundEngine:
             )
             if res is not None:
                 wav_path, dur_s = res
-                label = "microchop"
+                label = "microchop_ipa" if use_ipa else "microchop"
             else:
                 fb = render_synth_sentence_wav(
-                    text,
+                    spoken_text,
                     style=clean,
                     out_path=out_path,
                     pitch_mult=pitch_mult,
@@ -1275,11 +1383,11 @@ class SoundEngine:
                 )
                 if fb is not None:
                     wav_path, dur_s = fb
-                    label = "synth_fallback"
+                    label = "synth_ipa" if use_ipa else "synth_fallback"
 
         elif mode == "synth":
             res = render_synth_sentence_wav(
-                text,
+                spoken_text,
                 style=clean,
                 out_path=out_path,
                 pitch_mult=pitch_mult,
@@ -1287,7 +1395,7 @@ class SoundEngine:
             )
             if res is not None:
                 wav_path, dur_s = res
-                label = "synth"
+                label = "synth_ipa" if use_ipa else "synth"
 
         elif mode == "tracker_mod":
             mod_ref = str(opts.get("tracker_mod_file") or "").strip()
@@ -1383,6 +1491,24 @@ class SoundEngine:
             )
             if res is not None:
                 wav_path, dur_s, label = res
+
+        elif mode == "oscilloscope_synth":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            o_cfg = vparams.get("oscilloscope_synth") if isinstance(vparams.get("oscilloscope_synth"), dict) else {}
+            res = render_oscilloscope_vocal_wav(
+                text,
+                out_path,
+                pitch=pitch_mult,
+                speed=speed_mult,
+                mood=mood,
+                shape_preset=str(o_cfg.get("shape_preset") or "auto_mood"),
+                carrier_hz=float(o_cfg.get("carrier_hz", 165.0) or 165.0),
+                modulation_depth=float(o_cfg.get("modulation_depth", 0.65) or 0.65),
+                harmonic_ratio=str(o_cfg.get("harmonic_ratio") or "auto"),
+                use_ipa=use_ipa,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
 
         else:
             return False, 0.0, None, mode

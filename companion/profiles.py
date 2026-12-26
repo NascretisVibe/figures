@@ -31,6 +31,62 @@ CHARACTER_DIR_CANDIDATES = {
     "pepako_puppet": [_ASSETS_DIR / "pepako_puppet"],
 }
 
+COMPANION_CATEGORIES = (
+    ("core", "Core"),
+    ("creative", "Creative Suite"),
+    ("kde", "KDE Dragons"),
+    ("os_web", "OS & Web"),
+    ("antigravity", "Antigravity Crew"),
+    ("models", "Antigravity Models"),
+    ("custom", "Custom & Forged"),
+)
+
+_COMPANION_CATEGORY_MAP = {
+    "pepako_puppet": "core",
+    "gimp": "creative",
+    "krita": "creative",
+    "inkscape": "creative",
+    "audacity": "creative",
+    "kde_kori": "kde",
+    "kde_konqi": "kde",
+    "kde_katie": "kde",
+    "cachyos": "os_web",
+    "firefox": "os_web",
+    "antigravity_tan": "antigravity",
+    "antigravity": "models",
+    "antigravity_helium": "models",
+    "antigravity_helium_solo": "models",
+    "antigravity_hydrogen": "models",
+    "antigravity_carbon": "models",
+    "antigravity_neon_agent": "models",
+    "antigravity_hydrogen_solo": "models",
+    "antigravity_opus": "models",
+    "antigravity_sonnet_solo": "models",
+    "antigravity_sonnet": "models",
+    "antigravity_nanobanana": "models",
+}
+_COMPANION_CATEGORY_LABELS = dict(COMPANION_CATEGORIES)
+
+
+def get_companion_category(app_id):
+    """Return (category_id, category_label) for any built-in or custom companion ID."""
+    clean = str(app_id or "").strip().lower()
+    cat_id = _COMPANION_CATEGORY_MAP.get(clean, "custom")
+    return cat_id, _COMPANION_CATEGORY_LABELS.get(cat_id, "Custom & Forged")
+
+
+def group_profile_ids(app_ids):
+    """Group companion IDs into ordered (cat_id, cat_label, [ids]) tuples, skipping empty groups."""
+    buckets = {cid: [] for cid, _lbl in COMPANION_CATEGORIES}
+    for raw_id in app_ids or ():
+        aid = str(raw_id or "").strip()
+        if not aid:
+            continue
+        cid, _lbl = get_companion_category(aid)
+        if aid not in buckets[cid]:
+            buckets[cid].append(aid)
+    return [(cid, lbl, buckets[cid]) for cid, lbl in COMPANION_CATEGORIES if buckets[cid]]
+
 
 def _resolve_character_dir(candidates, fallback=None):
     """Return the first Path in candidates containing character.json, or fallback."""
