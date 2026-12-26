@@ -812,3 +812,189 @@ def build_bridge_guidance_prompt(info: Dict[str, Any]) -> str:
         f"Known steps:\n{steps}\n"
         "Walk me through it briefly and clearly, highlighting any manual click I need to do."
     )
+
+
+_LOCAL_STATIC_SERVERS: Dict[str, Tuple[Any, int]] = {}
+
+
+def _serve_local_dir_once(target_dir: Path) -> int:
+    """Serve ``target_dir`` read-only on 127.0.0.1:0 in a daemon thread (cached per folder)."""
+    import functools
+    import http.server
+    import threading
+
+    key = str(target_dir.resolve())
+    cached = _LOCAL_STATIC_SERVERS.get(key)
+    if cached is not None:
+        return cached[1]
+
+    class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return None
+
+    handler = functools.partial(_QuietHandler, directory=key)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = int(httpd.server_address[1])
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    _LOCAL_STATIC_SERVERS[key] = (httpd, port)
+    return port
+
+
+def _find_local_snap_html(config: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+    from .storage_room import list_all_storage_dirs
+
+    for base in list_all_storage_dirs(config=config):
+        if not base.is_dir():
+            continue
+        direct = base / "snap.html"
+        if direct.is_file():
+            return direct
+        try:
+            for child in sorted(base.iterdir()):
+                if child.is_dir() and child.name.lower().startswith("snap"):
+                    cand = child / "snap.html"
+                    if cand.is_file():
+                        return cand
+        except OSError:
+            continue
+    return None
+
+
+def _find_local_lmms_appimage(config: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+    from .storage_room import list_all_storage_dirs
+
+    for base in list_all_storage_dirs(config=config):
+        if not base.is_dir():
+            continue
+        try:
+            for cand in sorted(base.glob("*LMMS*.AppImage")) + sorted(base.glob("*lmms*.AppImage")):
+                if cand.is_file():
+                    return cand
+        except OSError:
+            continue
+    return None
+
+
+def resolve_app_launch_spec(
+    app_id: str,
+    config: Optional[Dict[str, Any]] = None,
+    home: Optional[Path | str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return a safe launch specification for ``app_id`` (binary, Flatpak, local Snap! HTML, or URL)."""
+    clean = str(app_id or "").strip().lower()
+    base_home = Path(home).expanduser() if home is not None else Path.home()
+
+    if clean == "scratch":
+        launcher = base_home / ".local" / "bin" / "figures-scratch-launch"
+        if launcher.is_file():
+            return {"kind": "cmd", "label": "Scratch (CDP :9229)", "cmd": [str(launcher)]}
+        if shutil.which("flatpak"):
+            return {
+                "kind": "cmd",
+                "label": "Scratch Flatpak (CDP :9229)",
+                "cmd": ["flatpak", "run", "edu.mit.Scratch", "--remote-debugging-port=9229"],
+            }
+        return None
+
+    if clean == "snap":
+        snap_html = _find_local_snap_html(config=config)
+        if snap_html is not None:
+            return {
+                "kind": "static_html",
+                "label": f"Local Snap! ({snap_html.parent.name})",
+                "html_path": str(snap_html),
+            }
+        return {
+            "kind": "url",
+            "label": "Snap! Web IDE",
+            "url": "https://snap.berkeley.edu/snap/snap.html",
+        }
+
+    if clean == "turbowarp":
+        for bin_name in ("turbowarp-desktop", "turbowarp"):
+            exe = shutil.which(bin_name)
+            if exe:
+                return {"kind": "cmd", "label": "TurboWarp Desktop", "cmd": [exe]}
+        if shutil.which("flatpak"):
+            return {"kind": "cmd", "label": "TurboWarp Flatpak", "cmd": ["flatpak", "run", "org.turbowarp.TurboWarp"]}
+        return {"kind": "url", "label": "TurboWarp Web IDE", "url": "https://turbowarp.org/"}
+
+    if clean == "godot":
+        for bin_name in ("godot", "godot4"):
+            exe = shutil.which(bin_name)
+            if exe:
+                return {"kind": "cmd", "label": "Godot 4", "cmd": [exe]}
+        if shutil.which("flatpak"):
+            return {"kind": "cmd", "label": "Godot Flatpak", "cmd": ["flatpak", "run", "org.godotengine.Godot"]}
+        return None
+
+    if clean == "lmms":
+        exe = shutil.which("lmms")
+        if exe:
+            return {"kind": "cmd", "label": "LMMS", "cmd": [exe]}
+        appimg = _find_local_lmms_appimage(config=config)
+        if appimg is not None:
+            return {"kind": "cmd", "label": f"LMMS ({appimg.name})", "cmd": [str(appimg)]}
+        if shutil.which("flatpak"):
+            return {"kind": "cmd", "label": "LMMS Flatpak", "cmd": ["flatpak", "run", "io.lmms.LMMS"]}
+        return None
+
+    native_map = {
+        "gimp": ("gimp", "org.gimp.GIMP"),
+        "krita": ("krita", "org.kde.krita"),
+        "inkscape": ("inkscape", "org.inkscape.Inkscape"),
+        "audacity": ("audacity", "org.audacityteam.Audacity"),
+        "firefox": ("firefox", "org.mozilla.firefox"),
+    }
+    if clean in native_map:
+        bin_name, fp_id = native_map[clean]
+        exe = shutil.which(bin_name)
+        if exe:
+            return {"kind": "cmd", "label": clean.title(), "cmd": [exe]}
+        if shutil.which("flatpak"):
+            return {"kind": "cmd", "label": f"{clean.title()} Flatpak", "cmd": ["flatpak", "run", fp_id]}
+    return None
+
+
+def launch_companion_app(
+    app_id: str,
+    config: Optional[Dict[str, Any]] = None,
+    home: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Launch the target desktop application for ``app_id`` (detached, non-blocking)."""
+    spec = resolve_app_launch_spec(app_id, config=config, home=home)
+    if spec is None:
+        return {"ok": False, "error": f"No launcher found for '{app_id}'."}
+    try:
+        kind = spec["kind"]
+        if kind == "static_html":
+            hp = Path(spec["html_path"])
+            port = _serve_local_dir_once(hp.parent)
+            url = f"http://127.0.0.1:{port}/{hp.name}"
+            subprocess.Popen(
+                ["xdg-open", url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return {"ok": True, "label": spec["label"], "url": url, "message": f"Opened {spec['label']} at {url}"}
+        if kind == "url":
+            url = spec["url"]
+            subprocess.Popen(
+                ["xdg-open", url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return {"ok": True, "label": spec["label"], "url": url, "message": f"Opened {spec['label']} ({url})"}
+        cmd = list(spec["cmd"])
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return {"ok": True, "label": spec["label"], "pid": proc.pid, "message": f"Launched {spec['label']} (PID {proc.pid})"}
+    except OSError as exc:
+        return {"ok": False, "error": f"Failed to launch {spec.get('label', app_id)}: {exc}"}

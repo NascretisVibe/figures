@@ -57,6 +57,7 @@ MOTION_STYLES = {
     "pose_puppet": "Pose Puppet (Animation-Driven Moods)",
     "oscilloscope_crt": "Oscilloscope CRT (Live Waveform)",
     "mesh_3d": "3D Mesh Renderer (.glb / .obj)",
+    "still": "No Motion (Classic Still Frame)",
 }
 
 VALID_JOINT_PINS = ("none", "brass_brad", "clockwork_gear", "paper_tab")
@@ -305,7 +306,17 @@ class PngTuberStateMachine:
             self.emit_particles("sparkle", count=2)
 
     def get_render_pose(self):
-        """Return render transform dict honoring smooth vs stepped paper_doll / mechanical motion."""
+        """Return render transform dict honoring smooth vs still vs stepped paper_doll / mechanical motion."""
+        if self.motion_style == "still":
+            return {
+                "tilt_rad": 0.0,
+                "scale_x": 1.0,
+                "scale_y": 1.0,
+                "bounce_y": 0.0,
+                "shake_x": 0.0,
+                "head_shear": 0.0,
+                "step_tick": 0,
+            }
         if self.motion_style not in ("paper_doll", "mechanical"):
             return {
                 "tilt_rad": self.tilt_rad,
@@ -380,7 +391,9 @@ class PngTuberStateMachine:
         return max(self.thinking_effort, min(1.0, self.thinking_elapsed_s / 12.0))
 
     def hover_offset_y(self):
-        """Return sinusoidal fairy-hover vertical offset (0.0 when float_amplitude == 0)."""
+        """Return sinusoidal fairy-hover vertical offset (0.0 when float_amplitude == 0 or still mode)."""
+        if self.motion_style == "still":
+            return 0.0
         if self.float_amplitude > 0.0:
             return math.sin(self.elapsed_s * self.float_speed) * self.float_amplitude
         return 0.0

@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 
 from .rooms import get_room_dir, sanitize_room_id
 
-VALID_ACTION_KINDS = ("interaction", "prompt", "say", "mood", "open_dialog")
+VALID_ACTION_KINDS = ("interaction", "prompt", "say", "mood", "open_dialog", "launch_app")
 
 BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
     "gimp": {
@@ -18,6 +18,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "wilber_spark", "label": "Qbist Spark", "kind": "interaction", "payload": {"interaction_id": "wilber_qbist_spark"}},
+            {"id": "gimp_launch", "label": "▶ Launch GIMP", "kind": "launch_app", "payload": {"app_id": "gimp"}},
             {"id": "gimp_mask_tip", "label": "Mask Checklist", "kind": "prompt", "payload": {"text": "Give me a quick 3-step non-destructive layer mask checklist for my current GIMP image."}},
             {"id": "gimp_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "gimp_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -30,6 +31,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "kiki_flip", "label": "Flip Check", "kind": "interaction", "payload": {"interaction_id": "kiki_canvas_flip"}},
+            {"id": "krita_launch", "label": "▶ Launch Krita", "kind": "launch_app", "payload": {"app_id": "krita"}},
             {"id": "kiki_value_crit", "label": "Value Critique", "kind": "prompt", "payload": {"text": "Remind me how to check grayscale values, tangents, and silhouette clarity in Krita right now."}},
             {"id": "kiki_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "kiki_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -42,6 +44,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "ink_nodes", "label": "Path Check", "kind": "interaction", "payload": {"interaction_id": "inkscape_node_check"}},
+            {"id": "inkscape_launch", "label": "▶ Launch Inkscape", "kind": "launch_app", "payload": {"app_id": "inkscape"}},
             {"id": "ink_export", "label": "SVG Hygiene", "kind": "prompt", "payload": {"text": "Give me a concise Inkscape checklist for cleaning redundant nodes, strokes, and viewBox before SVG export."}},
             {"id": "ink_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "ink_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -54,6 +57,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "aud_lufs", "label": "LUFS Check", "kind": "interaction", "payload": {"interaction_id": "audacity_lufs_check"}},
+            {"id": "audacity_launch", "label": "▶ Launch Audacity", "kind": "launch_app", "payload": {"app_id": "audacity"}},
             {"id": "aud_chain", "label": "FX Chain", "kind": "prompt", "payload": {"text": "Suggest a clean non-destructive voice mastering order in Audacity (HPF, noise reduction, compression, limiter, LUFS)."}},
             {"id": "aud_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "aud_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -66,6 +70,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "kit_tabs", "label": "Tab Check", "kind": "interaction", "payload": {"interaction_id": "kit_tab_check"}},
+            {"id": "firefox_launch", "label": "▶ Launch Firefox", "kind": "launch_app", "payload": {"app_id": "firefox"}},
             {"id": "kit_containers", "label": "Container Tip", "kind": "prompt", "payload": {"text": "Share one quick Firefox Multi-Account Containers or keyboard shortcut tip for staying organized."}},
             {"id": "kit_decor", "label": "Decor", "kind": "open_dialog", "payload": {"dialog": "decor"}},
             {"id": "kit_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -125,6 +130,63 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "agy_routing", "label": "Model Advice", "kind": "prompt", "payload": {"text": "Briefly suggest which model tier to pick right now for fast edits vs heavy architecture vs quick Q&A."}},
             {"id": "agy_forge", "label": "Forge & Packs", "kind": "open_dialog", "payload": {"dialog": "forge"}},
             {"id": "agy_settings", "label": "Settings", "kind": "open_dialog", "payload": {"dialog": "settings"}},
+        ],
+    },
+    "scratch": {
+        "title": "Scratch Cat · Block Studio",
+        "description": "Launch Flatpak Scratch with CDP, build runnable .sb3 games, and pick sprites live.",
+        "default_engine": "still",
+        "quick_actions": [
+            {"id": "scratch_launch", "label": "▶ Launch Scratch (CDP)", "kind": "launch_app", "payload": {"app_id": "scratch"}},
+            {"id": "scratch_idea", "label": "Game Idea", "kind": "prompt", "payload": {"text": "Pitch a fun tiny 2-sprite Scratch game we can build as a runnable .sb3 right now."}},
+            {"id": "scratch_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "scratch_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "scratch_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "snap": {
+        "title": "Alonzo · Snap! Lab",
+        "description": "Run local Snap! 12.4.6 right from your Storage Room (zero compiling) and inspect XML projects.",
+        "default_engine": "still",
+        "quick_actions": [
+            {"id": "snap_launch", "label": "▶ Launch Snap!", "kind": "launch_app", "payload": {"app_id": "snap"}},
+            {"id": "snap_block", "label": "Custom Block Tip", "kind": "prompt", "payload": {"text": "Give me one neat Snap! custom block or higher-order list (map/keep/combine) trick to try right now."}},
+            {"id": "snap_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "snap_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "snap_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "turbowarp": {
+        "title": "TurboWarp · 60 FPS Deck",
+        "description": "TurboWarp Scratch-compatible runner with JS compilation and .sb3 bridge.",
+        "default_engine": "still",
+        "quick_actions": [
+            {"id": "tw_launch", "label": "▶ Launch TurboWarp", "kind": "launch_app", "payload": {"app_id": "turbowarp"}},
+            {"id": "tw_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "tw_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "tw_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "godot": {
+        "title": "Godette · Godot 4 Lab",
+        "description": "Launch Godot 4, inspect scenes/signals, and train the 30-day roadmap.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "godot_launch", "label": "▶ Launch Godot", "kind": "launch_app", "payload": {"app_id": "godot"}},
+            {"id": "godot_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "godot_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "godot_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "lmms": {
+        "title": "LMMS · Synth Bench",
+        "description": "Launch LMMS (native/AppImage/Flatpak) and inspect .mmp/.mmpz tracks.",
+        "default_engine": "oscilloscope_crt",
+        "quick_actions": [
+            {"id": "lmms_launch", "label": "▶ Launch LMMS", "kind": "launch_app", "payload": {"app_id": "lmms"}},
+            {"id": "lmms_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "lmms_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "lmms_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
 }

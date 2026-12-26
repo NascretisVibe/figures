@@ -90,6 +90,16 @@ class SmoothSpringEngine(SpriteEngineBase):
     paper_shadow = False
 
 
+class NoMotionEngine(SpriteEngineBase):
+    """Pure frame-swap presentation with zero bounce, squash, tilt, or spring motion."""
+
+    engine_id = "still"
+    label = "No Motion (Classic Still Frame)"
+    uses_rig = False
+    renders_procedural = False
+    paper_shadow = False
+
+
 class PaperDollCutoutEngine(SpriteEngineBase):
     """Stepped 8 Hz cutout paper-doll rig with brass brad joint pins."""
 
@@ -2450,6 +2460,7 @@ for _cls in (
     PosePuppetAnimationEngine,
     OscilloscopeCrtEngine,
     Mesh3DEngine,
+    NoMotionEngine,
 ):
     register_sprite_engine(_cls)
 

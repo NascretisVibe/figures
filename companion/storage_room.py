@@ -46,6 +46,45 @@ def get_storage_root(config: Optional[Dict[str, Any]] = None) -> Path:
     return Path.home() / "Downloads" / "Figures_Storage"
 
 
+def get_extra_storage_dirs(config: Optional[Dict[str, Any]] = None) -> List[Path]:
+    """Return deduplicated existing extra storage directories from ``companion_extra_storage_dirs``."""
+    raw = (config or {}).get("companion_extra_storage_dirs")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: List[Path] = []
+    seen: set[str] = set()
+    for entry in raw:
+        s = str(entry or "").strip()
+        if not s:
+            continue
+        p = Path(s).expanduser()
+        try:
+            rp = p.resolve()
+        except OSError:
+            continue
+        key = str(rp)
+        if key not in seen and rp.is_dir():
+            seen.add(key)
+            out.append(rp)
+    return out
+
+
+def list_all_storage_dirs(config: Optional[Dict[str, Any]] = None) -> List[Path]:
+    """Return ``[primary_storage_root, *extra_storage_dirs]`` deduplicated."""
+    out: List[Path] = []
+    seen: set[str] = set()
+    for cand in [get_storage_root(config=config), *get_extra_storage_dirs(config=config)]:
+        try:
+            rp = cand.resolve()
+        except OSError:
+            rp = cand
+        key = str(rp)
+        if key not in seen:
+            seen.add(key)
+            out.append(rp)
+    return out
+
+
 def ensure_storage_room(
     app_id: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None,

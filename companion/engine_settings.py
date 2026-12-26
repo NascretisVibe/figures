@@ -528,6 +528,16 @@ def _register_builtins() -> None:
         ],
         "Lightweight real-time 3D software renderer for .glb/.obj companion meshes (zero OpenGL/Blender runtime needed).",
     )
+    register_engine_settings(
+        "motion",
+        "still",
+        "No Motion (Classic Still Frame)",
+        [
+            {"key": "pixel_crisp", "label": "Crisp Pixel Scaling", "kind": "bool", "default": False},
+            {"key": "mute_particles", "label": "Hide Accent Particles", "kind": "bool", "default": False},
+        ],
+        "Pure frame-swap presentation with zero bounce, squash, tilt, or spring motion (classic Scratch / Snap! feel).",
+    )
 
 
 _register_builtins()

@@ -21,6 +21,7 @@ from .rooms import DEFAULT_ROOMS_DIR, get_room_dir, load_room_privacy, sanitize_
 from .storage_room import (
     discover_mounted_drives,
     ensure_storage_room,
+    get_extra_storage_dirs,
     get_storage_root,
     is_full_access_enabled,
     read_system_map_markdown,
@@ -163,6 +164,8 @@ def _resolve_safe_path(
 
     full_access = is_full_access_enabled(config=cfg, room_privacy=priv)
     in_allowed_extra = any(_matches_allowed_path(target, entry) for entry in (priv.get("allowed_paths") or ()))
+    extra_storage_roots = get_extra_storage_dirs(config=cfg)
+    in_extra_storage = any(_is_under(target, er) for er in extra_storage_roots)
 
     if clean_app == "cachyos":
         if write:
@@ -170,6 +173,7 @@ def _resolve_safe_path(
         if (
             full_access
             or in_allowed_extra
+            or in_extra_storage
             or _is_under(target, r_root)
             or _is_under(target, rm_root)
             or _is_under(target, st_root)
@@ -178,7 +182,14 @@ def _resolve_safe_path(
             return target, None
         return None, f"Path outside allowed read-only roots: {target}"
 
-    if full_access or in_allowed_extra or _is_under(target, r_root) or _is_under(target, rm_root) or _is_under(target, st_root):
+    if (
+        full_access
+        or in_allowed_extra
+        or in_extra_storage
+        or _is_under(target, r_root)
+        or _is_under(target, rm_root)
+        or _is_under(target, st_root)
+    ):
         return target, None
     return None, f"Path outside allowed roots ({r_root}, {rm_root}, {st_root}): {target}"
 
@@ -366,6 +377,10 @@ def _bridge_allowed_roots(
     roots: List[Path] = []
     try:
         roots.append(get_storage_root(config=cfg).resolve())
+    except Exception:
+        pass
+    try:
+        roots.extend(get_extra_storage_dirs(config=cfg))
     except Exception:
         pass
     try:

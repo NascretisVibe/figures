@@ -295,7 +295,9 @@ from .bridge_setup import (  # noqa: E402
     build_bridge_guidance_prompt,
     get_bridge_access_level,
     inspect_bridge_setup,
+    launch_companion_app,
     list_all_bridge_setups,
+    resolve_app_launch_spec,
     resolve_bridge_script_cmd,
     run_auto_bridge_install,
     run_bridge_sync_once,
@@ -537,7 +539,11 @@ def run_companion_app(
         "stage_frame": str(initial_decor.get("stage_frame") or "none"),
         "motion_style": str(
             initial_decor.get("motion_style")
-            or ("oscilloscope_crt" if profile["app_id"] in ("audacity", "lmms") else "smooth")
+            or (
+                "oscilloscope_crt"
+                if profile["app_id"] in ("audacity", "lmms")
+                else ("still" if profile["app_id"] in ("scratch", "snap", "turbowarp") else "smooth")
+            )
         ),
         "display_mode": str(initial_decor.get("display_mode") or "auto"),
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
@@ -2789,6 +2795,8 @@ def run_companion_app(
                     decl_id = mini_man["default_engine"]
             if not decl_id and app_id in ("audacity", "lmms"):
                 decl_id = "oscilloscope_crt"
+            elif not decl_id and app_id in ("scratch", "snap", "turbowarp"):
+                decl_id = "still"
             desired_motion = decl_id if decl_id in MOTION_STYLES else "smooth"
         state["motion_style"] = desired_motion
         canvas.set_motion_style(desired_motion)
@@ -3041,6 +3049,9 @@ def run_companion_app(
             _speak_in_bubble(str(pl.get("text") or ""), mood=str(pl.get("mood") or "idle"))
         elif kind == "mood":
             sm.set_mood(str(pl.get("mood") or "idle"))
+        elif kind == "launch_app":
+            l_res = launch_companion_app(str(pl.get("app_id") or state["app_id"]), config=cfg)
+            status_lbl.set_text(str(l_res.get("message") or l_res.get("error") or "Launch completed."))
         elif kind == "open_dialog":
             dlg_name = str(pl.get("dialog") or "").strip().lower()
             if dlg_name == "settings":
@@ -8507,6 +8518,19 @@ def run_companion_app(
         acc_row.pack_start(acc_combo, True, True, 0)
         if has_br:
             area.pack_start(acc_row, False, False, 0)
+
+        launch_spec = resolve_app_launch_spec(target_app, config=cfg)
+        if launch_spec is not None:
+            l_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            l_btn = Gtk.Button(label=f"▶ Launch App ({launch_spec['label']})")
+
+            def _do_launch_from_bridge(_b, t=target_app):
+                l_res = launch_companion_app(t, config=cfg)
+                feedback_lbl.set_text(str(l_res.get("message") or l_res.get("error") or ""))
+
+            l_btn.connect("clicked", _do_launch_from_bridge)
+            l_row.pack_start(l_btn, False, False, 0)
+            area.pack_start(l_row, False, False, 0)
 
         path_txt = info.get("manifest_path") or info.get("source_dir") or info.get("helper_url") or "(not found locally)"
         path_entry = Gtk.Entry()
