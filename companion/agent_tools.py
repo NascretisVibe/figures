@@ -8,7 +8,15 @@ import re
 import shlex
 import subprocess
 from typing import Any, Dict, List, Optional
+import urllib.request
 
+from .bridge_setup import (
+    _resolve_ipc_port,
+    check_bridge_action_allowed,
+    dispatch_bridge_action,
+    get_bridge_access_level,
+    run_bridge_sync_once,
+)
 from .rooms import DEFAULT_ROOMS_DIR, get_room_dir, load_room_privacy, sanitize_room_id
 from .storage_room import (
     discover_mounted_drives,
@@ -217,6 +225,192 @@ def _clip(text: str, max_chars: int = 6000) -> str:
     return text[:max_chars] + f"\n... [truncated, {len(text)} total chars]"
 
 
+_BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
+    "krita": {
+        "get_document_tree": "read_only",
+        "inspect_recent_kra": "read_only",
+        "capture_canvas_snapshot": "assisted",
+        "set_active_layer": "assisted",
+        "toggle_layer_visibility": "assisted",
+        "set_layer_opacity": "assisted",
+        "add_paint_layer": "assisted",
+        "rename_layer": "user_mode",
+        "set_layer_blending_mode": "user_mode",
+        "duplicate_layer": "user_mode",
+        "save_copy": "user_mode",
+        "run_krita_action": "user_mode",
+    },
+    "inkscape": {
+        "inspect_svg": "read_only",
+        "list_layers": "read_only",
+        "render_preview_png": "assisted",
+        "export_png": "assisted",
+        "toggle_layer_visibility": "user_mode",
+        "rename_layer": "user_mode",
+        "update_text_node": "user_mode",
+        "run_inkscape_actions": "user_mode",
+    },
+    "audacity": {
+        "get_tracks": "read_only",
+        "get_labels": "read_only",
+        "get_clips": "read_only",
+        "get_boxes": "read_only",
+        "play": "assisted",
+        "pause": "assisted",
+        "stop": "assisted",
+        "select_all": "assisted",
+        "select_time": "assisted",
+        "zoom_fit": "assisted",
+        "add_label": "assisted",
+        "mute_track": "assisted",
+        "solo_track": "assisted",
+        "record_start": "user_mode",
+        "normalize": "user_mode",
+        "amplify": "user_mode",
+        "fade_in": "user_mode",
+        "fade_out": "user_mode",
+        "export_audio": "user_mode",
+        "raw_command": "user_mode",
+    },
+    "cachyos": {
+        "telemetry": "read_only",
+        "propose_os_plan": "assisted",
+    },
+    "kde": {
+        "sync_now": "read_only",
+    },
+}
+
+
+def _build_app_bridge_tool_declaration(clean_app: str) -> Optional[Dict[str, Any]]:
+    tier_map = _bridge_tier_map(clean_app)
+    if not tier_map:
+        return None
+    ro = [k for k, v in tier_map.items() if v == "read_only"]
+    asst = [k for k, v in tier_map.items() if v == "assisted"]
+    usr = [k for k, v in tier_map.items() if v == "user_mode"]
+    desc_parts = [f"Interact with the {clean_app} desktop bridge (gated by per-companion Bridge Access Level)."]
+    if ro:
+        desc_parts.append(f"read_only: {', '.join(ro)}.")
+    if asst:
+        desc_parts.append(f"assisted: {', '.join(asst)}.")
+    if usr:
+        desc_parts.append(f"user_mode: {', '.join(usr)}.")
+    if clean_app == "cachyos":
+        desc_parts.append(
+            "propose_os_plan NEVER runs commands silently; it shows a visible terminal confirmation dialog to the user."
+        )
+    return {
+        "name": "app_bridge_action",
+        "description": " ".join(desc_parts),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "Bridge action name for this companion."},
+                "params": {"type": "OBJECT", "description": "Optional action arguments dict."},
+                "wait_s": {"type": "NUMBER", "description": "Timeout in seconds for live IPC wait (default 8.0)."},
+            },
+            "required": ["action"],
+        },
+    }
+
+
+def _bridge_tier_map(app_id: str) -> Optional[Dict[str, str]]:
+    clean = sanitize_room_id(app_id)
+    if clean.startswith("kde_"):
+        return _BRIDGE_ACTION_TIERS["kde"]
+    return _BRIDGE_ACTION_TIERS.get(clean)
+
+
+def _bridge_allowed_roots(
+    app_id: str,
+    rooms_dir: Optional[Path] = None,
+    config: Optional[Dict[str, Any]] = None,
+) -> List[Path]:
+    clean = sanitize_room_id(app_id)
+    rm_root = Path(rooms_dir).resolve() if rooms_dir is not None else DEFAULT_ROOMS_DIR.resolve()
+    cfg = config if isinstance(config, dict) else _safe_load_config()
+    roots: List[Path] = []
+    try:
+        roots.append(get_storage_root(config=cfg).resolve())
+    except Exception:
+        pass
+    try:
+        st_info = ensure_storage_room(clean, config=cfg)
+        if isinstance(st_info, dict) and st_info.get("room_dir"):
+            roots.append(Path(st_info["room_dir"]).resolve())
+    except Exception:
+        pass
+    priv: Dict[str, Any] = {}
+    if get_room_dir(clean, rooms_dir=rm_root).is_dir():
+        try:
+            priv = load_room_privacy(clean, rooms_dir=rm_root)
+        except Exception:
+            priv = {}
+    for raw in priv.get("allowed_paths") or ():
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        try:
+            cand = Path(s).expanduser().resolve()
+        except Exception:
+            continue
+        if _is_forbidden_path(cand, priv) is None:
+            roots.append(cand)
+    seen = set()
+    unique: List[Path] = []
+    for r in roots:
+        rs = str(r)
+        if rs not in seen:
+            seen.add(rs)
+            unique.append(r)
+    return unique
+
+
+def _validate_bridge_file_path(
+    raw_path: str,
+    app_id: str,
+    allowed_roots: List[Path],
+    rooms_dir: Optional[Path] = None,
+) -> tuple[Optional[Path], Optional[str]]:
+    if not str(raw_path or "").strip():
+        return None, "Missing file path."
+    clean = sanitize_room_id(app_id)
+    rm_root = Path(rooms_dir).resolve() if rooms_dir is not None else DEFAULT_ROOMS_DIR.resolve()
+    priv: Dict[str, Any] = {}
+    if get_room_dir(clean, rooms_dir=rm_root).is_dir():
+        try:
+            priv = load_room_privacy(clean, rooms_dir=rm_root)
+        except Exception:
+            priv = {}
+    try:
+        target = Path(str(raw_path)).expanduser().resolve()
+    except Exception as exc:
+        return None, f"Invalid path: {exc}"
+    forb = _is_forbidden_path(target, priv)
+    if forb:
+        return None, forb
+    if not any(target == root or _is_under(target, root) for root in allowed_roots):
+        return None, f"Path outside allowed bridge folders (Storage Room / Extra Access): {target}"
+    return target, None
+
+
+def _post_localhost_event(payload: Dict[str, Any], port: Optional[int] = None) -> tuple[bool, str]:
+    url = f"http://127.0.0.1:{_resolve_ipc_port(port)}/event"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            ok = 200 <= int(getattr(resp, "status", 200)) < 300
+            return ok, "" if ok else f"IPC returned status {getattr(resp, 'status', '?')}"
+    except Exception as exc:
+        return False, f"Could not reach Figures IPC (/event): {exc}"
+
+
 def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> List[Dict[str, Any]]:
     """Return Gemini functionDeclarations allowed for app_id."""
     clean_app = sanitize_room_id(app_id)
@@ -421,6 +615,9 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             )
         except ImportError:
             pass
+        b_decl = _build_app_bridge_tool_declaration(clean_app)
+        if b_decl is not None:
+            read_tools.append(b_decl)
         return read_tools
 
     write_tools = [
@@ -656,6 +853,9 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             )
         except ImportError:
             pass
+    b_decl = _build_app_bridge_tool_declaration(clean_app)
+    if b_decl is not None:
+        read_tools.append(b_decl)
     return read_tools + write_tools
 
 
@@ -1349,9 +1549,153 @@ def execute_agent_tool(
                 return {"ok": True, "query": q, "matches": hits[:60], "match_count": len(hits)}
             return {"ok": True, "markdown": md[:4500]}
 
+        if tname == "app_bridge_action":
+            tier_map = _bridge_tier_map(clean_app)
+            if not tier_map:
+                return {"ok": False, "error": f"No bidirectional bridge actions configured for '{clean_app}'."}
+            act = str(a.get("action") or "").strip().lower()
+            required_tier = tier_map.get(act)
+            if not required_tier:
+                return {
+                    "ok": False,
+                    "error": f"Unknown bridge action '{act}' for '{clean_app}'. Valid: {', '.join(tier_map.keys())}",
+                }
+            allowed_ok, gate_err = check_bridge_action_allowed(clean_app, required_tier, rooms_dir=rooms_dir)
+            if not allowed_ok:
+                return {"ok": False, "error": gate_err, "required_level": required_tier}
+
+            cfg_now = _safe_load_config()
+            port_now = _resolve_ipc_port(cfg_now.get("companion_port"))
+            params = dict(a.get("params")) if isinstance(a.get("params"), dict) else {}
+            wait_s = max(0.5, min(12.0, float(a.get("wait_s") or 8.0)))
+            allowed_roots = _bridge_allowed_roots(clean_app, rooms_dir=rooms_dir, config=cfg_now)
+
+            if clean_app == "krita":
+                for pkey in ("save_path", "output_path"):
+                    if params.get(pkey):
+                        safe_p, p_err = _validate_bridge_file_path(
+                            str(params[pkey]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                        )
+                        if p_err or safe_p is None:
+                            return {"ok": False, "error": p_err or "Blocked path."}
+                        params[pkey] = str(safe_p)
+                if required_tier == "user_mode":
+                    params["_allowed_roots"] = [str(r) for r in allowed_roots]
+                if act in ("get_document_tree", "inspect_recent_kra"):
+                    if act == "get_document_tree":
+                        live_res = dispatch_bridge_action(
+                            "krita", act, params=params, wait_for_result=True, timeout_s=min(wait_s, 3.0), port=port_now
+                        )
+                        if live_res.get("ok"):
+                            return live_res
+                    try:
+                        from bridges.krita.figures_krita_watcher import find_recent_kra_file, inspect_kra_archive
+                    except ImportError:
+                        return {"ok": False, "error": "Krita .kra watcher bridge not installed in this build."}
+                    target_kra = Path(str(params["kra_path"])).expanduser() if params.get("kra_path") else find_recent_kra_file()
+                    if target_kra is None:
+                        return {"ok": False, "error": "No recent .kra file found."}
+                    res = inspect_kra_archive(target_kra, include_preview=bool(params.get("include_preview", False)))
+                    res["source"] = "kra_watcher_fallback"
+                    return res
+                return dispatch_bridge_action(
+                    "krita", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                )
+
+            if clean_app == "inkscape":
+                if act == "export_png" and params.get("output_path"):
+                    safe_out, p_err = _validate_bridge_file_path(
+                        str(params["output_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                    )
+                    if p_err or safe_out is None:
+                        return {"ok": False, "error": p_err or "Blocked output_path."}
+                    params["output_path"] = str(safe_out)
+                if required_tier == "user_mode" and params.get("svg_path"):
+                    safe_svg, p_err = _validate_bridge_file_path(
+                        str(params["svg_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                    )
+                    if p_err or safe_svg is None:
+                        return {"ok": False, "error": p_err or "Blocked svg_path."}
+                    params["svg_path"] = str(safe_svg)
+                try:
+                    from bridges.inkscape.figures_inkscape_sync import execute_inkscape_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "inkscape", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_inkscape_action(
+                    act,
+                    params=params,
+                    svg_path=params.get("svg_path") or None,
+                    allowed_roots=allowed_roots,
+                )
+
+            if clean_app == "audacity":
+                if act == "export_audio" and params.get("output_path"):
+                    safe_out, p_err = _validate_bridge_file_path(
+                        str(params["output_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                    )
+                    if p_err or safe_out is None:
+                        return {"ok": False, "error": p_err or "Blocked output_path."}
+                    params["output_path"] = str(safe_out)
+                try:
+                    from bridges.audacity.figures_audacity_bridge import execute_audacity_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "audacity", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_audacity_action(act, params=params, allowed_roots=allowed_roots)
+
+            if clean_app == "cachyos":
+                if act == "telemetry":
+                    try:
+                        from bridges.cachyos.figures_cachyos_bridge import collect_cachyos_telemetry
+                    except ImportError:
+                        return {"ok": False, "error": "CachyOS telemetry bridge not installed in this build."}
+                    info = collect_cachyos_telemetry()
+                    info["ok"] = True
+                    return info
+                if act == "propose_os_plan":
+                    raw_cmds = params.get("commands")
+                    cmds = [str(c).strip() for c in (raw_cmds if isinstance(raw_cmds, list) else []) if str(c).strip()]
+                    if not cmds:
+                        return {"ok": False, "error": "propose_os_plan requires a non-empty list of commands."}
+                    summary = str(params.get("summary") or "Proposed system command plan").strip()
+                    needs_elev = bool(params.get("needs_elevation", False))
+                    if any("sudo " in c or c.startswith("sudo") or "pkexec" in c for c in cmds):
+                        needs_elev = True
+                    ev_payload = {
+                        "app": "cachyos",
+                        "event": "os_action_request",
+                        "summary": summary,
+                        "commands": cmds,
+                        "needs_elevation": needs_elev,
+                    }
+                    ok, ev_err = _post_localhost_event(ev_payload, port=port_now)
+                    return {
+                        "ok": ok,
+                        "status": "awaiting_user_confirmation" if ok else "ipc_unreachable",
+                        "executed": False,
+                        "summary": summary,
+                        "command_count": len(cmds),
+                        "needs_elevation": needs_elev,
+                        "error": ev_err,
+                    }
+
+            if clean_app.startswith("kde_"):
+                ok, msg = run_bridge_sync_once(clean_app, port=port_now)
+                return {"ok": ok, "message": msg}
+
+            return {"ok": False, "error": f"Unhandled bridge action '{act}' for '{clean_app}'."}
+
         if tname == "firefox_kit_tool":
             if clean_app != "firefox":
                 return {"ok": False, "error": "firefox_kit_tool is only available to Kit (firefox)."}
+            if get_bridge_access_level("firefox", rooms_dir=rooms_dir) == "off":
+                return {
+                    "ok": False,
+                    "error": "Kit's Firefox bridge is turned Off. Change Bridge Access Level in Bridge Setup.",
+                }
             from . import firefox_tools as ff
             from .rooms import load_room_decor
 

@@ -67,7 +67,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
     }
 )
 _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
-    "cachyos": ("companion/cachyos_tools.py",),
+    "cachyos": ("companion/cachyos_tools.py", "bridges/cachyos"),
     "kde_konqi": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),
     "kde_kori": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),
     "kde_katie": ("companion/kameleon_tools.py", "companion/theme_generator.py", "bridges/kde"),

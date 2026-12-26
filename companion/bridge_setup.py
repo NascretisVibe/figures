@@ -2,16 +2,176 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
+import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
+import urllib.request
 
 from .pack_manager import DEFAULT_PACKS_DIR
+from .rooms import load_room_decor, save_room_decor
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+BRIDGE_ACCESS_LEVELS: Tuple[str, ...] = ("off", "read_only", "assisted", "user_mode")
+BRIDGE_ACCESS_LABELS: Dict[str, str] = {
+    "off": "Off (No Bridge)",
+    "read_only": "Read-Only Telemetry",
+    "assisted": "Assisted (Safe Actions)",
+    "user_mode": "Full User Mode (Allowed Folders)",
+}
+_ACCESS_RANK: Dict[str, int] = {
+    "off": 0,
+    "read_only": 1,
+    "assisted": 2,
+    "user_mode": 3,
+}
+DEFAULT_IPC_PORT = 18421
+DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ai_gimp_addons" / "config.json"
+
+
+def normalize_bridge_access_level(level: Any) -> str:
+    """Normalize arbitrary input to a valid bridge access level (default: read_only)."""
+    clean = str(level or "").strip().lower()
+    return clean if clean in _ACCESS_RANK else "read_only"
+
+
+def get_bridge_access_level(app_id: str, rooms_dir: Optional[Path | str] = None) -> str:
+    """Read persisted per-companion bridge access level from room decor (default: read_only)."""
+    clean = str(app_id or "").strip().lower()
+    if not clean:
+        return "read_only"
+    try:
+        decor = load_room_decor(clean, rooms_dir=rooms_dir)
+    except Exception:
+        return "read_only"
+    return normalize_bridge_access_level(decor.get("bridge_access_level", "read_only"))
+
+
+def set_bridge_access_level(app_id: str, level: str, rooms_dir: Optional[Path | str] = None) -> str:
+    """Normalize and persist per-companion bridge access level inside room decor."""
+    clean = str(app_id or "").strip().lower()
+    norm = normalize_bridge_access_level(level)
+    if not clean:
+        return norm
+    decor = load_room_decor(clean, rooms_dir=rooms_dir)
+    decor["bridge_access_level"] = norm
+    save_room_decor(clean, decor, rooms_dir=rooms_dir)
+    return norm
+
+
+def check_bridge_action_allowed(
+    app_id: str,
+    required_level: str,
+    rooms_dir: Optional[Path | str] = None,
+) -> Tuple[bool, str]:
+    """Check whether ``app_id`` bridge access level permits an action requiring ``required_level``."""
+    current = get_bridge_access_level(app_id, rooms_dir=rooms_dir)
+    needed = normalize_bridge_access_level(required_level)
+    if _ACCESS_RANK[current] >= _ACCESS_RANK[needed]:
+        return True, ""
+    cur_label = BRIDGE_ACCESS_LABELS.get(current, current)
+    need_label = BRIDGE_ACCESS_LABELS.get(needed, needed)
+    return (
+        False,
+        f"Bridge action blocked for '{app_id}': current access level is '{cur_label}', "
+        f"but this action requires '{need_label}'. Change it in Settings -> Extensions & Bridges or Bridge Setup.",
+    )
+
+
+def _resolve_ipc_port(port: Optional[int] = None) -> int:
+    if port is not None:
+        try:
+            p = int(port)
+            if 1 <= p <= 65535:
+                return p
+        except (TypeError, ValueError):
+            pass
+    for env_key in ("FIGURES_PORT", "AGY_COMPANION_PORT"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            try:
+                p = int(raw)
+                if 1 <= p <= 65535:
+                    return p
+            except ValueError:
+                pass
+    try:
+        if DEFAULT_CONFIG_PATH.is_file():
+            doc = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and "companion_port" in doc:
+                p = int(doc["companion_port"])
+                if 1 <= p <= 65535:
+                    return p
+    except Exception:
+        pass
+    return DEFAULT_IPC_PORT
+
+
+def dispatch_bridge_action(
+    app_id: str,
+    action: str,
+    params: Optional[Dict[str, Any]] = None,
+    wait_for_result: bool = True,
+    timeout_s: float = 8.0,
+    port: Optional[int] = None,
+    instance_id: str = "",
+) -> Dict[str, Any]:
+    """Queue a bridge action on localhost Figures IPC and optionally wait for its result."""
+    clean_app = str(app_id or "").strip().lower()
+    clean_action = str(action or "").strip()
+    if not clean_app or not clean_action:
+        return {"ok": False, "error": "Missing app_id or action."}
+    base = f"http://127.0.0.1:{_resolve_ipc_port(port)}"
+    body = {
+        "app": clean_app,
+        "action": clean_action,
+        "params": dict(params) if isinstance(params, dict) else {},
+        "instance_id": str(instance_id or "").strip(),
+    }
+    try:
+        req = urllib.request.Request(
+            f"{base}/queue-action",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            queued_doc = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not reach Figures IPC (/queue-action): {exc}"}
+
+    queued = queued_doc.get("queued") if isinstance(queued_doc, dict) else None
+    aid = str((queued or {}).get("action_id") or "")
+    if not wait_for_result:
+        return {"ok": bool(queued_doc.get("ok")), "action_id": aid, "queued": queued}
+    if not aid:
+        return {"ok": False, "error": "Figures IPC did not return an action_id."}
+
+    wait_cap = max(0.2, min(12.0, float(timeout_s or 8.0)))
+    qs = urlencode({"action_id": aid, "wait_s": f"{wait_cap:.2f}"})
+    try:
+        with urllib.request.urlopen(f"{base}/action-result?{qs}", timeout=wait_cap + 1.5) as resp:
+            res_doc = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {"ok": False, "error": f"Timed out waiting for bridge action result: {exc}", "action_id": aid}
+
+    if isinstance(res_doc, dict) and res_doc.get("found") and isinstance(res_doc.get("result"), dict):
+        result_payload = dict(res_doc["result"])
+        result_payload.setdefault("ok", True)
+        result_payload.setdefault("action_id", aid)
+        return result_payload
+    return {
+        "ok": False,
+        "error": "Bridge action timed out (is the live bridge/watcher running?)",
+        "action_id": aid,
+    }
 
 BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
     "firefox": {
@@ -104,6 +264,21 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Run figures-kde-bridge once (or on login) to report Plasma theme state to Figures.",
         ],
     },
+    "cachyos": {
+        "target": "cachyos",
+        "title": "CachyOS Live System Telemetry Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "cachyos",
+        "manifest_rel": "figures_cachyos_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-cachyos-bridge for read-only RAM/disk/CPU/temp/uptime/update telemetry.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install cachyos).",
+            "Click 'Sync Now' or 'Start Live Watcher' to stream live system health to Cachy-tan.",
+            "Any proposed OS commands always open a visible terminal confirmation dialog (never silent sudo/root).",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -170,14 +345,72 @@ def resolve_bridge_source_dir(
     return None
 
 
+def _gimp_plugin_installed(home: Path) -> bool:
+    markers = ("wilber", "ai_gimp", "ai-lab")
+    for ver in ("3.2", "3.0", "2.99"):
+        plugins_dir = home / ".config" / "GIMP" / ver / "plug-ins"
+        if not plugins_dir.is_dir():
+            continue
+        try:
+            for entry in plugins_dir.iterdir():
+                nm = entry.name.lower()
+                if any(m in nm for m in markers):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _bridge_diagnostic(gkey: str, home: Path) -> str:
+    if gkey == "krita":
+        has_qt = False
+        qt_name = ""
+        for mod in ("PyQt6", "PyQt5"):
+            try:
+                if importlib.util.find_spec(mod) is not None:
+                    has_qt = True
+                    qt_name = mod
+                    break
+            except Exception:
+                continue
+        if has_qt:
+            return f"{qt_name} ready (pykrita active) + .kra watcher available"
+        return "PyQt6 not installed — install python-pyqt6 for live pykrita, or use the built-in zero-PyQt6 .kra Live Watcher"
+    if gkey == "audacity":
+        cfg_candidates = (
+            home / ".config" / "audacity" / "audacity.cfg",
+            home / ".audacity-data" / "audacity.cfg",
+        )
+        for cfg_p in cfg_candidates:
+            if not cfg_p.is_file():
+                continue
+            try:
+                txt = cfg_p.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if "mod-script-pipe=1" in txt.replace(" ", ""):
+                return "mod-script-pipe=1 enabled in audacity.cfg"
+            return "mod-script-pipe not enabled in audacity.cfg (Edit -> Preferences -> Modules)"
+        return "audacity.cfg not found yet (.aup3 fallback watcher ready)"
+    if gkey == "gimp":
+        if _gimp_plugin_installed(home):
+            return "Wilber / ai_gimp_addons plugin detected in GIMP plug-ins folder"
+        return "External plugin not detected in ~/.config/GIMP/*/plug-ins"
+    if gkey == "cachyos":
+        return "Read-only /proc + statvfs telemetry; OS commands always require terminal confirmation"
+    return ""
+
+
 def _is_installed_on_system(gkey: str, home: Path) -> bool:
+    if gkey == "gimp":
+        return _gimp_plugin_installed(home)
     if gkey == "krita":
         p = home / ".local" / "share" / "krita" / "pykrita"
         return (p / "figures_krita_bridge.desktop").exists() and (p / "figures_krita_bridge").exists()
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -190,6 +423,7 @@ def inspect_bridge_setup(
     packs_dir: Optional[Path | str] = None,
     home: Optional[Path | str] = None,
     live_state: Optional[Dict[str, Any]] = None,
+    rooms_dir: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
     """Inspect installation & live readiness of the bridge for ``app_id``."""
     clean = str(app_id or "").strip().lower()
@@ -203,6 +437,9 @@ def inspect_bridge_setup(
             "kind": "none",
             "status": "not_required",
             "auto_installable": False,
+            "can_watch": False,
+            "access_level": get_bridge_access_level(clean, rooms_dir=rooms_dir),
+            "diagnostic": "",
             "source_dir": "",
             "manifest_path": "",
             "helper_url": "",
@@ -216,13 +453,19 @@ def inspect_bridge_setup(
     manifest_path = str((src_dir / manifest_rel)) if (src_dir and manifest_rel and (src_dir / manifest_rel).exists()) else ""
     installed = _is_installed_on_system(gkey, base_home)
     is_live = isinstance(live_state, dict) and bool(live_state)
+    can_watch = resolve_bridge_script_cmd(
+        clean,
+        repo_root=repo_root,
+        packs_dir=packs_dir,
+        home=base_home,
+    ) is not None
 
     if is_live:
         status = "live"
     elif guide["kind"] == "manual_webext":
         status = "manual_required" if src_dir is not None else "pack_missing"
     elif guide["kind"] == "external_repo":
-        status = "external_guide"
+        status = "installed" if installed else "external_guide"
     elif installed:
         status = "installed"
     elif src_dir is None:
@@ -238,6 +481,9 @@ def inspect_bridge_setup(
         "kind": guide["kind"],
         "status": status,
         "auto_installable": bool(guide["auto_installable"] and src_dir is not None),
+        "can_watch": can_watch,
+        "access_level": get_bridge_access_level(clean, rooms_dir=rooms_dir),
+        "diagnostic": _bridge_diagnostic(gkey, base_home),
         "source_dir": str(src_dir) if src_dir else "",
         "manifest_path": manifest_path,
         "helper_url": str(guide.get("helper_url") or ""),
@@ -252,9 +498,14 @@ def list_all_bridge_setups(
     packs_dir: Optional[Path | str] = None,
     home: Optional[Path | str] = None,
     app_states: Optional[Dict[str, Any]] = None,
+    rooms_dir: Optional[Path | str] = None,
 ) -> List[Dict[str, Any]]:
     """Return structured setup info for every known bridged companion."""
-    targets = app_ids if app_ids is not None else ["firefox", "gimp", "krita", "inkscape", "audacity", "kde_konqi", "antigravity_tan"]
+    targets = (
+        app_ids
+        if app_ids is not None
+        else ["firefox", "gimp", "krita", "inkscape", "audacity", "kde_konqi", "cachyos", "antigravity_tan"]
+    )
     states = app_states or {}
     return [
         inspect_bridge_setup(
@@ -263,6 +514,7 @@ def list_all_bridge_setups(
             packs_dir=packs_dir,
             home=home,
             live_state=states.get(aid) if isinstance(states.get(aid), dict) else None,
+            rooms_dir=rooms_dir,
         )
         for aid in targets
     ]
@@ -331,10 +583,15 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox"):
             script_name = f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
-            _write_cli_wrapper(bin_path, src / script_name)
+            script_src = src / script_name
+            if gkey == "firefox":
+                ff_src = root / "bridges" / "firefox" / "figures_firefox_bridge.py"
+                if ff_src.is_file():
+                    script_src = ff_src
+            _write_cli_wrapper(bin_path, script_src)
             return True, f"Installed {gkey} bridge wrapper at {bin_path}."
         if gkey == "antigravity":
             dst = base_home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge"
@@ -358,24 +615,54 @@ def resolve_bridge_script_cmd(
     once: bool = False,
     port: Optional[int] = None,
 ) -> Optional[List[str]]:
-    """Build a safe CLI command for read-only KDE or Audacity bridges (installed wrapper or source script)."""
+    """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox"):
         return None
+    root = Path(repo_root) if repo_root is not None else REPO_ROOT
+    p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
     base_home = Path(home).expanduser() if home is not None else Path.home()
     wrapper = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
-    src_dir = resolve_bridge_source_dir(app_id, repo_root=repo_root, packs_dir=packs_dir)
-    script_path = (src_dir / f"figures_{gkey}_bridge.py") if src_dir is not None else None
-    if script_path is not None and script_path.is_file():
+
+    script_candidates: List[Path] = []
+    if gkey == "krita":
+        script_candidates = [
+            root / "bridges" / "krita" / "figures_krita_watcher.py",
+            p_dir / "krita" / "extras" / "bridges" / "krita" / "figures_krita_watcher.py",
+        ]
+    elif gkey == "inkscape":
+        script_candidates = [
+            root / "bridges" / "inkscape" / "figures_inkscape_sync.py",
+            p_dir / "inkscape" / "extras" / "bridges" / "inkscape" / "figures_inkscape_sync.py",
+        ]
+    elif gkey == "firefox":
+        script_candidates = [
+            root / "bridges" / "firefox" / "figures_firefox_bridge.py",
+            p_dir / "firefox" / "extras" / "bridges" / "firefox" / "figures_firefox_bridge.py",
+        ]
+    else:
+        src_dir = resolve_bridge_source_dir(app_id, repo_root=repo_root, packs_dir=packs_dir)
+        if src_dir is not None:
+            script_candidates = [src_dir / f"figures_{gkey}_bridge.py"]
+
+    script_path = next((p for p in script_candidates if p.is_file()), None)
+    if script_path is not None:
         cmd = [sys.executable, str(script_path)]
-    elif wrapper.is_file():
+    elif gkey not in ("krita", "inkscape") and wrapper.is_file():
         cmd = [str(wrapper)]
     else:
         return None
+
     if gkey == "kde":
         cmd.extend(["--app", "all"])
-    if once:
-        cmd.append("--once")
+        if once:
+            cmd.append("--once")
+    elif gkey == "inkscape":
+        cmd.append("--once" if once else "--watch")
+    else:
+        if once:
+            cmd.append("--once")
+
     if port is not None and int(port) > 0:
         cmd.extend(["--port", str(int(port))])
     return cmd

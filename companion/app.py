@@ -272,12 +272,16 @@ try:
 except ImportError:
     package_kit_webext_xpi = None
 from .bridge_setup import (  # noqa: E402
+    BRIDGE_ACCESS_LABELS,
+    BRIDGE_ACCESS_LEVELS,
     build_bridge_guidance_prompt,
+    get_bridge_access_level,
     inspect_bridge_setup,
     list_all_bridge_setups,
     resolve_bridge_script_cmd,
     run_auto_bridge_install,
     run_bridge_sync_once,
+    set_bridge_access_level,
 )
 from .dandy_voice import (  # noqa: E402
     build_dandy_wav_bank,
@@ -524,6 +528,7 @@ def run_companion_app(
         "fx_params": dict(initial_decor.get("fx_params") or {}),
         "motion_params": dict(initial_decor.get("motion_params") or {}),
         "bridge_watchers": {},
+        "auto_bridge_watcher_key": "",
         "xeyes_digest": "",
         "base_only": bool(base_only),
         "sandbox_dir": str(sb_root) if sb_root is not None else "",
@@ -1857,19 +1862,86 @@ def run_companion_app(
     ext_hdr.pack_start(ext_studio_btn, False, False, 0)
     ext_hdr.pack_start(ext_forge_btn, False, False, 0)
     tab_ext.pack_start(ext_hdr, False, False, 0)
+    auto_watch_bridge_check = Gtk.CheckButton(label="Auto-watch active companion bridge")
+    auto_watch_bridge_check.set_active(bool(cfg.get("companion_auto_watch_active_bridge", False)))
+    auto_watch_bridge_check.set_tooltip_text(
+        "Automatically start the active companion's bridge watcher when switching (never starts if Bridge Access is Off)."
+    )
+    tab_ext.pack_start(auto_watch_bridge_check, False, False, 0)
     ext_list = Gtk.ListBox()
     ext_scroll = Gtk.ScrolledWindow()
     ext_scroll.set_vexpand(True)
     ext_scroll.add(ext_list)
     tab_ext.pack_start(ext_scroll, True, True, 0)
-    ext_bridges_lbl = Gtk.Label(label="App Bridges (status & guided setup):", xalign=0.0)
+    ext_bridges_lbl = Gtk.Label(label="App Bridges (status, access level & live watchers):", xalign=0.0)
     tab_ext.pack_start(ext_bridges_lbl, False, False, 0)
     bridges_list = Gtk.ListBox()
     bridges_scroll = Gtk.ScrolledWindow()
-    bridges_scroll.set_min_content_height(130)
+    bridges_scroll.set_min_content_height(155)
     bridges_scroll.add(bridges_list)
     tab_ext.pack_start(bridges_scroll, False, True, 0)
     settings_nb.append_page(tab_ext, Gtk.Label(label="Extensions & Bridges"))
+
+    def _bridge_watcher_running(bkey):
+        proc = (state.get("bridge_watchers") or {}).get(bkey)
+        return proc is not None and proc.poll() is None
+
+    def _stop_bridge_watcher(bkey):
+        watchers = state.setdefault("bridge_watchers", {})
+        proc = watchers.pop(bkey, None)
+        if state.get("auto_bridge_watcher_key") == bkey:
+            state["auto_bridge_watcher_key"] = ""
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+            except Exception:
+                pass
+            return True
+        return False
+
+    def _start_bridge_watcher(bkey, target_app, auto=False):
+        if not bkey:
+            return False, "Unknown bridge key."
+        if get_bridge_access_level(target_app) == "off":
+            return False, f"Bridge access for {target_app} is Off."
+        if _bridge_watcher_running(bkey):
+            return True, f"Watcher already running for {bkey}."
+        cmd = resolve_bridge_script_cmd(target_app, once=False, port=ipc_server.bound_port)
+        if not cmd:
+            return False, f"No watcher script available for {target_app}."
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            state.setdefault("bridge_watchers", {})[bkey] = proc
+            if auto:
+                state["auto_bridge_watcher_key"] = bkey
+            return True, f"Started live watcher (PID {proc.pid}) -> 127.0.0.1:{ipc_server.bound_port}."
+        except OSError as exc:
+            return False, f"Could not start watcher: {exc}"
+
+    def _auto_sync_bridge_watcher(new_app_id):
+        if not auto_watch_bridge_check.get_active():
+            return
+        info = inspect_bridge_setup(new_app_id)
+        new_bkey = str(info.get("bridge_key") or "")
+        prev_auto = str(state.get("auto_bridge_watcher_key") or "")
+        if prev_auto and prev_auto != new_bkey:
+            _stop_bridge_watcher(prev_auto)
+        if (
+            info.get("can_watch")
+            and new_bkey
+            and info.get("access_level") != "off"
+            and not _bridge_watcher_running(new_bkey)
+        ):
+            _start_bridge_watcher(new_bkey, new_app_id, auto=True)
 
     def _refresh_extensions_list(_btn=None):
         for ch in list(ext_list.get_children()):
@@ -1888,58 +1960,105 @@ def run_companion_app(
             )
             ext_list.add(empty_row)
             ext_list.show_all()
-            return
-        for ex in exts:
-            row = Gtk.ListBoxRow()
-            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            perms_txt = ",".join(ex.get("permissions") or ()) or "none"
-            lbl = Gtk.Label(
-                label=f"{ex['name']} ({ex['id']}) · slot={ex['slot']} · perms=[{perms_txt}] · status={ex['status']}",
-                xalign=0.0,
-            )
-            lbl.set_hexpand(True)
-            lbl.set_tooltip_text(ex.get("reason") or ex.get("description") or "")
-            hb.pack_start(lbl, True, True, 0)
-            if ex["status"] == "quarantined":
-                app_b = Gtk.Button(label="Check & Approve")
-                frc_b = Gtk.Button(label="Force Apply")
+        else:
+            for ex in exts:
+                row = Gtk.ListBoxRow()
+                hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                perms_txt = ",".join(ex.get("permissions") or ()) or "none"
+                lbl = Gtk.Label(
+                    label=f"{ex['name']} ({ex['id']}) · slot={ex['slot']} · perms=[{perms_txt}] · status={ex['status']}",
+                    xalign=0.0,
+                )
+                lbl.set_hexpand(True)
+                lbl.set_tooltip_text(ex.get("reason") or ex.get("description") or "")
+                hb.pack_start(lbl, True, True, 0)
+                if ex["status"] == "quarantined":
+                    app_b = Gtk.Button(label="Check & Approve")
+                    frc_b = Gtk.Button(label="Force Apply")
 
-                def _do_approve(_b, eid=ex["id"]):
-                    res = approve_extension_for_core(eid)
-                    settings_status_lbl.set_text(res.get("summary") or str(res))
-                    _refresh_extensions_list()
+                    def _do_approve(_b, eid=ex["id"]):
+                        res = approve_extension_for_core(eid)
+                        settings_status_lbl.set_text(res.get("summary") or str(res))
+                        _refresh_extensions_list()
 
-                def _do_force(_b, eid=ex["id"]):
-                    cur_f = list(cfg.get("force_enabled_extensions") or [])
-                    if eid not in cur_f:
-                        cur_f.append(eid)
-                    cfg["force_enabled_extensions"] = cur_f
-                    try:
-                        save_config(cfg)
-                    except Exception:
-                        pass
-                    settings_status_lbl.set_text(f"Force-enabled '{eid}' for this core version.")
-                    _refresh_extensions_list()
+                    def _do_force(_b, eid=ex["id"]):
+                        cur_f = list(cfg.get("force_enabled_extensions") or [])
+                        if eid not in cur_f:
+                            cur_f.append(eid)
+                        cfg["force_enabled_extensions"] = cur_f
+                        try:
+                            save_config(cfg)
+                        except Exception:
+                            pass
+                        settings_status_lbl.set_text(f"Force-enabled '{eid}' for this core version.")
+                        _refresh_extensions_list()
 
-                app_b.connect("clicked", _do_approve)
-                frc_b.connect("clicked", _do_force)
-                hb.pack_start(app_b, False, False, 0)
-                hb.pack_start(frc_b, False, False, 0)
-            row.add(hb)
-            ext_list.add(row)
-        ext_list.show_all()
+                    app_b.connect("clicked", _do_approve)
+                    frc_b.connect("clicked", _do_force)
+                    hb.pack_start(app_b, False, False, 0)
+                    hb.pack_start(frc_b, False, False, 0)
+                row.add(hb)
+                ext_list.add(row)
+            ext_list.show_all()
+
         for ch in list(bridges_list.get_children()):
             bridges_list.remove(ch)
         for binfo in list_all_bridge_setups(app_states=state.get("app_states")):
+            aid = binfo["app_id"]
+            bkey = str(binfo.get("bridge_key") or "")
+            watching = bool(bkey and _bridge_watcher_running(bkey))
+            acc_lvl = str(binfo.get("access_level") or "read_only")
             brow = Gtk.ListBoxRow()
-            bhb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bhb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             bhb.set_margin_top(2)
             bhb.set_margin_bottom(2)
-            blbl = Gtk.Label(label=f"[{binfo['status']}] {binfo['title']}", xalign=0.0)
-            b_btn = Gtk.Button(label="Setup...")
-            b_btn.connect("clicked", lambda _b, aid=binfo["app_id"]: _open_bridge_setup_dialog(aid))
+            tag_parts = [f"[{binfo['status']}]", binfo["title"], f"· [{acc_lvl}]"]
+            if watching:
+                tag_parts.append("· [watching]")
+            blbl = Gtk.Label(label=" ".join(tag_parts), xalign=0.0)
+            blbl.set_tooltip_text(binfo.get("diagnostic") or binfo.get("summary") or "")
             bhb.pack_start(blbl, True, True, 0)
+            b_btn = Gtk.Button(label="Setup...")
+            b_btn.connect("clicked", lambda _b, a=aid: _open_bridge_setup_dialog(a))
             bhb.pack_end(b_btn, False, False, 0)
+            if binfo.get("can_watch"):
+                w_btn = Gtk.Button(label="Stop" if watching else "Watch")
+                w_btn.set_sensitive(watching or acc_lvl != "off")
+
+                def _toggle_row_watch(_b, bk=bkey, a=aid, t=binfo["title"]):
+                    if _bridge_watcher_running(bk):
+                        _stop_bridge_watcher(bk)
+                        settings_status_lbl.set_text(f"Stopped watcher for {t}.")
+                    else:
+                        _ok, msg = _start_bridge_watcher(bk, a, auto=False)
+                        settings_status_lbl.set_text(msg)
+                    _refresh_extensions_list()
+
+                w_btn.connect("clicked", _toggle_row_watch)
+                bhb.pack_end(w_btn, False, False, 0)
+
+                s_btn = Gtk.Button(label="Sync")
+                s_btn.set_sensitive(acc_lvl != "off")
+
+                def _sync_row(_b, a=aid, t=binfo["title"], btn_ref=s_btn):
+                    btn_ref.set_sensitive(False)
+                    settings_status_lbl.set_text(f"Syncing {t}...")
+
+                    def _worker():
+                        ok, msg = run_bridge_sync_once(a, port=ipc_server.bound_port)
+
+                        def _done():
+                            btn_ref.set_sensitive(True)
+                            settings_status_lbl.set_text(("OK: " if ok else "") + msg)
+                            _refresh_extensions_list()
+                            return False
+
+                        GLib.idle_add(_done)
+
+                    threading.Thread(target=_worker, daemon=True).start()
+
+                s_btn.connect("clicked", _sync_row)
+                bhb.pack_end(s_btn, False, False, 0)
             brow.add(bhb)
             bridges_list.add(brow)
         bridges_list.show_all()
@@ -3331,6 +3450,7 @@ def run_companion_app(
         cfg["companion_auto_react"] = auto_react_check.get_active()
         cfg["companion_auto_link"] = auto_link_check.get_active()
         cfg["companion_bridge_overrides"] = bridge_override_check.get_active()
+        cfg["companion_auto_watch_active_bridge"] = auto_watch_bridge_check.get_active()
         cfg["companion_sound_enabled"] = sound_check.get_active()
         cfg["companion_allow_walkout"] = walkout_check.get_active()
         cfg["companion_watch_interval_s"] = int(watch_interval_spin.get_value())
@@ -4507,6 +4627,7 @@ def run_companion_app(
             _prefetch_kameleon_silent()
         if clean_app.startswith("kde_") and mascot_win.get_visible():
             _speak_in_bubble(prof["greeting"], mood="happy")
+        _auto_sync_bridge_watcher(clean_app)
         status_msg = f"Switched to {prof['display_name']} ({prof['mascot_name']})."
         if used_fallback_avatar:
             status_msg += " (using fallback avatar — install pack in Companion Forge & Packs)"
@@ -5781,6 +5902,13 @@ def run_companion_app(
                     attach_snap_check.set_active(True)
                     status_lbl.set_text(f"Captured live {app_id} screenshot (attached).")
             return
+        if payload.get("event") == "os_action_request":
+            _show_os_action_confirmation_dialog(
+                summary=str(payload.get("summary") or "Proposed system command plan"),
+                commands=list(payload.get("commands") or ()),
+                needs_elevation=bool(payload.get("needs_elevation", False)),
+            )
+            return
         if payload.get("event") == "wilber_demo_applied":
             layer_name = payload.get("layer_name") or "[Wilber Demo] Layer"
             lesson_note = (payload.get("lesson_note") or "").strip()
@@ -6058,17 +6186,91 @@ def run_companion_app(
 
     def _stop_all_bridge_watchers():
         watchers = state.get("bridge_watchers") or {}
-        for wk, proc in list(watchers.items()):
-            try:
-                if proc is not None and proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=1.5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-            except Exception:
-                pass
-            watchers.pop(wk, None)
+        for wk in list(watchers.keys()):
+            _stop_bridge_watcher(wk)
+
+    def _show_os_action_confirmation_dialog(summary, commands, needs_elevation=False):
+        cmd_list = [str(c).strip() for c in (commands or ()) if str(c).strip()]
+        if not cmd_list:
+            return
+        dlg = Gtk.Dialog(
+            title="Cachy-tan — Confirm System Command Plan",
+            transient_for=chat_win,
+            flags=0,
+        )
+        dlg.set_default_size(580, 320)
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        copy_btn = dlg.add_button("Copy Commands", 10)
+        run_btn = dlg.add_button("Run in Terminal", Gtk.ResponseType.OK)
+        area = dlg.get_content_area()
+        area.set_border_width(12)
+        area.set_spacing(8)
+
+        hdr = Gtk.Label(xalign=0.0)
+        hdr.set_line_wrap(True)
+        hdr.set_markup(f"<b>{GLib.markup_escape_text(str(summary or 'Proposed OS commands'))}</b>")
+        area.pack_start(hdr, False, False, 0)
+
+        if needs_elevation:
+            warn = Gtk.Label(xalign=0.0)
+            warn.set_line_wrap(True)
+            warn.set_markup(
+                "<span foreground='#c0392b'><b>Elevation required:</b> these commands include sudo/pkexec. "
+                "You will be prompted directly inside a visible terminal (Figures never runs elevated commands silently).</span>"
+            )
+            area.pack_start(warn, False, False, 0)
+
+        buf = Gtk.TextBuffer()
+        buf.set_text("\n".join(f"{i}. {c}" for i, c in enumerate(cmd_list, start=1)))
+        tv = Gtk.TextView(buffer=buf)
+        tv.set_editable(False)
+        tv.set_monospace(True)
+        tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sc = Gtk.ScrolledWindow()
+        sc.set_vexpand(True)
+        sc.add(tv)
+        area.pack_start(sc, True, True, 0)
+
+        raw_joined = " && ".join(cmd_list)
+
+        def _on_resp(_d, resp):
+            if resp == 10:
+                clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                clip.set_text("\n".join(cmd_list), -1)
+                status_lbl.set_text("Copied proposed OS commands to clipboard.")
+                return
+            if resp == Gtk.ResponseType.OK:
+                shell_script = (
+                    f"{raw_joined}; rc=$?; echo; "
+                    'echo "[Finished with exit code $rc]"; '
+                    'read -r -p "Press Enter to close..." _'
+                )
+                term_cmds = (
+                    (["konsole", "-e", "bash", "-lc", shell_script]),
+                    (["kitty", "bash", "-lc", shell_script]),
+                    (["alacritty", "-e", "bash", "-lc", shell_script]),
+                    (["wezterm", "start", "--", "bash", "-lc", shell_script]),
+                    (["gnome-terminal", "--", "bash", "-lc", shell_script]),
+                    (["xterm", "-e", "bash", "-lc", shell_script]),
+                )
+                launched = False
+                for tcmd in term_cmds:
+                    if shutil.which(tcmd[0]):
+                        try:
+                            subprocess.Popen(tcmd)
+                            launched = True
+                            status_lbl.set_text(f"Opened command plan in {tcmd[0]}.")
+                            break
+                        except OSError:
+                            continue
+                if not launched:
+                    clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                    clip.set_text("\n".join(cmd_list), -1)
+                    status_lbl.set_text("No terminal emulator found; copied commands to clipboard.")
+            dlg.destroy()
+
+        dlg.connect("response", _on_resp)
+        dlg.show_all()
 
     def _quit(*_args):
         _stop_all_bridge_watchers()
@@ -7694,6 +7896,22 @@ def run_companion_app(
         sum_lbl.set_line_wrap(True)
         area.pack_start(sum_lbl, False, False, 0)
 
+        diag_txt = str(info.get("diagnostic") or "").strip()
+        if diag_txt:
+            diag_lbl = Gtk.Label(xalign=0.0)
+            diag_lbl.set_line_wrap(True)
+            diag_lbl.set_markup(f"<small><b>Check:</b> {GLib.markup_escape_text(diag_txt)}</small>")
+            area.pack_start(diag_lbl, False, False, 0)
+
+        acc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        acc_row.pack_start(Gtk.Label(label="Bridge Access Level:", xalign=1.0), False, False, 0)
+        acc_combo = Gtk.ComboBoxText()
+        for lvl in BRIDGE_ACCESS_LEVELS:
+            acc_combo.append(lvl, BRIDGE_ACCESS_LABELS.get(lvl, lvl))
+        acc_combo.set_active_id(str(info.get("access_level") or get_bridge_access_level(target_app)))
+        acc_row.pack_start(acc_combo, True, True, 0)
+        area.pack_start(acc_row, False, False, 0)
+
         path_txt = info.get("manifest_path") or info.get("source_dir") or info.get("helper_url") or "(not found locally)"
         path_entry = Gtk.Entry()
         path_entry.set_editable(False)
@@ -7805,80 +8023,78 @@ def run_companion_app(
             area.pack_start(inst_row, False, False, 0)
 
         bkey = info.get("bridge_key") or ""
-        if bkey in ("kde", "audacity"):
-            live_cmd = resolve_bridge_script_cmd(target_app, once=False, port=ipc_server.bound_port)
-            if live_cmd:
-                watch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                watch_row.pack_start(Gtk.Label(label="Live Read-Only Sync:", xalign=1.0), False, False, 0)
-                sync_now_btn = Gtk.Button(label="Sync Now")
-                watch_btn = Gtk.Button()
+        sync_now_btn = None
+        watch_btn = None
+        if info.get("can_watch"):
+            watch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            watch_row.pack_start(Gtk.Label(label="Live Watcher & Sync:", xalign=1.0), False, False, 0)
+            sync_now_btn = Gtk.Button(label="Sync Now")
+            watch_btn = Gtk.Button()
 
-                def _watcher_running():
-                    proc = (state.get("bridge_watchers") or {}).get(bkey)
-                    return proc is not None and proc.poll() is None
+            def _refresh_watch_btn():
+                cur_lvl = get_bridge_access_level(target_app)
+                running = _bridge_watcher_running(bkey)
+                watch_btn.set_label("Stop Live Watcher" if running else "Start Live Watcher")
+                watch_btn.set_sensitive(running or cur_lvl != "off")
+                sync_now_btn.set_sensitive(cur_lvl != "off")
 
-                def _refresh_watch_btn():
-                    if _watcher_running():
-                        watch_btn.set_label("Stop Live Watcher")
-                    else:
-                        watch_btn.set_label("Start Live Watcher")
+            def _do_sync_now(_b):
+                sync_now_btn.set_sensitive(False)
+                feedback_lbl.set_text(f"Syncing {info['title']}...")
 
-                def _do_sync_now(_b):
-                    sync_now_btn.set_sensitive(False)
-                    feedback_lbl.set_text(f"Syncing {info['title']}...")
+                def _sync_worker():
+                    ok, msg = run_bridge_sync_once(target_app, port=ipc_server.bound_port)
 
-                    def _sync_worker():
-                        ok, msg = run_bridge_sync_once(target_app, port=ipc_server.bound_port)
+                    def _sync_done():
+                        sync_now_btn.set_sensitive(get_bridge_access_level(target_app) != "off")
+                        fresh = inspect_bridge_setup(
+                            target_app,
+                            live_state=(state.get("app_states") or {}).get(target_app),
+                        )
+                        status_line.set_markup(
+                            f"<b>{GLib.markup_escape_text(fresh['title'])}</b>  —  status: <b>{fresh['status']}</b>"
+                        )
+                        feedback_lbl.set_text(("OK: " if ok else "") + msg)
+                        _refresh_extensions_list()
+                        return False
 
-                        def _sync_done():
-                            sync_now_btn.set_sensitive(True)
-                            fresh = inspect_bridge_setup(
-                                target_app,
-                                live_state=(state.get("app_states") or {}).get(target_app),
-                            )
-                            status_line.set_markup(
-                                f"<b>{GLib.markup_escape_text(fresh['title'])}</b>  —  status: <b>{fresh['status']}</b>"
-                            )
-                            feedback_lbl.set_text(("OK: " if ok else "") + msg)
-                            return False
+                    GLib.idle_add(_sync_done)
 
-                        GLib.idle_add(_sync_done)
+                threading.Thread(target=_sync_worker, daemon=True).start()
 
-                    threading.Thread(target=_sync_worker, daemon=True).start()
-
-                def _do_toggle_watch(_b):
-                    watchers = state.setdefault("bridge_watchers", {})
-                    if _watcher_running():
-                        proc = watchers.pop(bkey, None)
-                        if proc is not None:
-                            try:
-                                proc.terminate()
-                                proc.wait(timeout=1.5)
-                            except Exception:
-                                try:
-                                    proc.kill()
-                                except Exception:
-                                    pass
-                        feedback_lbl.set_text(f"Stopped live watcher for {info['title']}.")
-                    else:
-                        try:
-                            proc = subprocess.Popen(
-                                live_cmd,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                            )
-                            watchers[bkey] = proc
-                            feedback_lbl.set_text(f"Started live watcher (PID {proc.pid}) -> 127.0.0.1:{ipc_server.bound_port}.")
-                        except OSError as exc:
-                            feedback_lbl.set_text(f"Could not start watcher: {exc}")
-                    _refresh_watch_btn()
-
+            def _do_toggle_watch(_b):
+                if _bridge_watcher_running(bkey):
+                    _stop_bridge_watcher(bkey)
+                    feedback_lbl.set_text(f"Stopped live watcher for {info['title']}.")
+                else:
+                    _ok, msg = _start_bridge_watcher(bkey, target_app, auto=False)
+                    feedback_lbl.set_text(msg)
                 _refresh_watch_btn()
-                sync_now_btn.connect("clicked", _do_sync_now)
-                watch_btn.connect("clicked", _do_toggle_watch)
-                watch_row.pack_start(sync_now_btn, False, False, 0)
-                watch_row.pack_start(watch_btn, False, False, 0)
-                area.pack_start(watch_row, False, False, 0)
+                _refresh_extensions_list()
+
+            _refresh_watch_btn()
+            sync_now_btn.connect("clicked", _do_sync_now)
+            watch_btn.connect("clicked", _do_toggle_watch)
+            watch_row.pack_start(sync_now_btn, False, False, 0)
+            watch_row.pack_start(watch_btn, False, False, 0)
+            area.pack_start(watch_row, False, False, 0)
+
+        def _on_acc_changed(cmb):
+            picked = cmb.get_active_id() or "read_only"
+            saved_lvl = set_bridge_access_level(target_app, picked)
+            if saved_lvl == "off" and bkey and _bridge_watcher_running(bkey):
+                _stop_bridge_watcher(bkey)
+                feedback_lbl.set_text(f"Bridge access -> {saved_lvl} (stopped running watcher).")
+            else:
+                feedback_lbl.set_text(f"Saved Bridge Access Level: {BRIDGE_ACCESS_LABELS.get(saved_lvl, saved_lvl)}")
+            if watch_btn is not None and sync_now_btn is not None:
+                running = _bridge_watcher_running(bkey)
+                watch_btn.set_label("Stop Live Watcher" if running else "Start Live Watcher")
+                watch_btn.set_sensitive(running or saved_lvl != "off")
+                sync_now_btn.set_sensitive(saved_lvl != "off")
+            _refresh_extensions_list()
+
+        acc_combo.connect("changed", _on_acc_changed)
 
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         inst_btn = Gtk.Button(label="Auto-Install Bridge")
