@@ -20,6 +20,8 @@ APP_PROCESS_PATTERNS = {
     "krita": ("krita",),
     "inkscape": ("inkscape",),
     "audacity": ("audacity",),
+    "lmms": ("lmms",),
+    "godot": ("godot", "godot4"),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -29,6 +31,8 @@ APP_LINK_PRIORITY = (
     "krita",
     "inkscape",
     "audacity",
+    "lmms",
+    "godot",
     "firefox",
     "antigravity_tan",
 )

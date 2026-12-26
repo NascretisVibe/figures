@@ -522,7 +522,7 @@ def run_companion_app(
         "stage_frame": str(initial_decor.get("stage_frame") or "none"),
         "motion_style": str(
             initial_decor.get("motion_style")
-            or ("oscilloscope_crt" if profile["app_id"] == "audacity" else "smooth")
+            or ("oscilloscope_crt" if profile["app_id"] in ("audacity", "lmms") else "smooth")
         ),
         "display_mode": str(initial_decor.get("display_mode") or "auto"),
         "accessory_id": str(initial_decor.get("accessory_id") or ""),
@@ -772,6 +772,7 @@ def run_companion_app(
     picker_scroll.add(picker_list_box)
     picker_vbox.pack_start(picker_scroll, True, True, 0)
     picker_pop.add(picker_vbox)
+    picker_vbox.show_all()
     app_picker_btn.set_popover(picker_pop)
 
     def _update_picker_button_label(active_id):
@@ -800,7 +801,7 @@ def run_companion_app(
         groups = group_profile_ids(vis_ids)
         if not groups:
             picker_list_box.pack_start(Gtk.Label(label="No matching companions.", xalign=0.0), False, False, 4)
-            picker_list_box.show_all()
+            picker_vbox.show_all()
             return
         cur_cat, _ = get_companion_category(cur_id)
         for cid, clabel, ids in groups:
@@ -839,7 +840,7 @@ def run_companion_app(
                 picker_list_box.pack_start(hdr, False, False, 0)
                 for pid in ids:
                     picker_list_box.pack_start(_make_btn(pid), False, False, 0)
-        picker_list_box.show_all()
+        picker_vbox.show_all()
 
     picker_search.connect("search-changed", lambda e: _rebuild_picker_list(e.get_text()))
     app_picker_btn.connect("clicked", lambda _b: _rebuild_picker_list(picker_search.get_text()))
@@ -2702,7 +2703,7 @@ def run_companion_app(
                 mini_man = load_mini_app_manifest(app_id, pack_dir=pack_dir)
                 if mini_man and mini_man.get("default_engine") in MOTION_STYLES:
                     decl_id = mini_man["default_engine"]
-            if not decl_id and app_id == "audacity":
+            if not decl_id and app_id in ("audacity", "lmms"):
                 decl_id = "oscilloscope_crt"
             desired_motion = decl_id if decl_id in MOTION_STYLES else "smooth"
         state["motion_style"] = desired_motion

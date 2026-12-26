@@ -276,6 +276,23 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "telemetry": "read_only",
         "propose_os_plan": "assisted",
     },
+    "lmms": {
+        "inspect_project": "read_only",
+        "list_tracks": "read_only",
+        "render_wav": "assisted",
+        "set_bpm": "user_mode",
+        "toggle_track_mute": "user_mode",
+    },
+    "godot": {
+        "inspect_project": "read_only",
+        "inspect_scene": "read_only",
+        "list_scripts": "read_only",
+        "check_gdscript": "assisted",
+    },
+    "snap": {
+        "inspect_project": "read_only",
+        "list_sprites_and_blocks": "read_only",
+    },
     "kde": {
         "sync_now": "read_only",
     },
@@ -1681,6 +1698,61 @@ def execute_agent_tool(
                         "needs_elevation": needs_elev,
                         "error": ev_err,
                     }
+
+            if clean_app == "lmms":
+                if act == "render_wav" and params.get("output_path"):
+                    safe_out, p_err = _validate_bridge_file_path(
+                        str(params["output_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                    )
+                    if p_err or safe_out is None:
+                        return {"ok": False, "error": p_err or "Blocked output_path."}
+                    params["output_path"] = str(safe_out)
+                if required_tier == "user_mode" and params.get("project_path"):
+                    safe_proj, p_err = _validate_bridge_file_path(
+                        str(params["project_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
+                    )
+                    if p_err or safe_proj is None:
+                        return {"ok": False, "error": p_err or "Blocked project_path."}
+                    params["project_path"] = str(safe_proj)
+                try:
+                    from bridges.lmms.figures_lmms_bridge import execute_lmms_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "lmms", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_lmms_action(
+                    act,
+                    params=params,
+                    project_path=params.get("project_path") or None,
+                    allowed_roots=allowed_roots,
+                )
+
+            if clean_app == "godot":
+                try:
+                    from bridges.godot.figures_godot_bridge import execute_godot_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "godot", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_godot_action(
+                    act,
+                    params=params,
+                    project_dir=params.get("project_dir") or None,
+                    allowed_roots=allowed_roots if act == "check_gdscript" else None,
+                )
+
+            if clean_app == "snap":
+                try:
+                    from bridges.snap.figures_snap_bridge import execute_snap_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "snap", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_snap_action(
+                    act,
+                    params=params,
+                    xml_path=params.get("xml_path") or None,
+                )
 
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)

@@ -11,6 +11,9 @@ CHARACTER_DIR_CANDIDATES = {
     "krita": [_ASSETS_DIR / "kiki_custom"],
     "inkscape": [_ASSETS_DIR / "inkscape_custom"],
     "audacity": [_ASSETS_DIR / "audacity_custom"],
+    "lmms": [_ASSETS_DIR / "lmms_custom"],
+    "godot": [_ASSETS_DIR / "godot_godette"],
+    "snap": [_ASSETS_DIR / "snap_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -34,6 +37,7 @@ CHARACTER_DIR_CANDIDATES = {
 COMPANION_CATEGORIES = (
     ("core", "Core"),
     ("creative", "Creative Suite"),
+    ("dev_code", "Dev & Game"),
     ("kde", "KDE Dragons"),
     ("os_web", "OS & Web"),
     ("antigravity", "Antigravity Crew"),
@@ -47,6 +51,9 @@ _COMPANION_CATEGORY_MAP = {
     "krita": "creative",
     "inkscape": "creative",
     "audacity": "creative",
+    "lmms": "creative",
+    "godot": "dev_code",
+    "snap": "dev_code",
     "kde_kori": "kde",
     "kde_konqi": "kde",
     "kde_katie": "kde",
@@ -463,6 +470,117 @@ APP_PROFILES = {
             {
                 "title": "Split & Silence Shortcuts",
                 "text": "Ctrl+I splits a clip at the cursor; Ctrl+L silences selected audio without shifting later clips.",
+            },
+        ],
+    },
+    "lmms": {
+        "app_id": "lmms",
+        "display_name": "LMMS",
+        "mascot_name": "LMMS Guide",
+        "character_dir": None,
+        "greeting": "Beat+Bassline armed! Lost in LMMS? Ask how the 3 main windows connect or start with one 8-step kick-snare loop.",
+        "persona_prompt": (
+            "You are LMMS's patient, plain-spoken studio buddy who demystifies beatmaking and synthesis for beginners. "
+            "Break down Song Editor, Beat+Bassline Editor, Piano Roll, and FX Mixer in small step-by-step moves with zero jargon dumps."
+        ),
+        "builtin_docs": [
+            {
+                "title": "How the 3 Main Windows Connect",
+                "text": "Beat+Bassline Editor builds looping drum/groove patterns. Double-click a pattern bar in Song Editor to open Piano Roll for melodies/chords. Song Editor arranges those loops left-to-right into a full track.",
+            },
+            {
+                "title": "Your First Beat in 60 Seconds",
+                "text": "Open Beat+Bassline Editor -> click steps 1, 5, 9, 13 on Kicker for a four-on-the-floor kick, then steps 5 & 13 on a snare sample. Hit Play (Space) inside Beat+Bassline, then paint blocks into Song Editor.",
+            },
+            {
+                "title": "Piano Roll Essentials",
+                "text": "Double-click any green instrument clip in Song Editor. Right-click a piano key -> 'Mark current scale' to highlight safe notes (e.g., Minor/Major) so chords and melodies never sound accidentally out of key.",
+            },
+            {
+                "title": "Starter Instruments",
+                "text": "TripleOscillator (classic subtractive bass/lead), Kicker (punchy kicks), AudioFileProcessor (one-shot drums/samples), NEScaline (chiptune), ZynAddSubFX (deep pads/synths), and SF2 Player (SoundFonts).",
+            },
+            {
+                "title": "FX Mixer Routing & Headroom",
+                "text": "Open FX Mixer (F9), add a new FX channel (+), set the 'FX' number box on any instrument window to route it there, and stack EQ/Reverb/Delay. Keep Master below 0 dB with a Limiter so exports never clip.",
+            },
+            {
+                "title": "Automation Tracks (Ctrl+Drag)",
+                "text": "Add an Automation Track in Song Editor, then hold Ctrl and drag ANY knob (volume, filter cutoff, pitch) onto an automation clip block. Double-click the block to draw smooth fade-in or filter-sweep curves.",
+            },
+        ],
+    },
+    "godot": {
+        "app_id": "godot",
+        "display_name": "Godot 4",
+        "mascot_name": "Godette",
+        "character_dir": None,
+        "greeting": "Scene tree ready! Ask about nodes, signals, typed GDScript 4, or inspect your project.godot.",
+        "persona_prompt": (
+            "You are Godette, a crisp, encouraging Godot 4 coach. Emphasize small composable scenes, "
+            "'call down, signal up', typed GDScript 4, and playable vertical slices over premature architecture."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Scene Tree & Composition",
+                "text": "Build reusable small scenes (Player.tscn, Bullet.tscn, Coin.tscn) and instance them inside Level.tscn rather than cramming everything into one giant tree.",
+            },
+            {
+                "title": "Signals ('Call Down, Signal Up')",
+                "text": "Parents call methods directly on children; children emit signals (`signal hit(dmg)`) upward so scenes stay decoupled and easy to reuse across levels.",
+            },
+            {
+                "title": "Typed GDScript 4 Basics",
+                "text": "Add type hints (`var speed: float = 240.0`, `func take_damage(amount: int) -> void:`) for autocomplete, faster checks, and clearer errors. Use `@export` for Inspector tuning and `@onready` for child lookups.",
+            },
+            {
+                "title": "Physics Loop (`_physics_process`)",
+                "text": "Put movement, collisions, and `move_and_slide()` on CharacterBody2D/3D inside `_physics_process(delta)` for deterministic fixed-tick physics.",
+            },
+            {
+                "title": "Custom Resources (`.tres`)",
+                "text": "Extend `Resource` with `class_name ItemData` and `@export` fields to store clean editable stats, weapons, or dialogue configs as `.tres` files.",
+            },
+            {
+                "title": "InputMap & Autoloads",
+                "text": "Map actions (`move_left`, `jump`) in Project -> Project Settings -> Input Map instead of hardcoding raw keys. Use Autoload singletons sparingly for Audio, Save, or SceneManager.",
+            },
+        ],
+    },
+    "snap": {
+        "app_id": "snap",
+        "display_name": "Snap!",
+        "mascot_name": "Snap! Guide",
+        "character_dir": None,
+        "greeting": "Blocks snapped and ready! Want to build custom blocks, lists, recursion, or map a Snap! idea to Python?",
+        "persona_prompt": (
+            "You are Snap!'s friendly visual-programming mentor. Explain loops, broadcasts, custom blocks, "
+            "first-class lists, and higher-order functions (map/keep/combine) visually and gently bridge ideas to Python/GDScript."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Sprites, Costumes & Stage",
+                "text": "Every Sprite holds its own Scripts, Costumes, Sounds, and local variables. The Stage holds global backdrop costumes and shared state.",
+            },
+            {
+                "title": "Events & Broadcasts",
+                "text": "Use `broadcast [event]` and `when I receive [event]` to coordinate multiple sprites cleanly without messy polling loops.",
+            },
+            {
+                "title": "Variables & Lists",
+                "text": "In Snap!, lists are first-class values—you can store lists inside variables, pass them into blocks, and nest lists of lists (tables/grids).",
+            },
+            {
+                "title": "Custom Blocks (Command / Reporter / Predicate)",
+                "text": "Command blocks perform actions (puzzle piece), Reporters return values (oval), and Predicates return true/false (hexagon). Right-click any block -> Make a block.",
+            },
+            {
+                "title": "Higher-Order Functions (`map`, `keep`, `combine`)",
+                "text": "Transform whole lists in one block: `map` applies a function to every item, `keep items such that` filters, and `combine with` folds a list into one result.",
+            },
+            {
+                "title": "Bridging Snap! to Python & GDScript",
+                "text": "A custom Snap! block maps straight to `def fn(x):`, `broadcast` maps to Godot signals, and `map`/`keep` map cleanly to Python list comprehensions.",
             },
         ],
     },

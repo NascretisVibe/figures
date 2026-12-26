@@ -124,6 +124,26 @@ AUDACITY_TRACK: List[Dict[str, Any]] = [
     {"id": "aud_t6_lufs", "tier": 6, "title": "Target Loudness Master Export", "goal": "Normalize integrated loudness cleanly and export tagged WAV/OGG.", "hint": "Effect -> Loudness Normalization (-14 LUFS web / -16 pod)."},
 ]
 
+LMMS_TRACK: List[Dict[str, Any]] = [
+    {"id": "lmms_t1_layout", "tier": 1, "title": "Tour the 3 Main LMMS Windows", "goal": "Open Song Editor, Beat+Bassline Editor, and Piano Roll side by side and play one demo note.", "hint": "Toolbar icons toggle each window cleanly (F5 Song, F6 Beat+Bassline, F7 Piano Roll)."},
+    {"id": "lmms_t1_beat", "tier": 1, "title": "Build an 8-Step Kick & Snare Groove", "goal": "Place a kick on beats 1/3 and snare on 2/4 inside Beat+Bassline Editor at 110-128 BPM.", "hint": "Add Kicker or drop a drum WAV into AudioFileProcessor."},
+    {"id": "lmms_t2_bass", "tier": 2, "title": "Write a 4-Bar Bassline in TripleOscillator", "goal": "Create a simple punchy bassline on Song Editor using a low-pass filtered saw/square wave.", "hint": "TripleOscillator -> FUNC tab -> turn on low-pass filter and pull down cutoff."},
+    {"id": "lmms_t2_chords", "tier": 2, "title": "Layer Chords & Melody with Scale Highlight", "goal": "Right-click a root key in Piano Roll -> Mark current scale, then write 4 chords + a tiny hook.", "hint": "Sticking to highlighted keys keeps melodies harmonious immediately."},
+    {"id": "lmms_t3_fx", "tier": 3, "title": "Route Tracks to FX Mixer Channels", "goal": "Create FX channels for Drums, Bass, and Lead, adjust relative levels, and add light Reverb on Lead.", "hint": "Press F9 for FX Mixer; assign each instrument's 'FX' number box."},
+    {"id": "lmms_t3_auto", "tier": 3, "title": "Automate a Filter Sweep (Ctrl+Drag)", "goal": "Add an Automation Track in Song Editor and Ctrl+Drag TripleOscillator's cutoff knob into it.", "hint": "Draw a rising curve over 4 bars to build tension."},
+    {"id": "lmms_t4_arrange", "tier": 4, "title": "Arrange an 8-Bar Intro -> Drop -> Outro", "goal": "Paint Beat+Bassline blocks and instrument patterns across Song Editor with one clear contrast shift.", "hint": "Hold Ctrl while dragging patterns to duplicate cleanly."},
+    {"id": "lmms_t4_export", "tier": 4, "title": "Export a Clean Headroom WAV/OGG Loop", "goal": "Keep Master peaks below -1 dB (add Limiter if needed) and export via File -> Export.", "hint": "Tick 'Export as loop' for seamless game/background audio."},
+]
+
+SNAP_TRACK: List[Dict[str, Any]] = [
+    {"id": "snap_t1_motion", "tier": 1, "title": "Move, Turn & Bounce a Sprite", "goal": "Combine `forever`, `move`, and `if on edge, bounce` with a crisp key-press turn control.", "hint": "Start simple with `when green flag clicked`."},
+    {"id": "snap_t1_events", "tier": 1, "title": "Coordinate Two Sprites with Broadcasts", "goal": "Have Sprite A broadcast a named message that makes Sprite B change costume and reply.", "hint": "Events/Control -> `broadcast [msg]` + `when I receive [msg]`."},
+    {"id": "snap_t2_custom", "tier": 2, "title": "Build a Custom Polygon Block", "goal": "Create a custom command block `draw polygon (sides) (size)` using a repeat loop and `turn 360 / sides`.", "hint": "Right-click scripts area -> Make a block -> add input parameters."},
+    {"id": "snap_t2_lists", "tier": 2, "title": "Transform Lists with map / keep / combine", "goal": "Build a list of numbers, filter evens with `keep`, double them with `map`, and sum with `combine`.", "hint": "Variables palette -> gray ring blocks pass functions directly."},
+    {"id": "snap_t3_clones", "tier": 3, "title": "Clone Spawner Mini-Game", "goal": "Spawn moving clones that delete themselves on click or edge touch while incrementing a score variable.", "hint": "Use `create a clone of myself` and `when I start as a clone`."},
+    {"id": "snap_t4_recursion", "tier": 4, "title": "Recursive Fractal Tree -> Python Mental Model", "goal": "Draw a branching tree with a recursive custom block and base case (`levels = 0`), then describe it as Python `def`.", "hint": "Always put the stopping `if` check at the top of the recursive block."},
+]
+
 GENERIC_STARTER_TRACK: List[Dict[str, Any]] = [
     {"id": "gen_t1_setup", "tier": 1, "title": "Configure Your Baseline Workflow", "goal": "Organize shortcuts, templates, or bookmarks for one repeatable task.", "hint": "Add custom drills below tailored to this companion!"},
     {"id": "gen_t2_drill", "tier": 2, "title": "First Focused 15-Minute Drill", "goal": "Complete one self-contained exercise without jumping between distractions.", "hint": "Ask your companion to grade your output and assign the next drill."},
@@ -148,6 +168,8 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("krita", "Krita Digital Painting (6 drills)"),
     ("inkscape", "Inkscape Vector Craft (6 drills)"),
     ("audacity", "Audacity Audio Lab (6 drills)"),
+    ("lmms", "LMMS Music Production (8 drills)"),
+    ("snap", "Snap! Visual Programming (6 drills)"),
 )
 
 CURRICULA: Dict[str, List[Dict[str, Any]]] = {
@@ -157,6 +179,8 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "krita": KRITA_TRACK,
     "inkscape": INKSCAPE_TRACK,
     "audacity": AUDACITY_TRACK,
+    "lmms": LMMS_TRACK,
+    "snap": SNAP_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)
@@ -246,6 +270,15 @@ POST_GRAD_CURRICULA: Dict[str, List[Dict[str, Any]]] = {
         {"id": "gd_pg_t7_replay", "tier": 7, "title": "Studio: Deterministic Input Replay System", "goal": "Record fixed-tick inputs + RNG seed and replay a full 30-second run with zero state drift.", "hint": "Decouple all gameplay stepping inside _physics_process."},
         {"id": "gd_pg_t8_compute", "tier": 8, "title": "Studio: Compute Shader / RenderingServer FX", "goal": "Accelerate a particle field, texture generator, or post-process pass via RenderingDevice.", "hint": "Keep a graceful fallback path for compatibility GPUs."},
         {"id": "gd_pg_t8_ship", "tier": 8, "title": "Studio: Public Release Build & Postmortem", "goal": "Ship a tested release build with versioned settings save, clean logs, and a short dev postmortem.", "hint": "Smoke test inside a brand-new user home folder."},
+    ],
+    "lmms": [
+        {"id": "lmms_pg_t5_sounddesign", "tier": 5, "title": "Studio: Custom Patch Bank (Bass/Lead/Pad)", "goal": "Design and save 3 reusable synth presets inside TripleOscillator or ZynAddSubFX without factory presets.", "hint": "Click the save icon on the instrument window to keep .xpf presets."},
+        {"id": "lmms_pg_t5_sidechain", "tier": 5, "title": "Studio: Pumping Sidechain via Peak Controller", "goal": "Link Kick Peak Controller to Bass volume/EQ gain so bass ducks rhythmically on every kick hit.", "hint": "Right-click bass volume -> Connect to controller -> User controller."},
+        {"id": "lmms_pg_t6_fulltrack", "tier": 6, "title": "Studio: 90-Second Arranged & Mastered Track", "goal": "Ship a cohesive 90s piece with transitions, automation, FX send reverb, and clean -1 dB ceiling.", "hint": "Export stems or WAV loop ready to load in Godot or Audacity."},
+    ],
+    "snap": [
+        {"id": "snap_pg_t5_hof", "tier": 5, "title": "Studio: Custom Higher-Order Block Library", "goal": "Build and export a reusable XML block library containing 3 utility reporter/predicate blocks.", "hint": "File -> Export blocks... creates shareable XML libraries."},
+        {"id": "snap_pg_t6_bridge_py", "tier": 6, "title": "Studio: Port a Snap! Prototype to Python/Godot", "goal": "Take one working Snap! mini-game or generator and rewrite its core loop cleanly in GDScript or Python.", "hint": "Map sprites to classes/scenes and broadcasts to signals."},
     ],
 }
 

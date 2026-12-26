@@ -75,6 +75,9 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "krita": ("bridges/krita",),
     "inkscape": ("bridges/inkscape",),
     "audacity": ("bridges/audacity",),
+    "lmms": ("bridges/lmms",),
+    "godot": ("bridges/godot",),
+    "snap": ("bridges/snap",),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",

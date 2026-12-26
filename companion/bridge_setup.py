@@ -279,6 +279,48 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Any proposed OS commands always open a visible terminal confirmation dialog (never silent sudo/root).",
         ],
     },
+    "lmms": {
+        "target": "lmms",
+        "title": "LMMS Project (.mmp / .mmpz) Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "lmms",
+        "manifest_rel": "figures_lmms_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-lmms-bridge to inspect BPM, tracks, instruments, FX mixer channels, and allowed-folder edits/renders.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install lmms).",
+            "Save a project in LMMS (.mmp or .mmpz), then click 'Sync Now' or 'Start Live Watcher'.",
+        ],
+    },
+    "godot": {
+        "target": "godot",
+        "title": "Godot 4 Project & Scene Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "godot",
+        "manifest_rel": "figures_godot_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-godot-bridge to inspect project.godot, .tscn node trees, signals, and headless GDScript syntax checks.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install godot).",
+            "Open or create a project in Godot 4, then click 'Sync Now' or 'Start Live Watcher'.",
+        ],
+    },
+    "snap": {
+        "target": "snap",
+        "title": "Snap! XML Project Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "snap",
+        "manifest_rel": "figures_snap_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-snap-bridge to inspect exported Snap! XML sprites, variables, scripts, and custom blocks.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install snap).",
+            "In Snap!, use File -> Export project... (.xml) into Downloads/Documents, then click 'Sync Now' or 'Start Live Watcher'.",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -397,7 +439,20 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
             return "Wilber / ai_gimp_addons plugin detected in GIMP plug-ins folder"
         return "External plugin not detected in ~/.config/GIMP/*/plug-ins"
     if gkey == "cachyos":
-        return "Read-only /proc + statvfs telemetry; OS commands always require terminal confirmation"
+        return "Read-only /proc + statvfs telemetry; OS commands always require terminal or PolicyKit confirmation"
+    if gkey == "lmms":
+        if shutil.which("lmms"):
+            return "lmms binary ready (native CLI + .mmp/.mmpz watcher)"
+        if shutil.which("flatpak"):
+            return "Native lmms not on PATH (checking Flatpak io.lmms.LMMS on render; .mmp/.mmpz inspection works standalone)"
+        return "lmms binary not found on PATH (.mmp/.mmpz inspection works standalone)"
+    if gkey == "godot":
+        gb = shutil.which("godot") or shutil.which("godot4")
+        if gb:
+            return f"Godot binary ready ({gb}) + projects.cfg/.tscn watcher"
+        return "godot binary not on PATH (project.godot/.tscn read-only inspection works standalone)"
+    if gkey == "snap":
+        return "Watches exported Snap! .xml files in ~/Downloads and ~/Documents"
     return ""
 
 
@@ -410,7 +465,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -504,7 +559,19 @@ def list_all_bridge_setups(
     targets = (
         app_ids
         if app_ids is not None
-        else ["firefox", "gimp", "krita", "inkscape", "audacity", "kde_konqi", "cachyos", "antigravity_tan"]
+        else [
+            "firefox",
+            "gimp",
+            "krita",
+            "inkscape",
+            "audacity",
+            "lmms",
+            "godot",
+            "snap",
+            "kde_konqi",
+            "cachyos",
+            "antigravity_tan",
+        ]
     )
     states = app_states or {}
     return [
@@ -583,7 +650,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap"):
             script_name = f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -617,7 +684,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
