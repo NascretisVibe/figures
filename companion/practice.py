@@ -172,7 +172,17 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("snap", "Snap! Visual Programming (6 drills)"),
     ("libtas", "LibTAS Frame-Exact Basics (6 drills)"),
     ("blender", "Blender Low-Poly & glTF (6 drills)"),
+    ("kdenlive", "Kdenlive Timeline & Export (6 drills)"),
 )
+
+KDENLIVE_TRACK: List[Dict[str, Any]] = [
+    {"id": "kd_1_proxy", "tier": 1, "title": "Enable Proxy Clips & Project Profile", "goal": "Set matching FPS/resolution and turn on Proxy Clips before loading heavy footage.", "hint": "Kdenlive uses MLT <profile> tags; keep frame rate consistent from start to export."},
+    {"id": "kd_2_jkl", "tier": 1, "title": "J/K/L Shuttle & Razor Rhythm", "goal": "Assemble a rough 15-second cut using J/K/L and Shift+R playhead cuts instead of clicking.", "hint": "Double-tap L to scrub faster; delete empty gaps with Remove Space."},
+    {"id": "kd_3_keyframes", "tier": 2, "title": "Clean Transform Keyframes", "goal": "Animate a smooth zoom/pan with ease-in/ease-out keyframes on one clip.", "hint": "Add a Transform effect and use Smooth interpolation on both endpoints."},
+    {"id": "kd_4_audio", "tier": 2, "title": "Dialogue Clarity & Ducking", "goal": "Put voice on A1, music on A2, and normalize final loudness cleanly.", "hint": "Aim around -14 LUFS for web video with gentle limiter ceiling at -1 dBTP."},
+    {"id": "kd_5_scopes", "tier": 3, "title": "Balance Exposure with Scopes", "goal": "Open Waveform / Vectorscope and tweak Lift/Gamma/Gain so shadows aren't crushed.", "hint": "Scopes tell the truth even on uncalibrated laptop displays."},
+    {"id": "kd_6_export", "tier": 3, "title": "Tidy H.264 / AV1 Render Preset", "goal": "Export a crisp final MP4 (CRF/quality 18-23) and verify playback + disk usage.", "hint": "Inspect your .kdenlive first with Clap-tan to make sure 0 clips are missing!"},
+]
 
 LIBTAS_TRACK: List[Dict[str, Any]] = [
     {"id": "tas_1_launch", "tier": 1, "title": "Configure Determinism & Launch", "goal": "Verify a native Linux target launches cleanly under LibTAS with fixed framerate.", "hint": "Keep Wine/Proton off for your first deterministic run."},
@@ -205,6 +215,7 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "turbowarp": SNAP_TRACK,
     "libtas": LIBTAS_TRACK,
     "blender": BLENDER_TRACK,
+    "kdenlive": KDENLIVE_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)

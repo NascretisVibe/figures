@@ -15,6 +15,7 @@ class TestNewCompanionsCore(unittest.TestCase):
         ids = list_profile_ids(include_external=False)
         self.assertIn("libtas", ids)
         self.assertIn("blender", ids)
+        self.assertIn("kdenlive", ids)
         # Preserve base_only invariant
         self.assertEqual(list_profile_ids(include_external=False, base_only=True), ["pepako_puppet"])
         self.assertEqual(get_companion_category("antigravity_opus")[0], "models")
@@ -27,9 +28,14 @@ class TestNewCompanionsCore(unittest.TestCase):
         self.assertEqual(bl["mascot_name"], "Suzanne")
         self.assertEqual(get_companion_category("blender")[0], "creative")
 
+        kd = get_profile("kdenlive")
+        self.assertEqual(kd["mascot_name"], "Clap-tan")
+        self.assertEqual(get_companion_category("kdenlive")[0], "creative")
+
         self.assertEqual(default_decor_for("libtas")["voice_mode"], "bytebeat")
         self.assertEqual(default_decor_for("libtas")["room_wallpaper"], "pixel_arcade")
         self.assertEqual(default_decor_for("blender")["room_wallpaper"], "cyber_terminal")
+        self.assertEqual(default_decor_for("kdenlive")["room_wallpaper"], "studio_loft")
 
     def test_tracks_quick_actions_watcher_and_launch_specs(self):
         track_ids = {t[0] for t in TRACK_LABELS}
@@ -37,11 +43,16 @@ class TestNewCompanionsCore(unittest.TestCase):
         self.assertIn("blender", track_ids)
         self.assertGreaterEqual(len(CURRICULA["libtas"]), 6)
         self.assertGreaterEqual(len(CURRICULA["blender"]), 6)
+        self.assertGreaterEqual(len(CURRICULA["kdenlive"]), 6)
 
         tas_app = load_mini_app_manifest("libtas")
         bl_app = load_mini_app_manifest("blender")
+        kd_app = load_mini_app_manifest("kdenlive")
         self.assertIsNotNone(tas_app)
         self.assertIsNotNone(bl_app)
+        self.assertIsNotNone(kd_app)
+        self.assertIn("launch_app", [a["kind"] for a in kd_app["quick_actions"]])
+        self.assertIn("kdenlive", APP_PROCESS_PATTERNS)
         self.assertIn("launch_app", [a["kind"] for a in tas_app["quick_actions"]])
         self.assertIn("launch_app", [a["kind"] for a in bl_app["quick_actions"]])
 

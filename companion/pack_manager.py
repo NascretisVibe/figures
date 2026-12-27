@@ -65,6 +65,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_bridges_and_polish.py",
         "tests/test_jdownloader_and_godot_plugin.py",
         "tests/test_libtas_and_blender_bridges.py",
+        "tests/test_svg_canvas_and_kdenlive.py",
         "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
@@ -90,6 +91,7 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
         "assets/decor/furniture/blender_monkey.glb",
         "assets/decor/furniture/suzanne_bust.glb",
     ),
+    "kdenlive": ("bridges/kdenlive",),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",

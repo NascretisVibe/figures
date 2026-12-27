@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-27T00:27:43.052933+00:00",
+  "generated_at": "2026-12-27T00:55:41.609698+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -24,6 +24,7 @@
     "hydrogen_solo",
     "inkscape_custom",
     "katie_custom",
+    "kdenlive_custom",
     "kiki_custom",
     "konqi_custom",
     "kori_custom",

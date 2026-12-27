@@ -145,6 +145,88 @@ class TestRoomStage(unittest.TestCase):
             self.assertTrue(loaded["room_mode_enabled"])
             self.assertEqual(loaded["room_bond_xp"], 50)
 
+    def test_room_v2_click_bonk_shift_drag_and_guest_banter(self):
+        activated = []
+        bonks = []
+        guest_clicks = []
+        stage = InteractiveRoomStage(
+            app_id="gimp",
+            rng=random.Random(7),
+            on_prop_activated=lambda pid: activated.append(pid),
+            on_prop_bonk=lambda tgt, pid, line: bonks.append((tgt, pid, line)),
+            on_guest_clicked=lambda gid, line: guest_clicks.append((gid, line)),
+        )
+        stage.enabled = True
+        stage.back_decor_ids = ["desk_plant", "desk_lamp", "pinboard_mem"]
+        stage.set_system_load(0.9)
+        stage.set_geometry(380, 300, 190, 286, 190, 200)
+        plan0 = stage.compute_room_plan(380, 300, 190, 286, 190, 200)
+        self.assertAlmostEqual(plan0["backdrop"]["system_load"], 0.9)
+
+        # Quick tap (< 6 px drag) activates prop
+        stage.pinned_fore_prop_ids = ["mini_boombox"]
+        body = stage._ensure_prop_body("mini_boombox", temporary=False)
+        body["x"], body["y"] = 100.0, 260.0
+        self.assertTrue(stage.on_pointer_press(100.0, 236.0))
+        self.assertTrue(stage.on_pointer_release(101.0, 236.0))
+        self.assertEqual(activated, ["mini_boombox"])
+
+        # Shift-drag repositions back-wall decor and persists in export_to_decor
+        b0 = plan0["back_furniture"][0]
+        self.assertTrue(stage.on_pointer_press(b0["x"], b0["y"] - b0["size"] * 0.42, shift_held=True))
+        self.assertTrue(stage.on_pointer_motion(310.0, 120.0))
+        self.assertTrue(stage.on_pointer_release(310.0, 120.0))
+        self.assertIn(b0["id"], stage.export_to_decor()["room_back_positions"])
+
+        # Toss collision bonks host
+        body["x"], body["y"], body["vx"], body["vy"], body["bonk_cd_s"] = 190.0, 200.0, 240.0, 40.0, 0.0
+        stage.step(0.02)
+        self.assertGreaterEqual(len(bonks), 1)
+        self.assertEqual(bonks[0][0], "host")
+
+        # Clicking visiting guest triggers 2-beat banter
+        stage.invite_guest("krita", duration_s=30.0)
+        gx = max(38.0, stage.anchor_x - stage.mascot_w * 0.56)
+        gsz = min(86.0, stage.mascot_h * 0.46)
+        gy = stage._floor_y() - 4.0 - gsz * 0.45
+        self.assertTrue(stage.on_pointer_press(gx, gy))
+        self.assertEqual(len(guest_clicks), 1)
+        self.assertEqual(guest_clicks[0][0], "krita")
+
+    def test_live_audio_scope_and_jukebox_and_themes(self):
+        import struct
+        from companion.audio import AudioScopeMonitor, RoomJukebox
+        from companion.theming import list_themes
+
+        mon = AudioScopeMonitor()
+        pcm = struct.pack("<" + "hh" * 64, *[v for i in range(64) for v in (i * 200, -i * 150)])
+        self.assertTrue(mon.push_live_pcm(pcm, channels=2, sample_rate=22050))
+        win = mon.sample_window(max_points=32)
+        self.assertIsNotNone(win)
+        self.assertEqual(win["mode"], "xy")
+        self.assertEqual(win["source"], "desktop")
+        self.assertGreater(win["rms"], 0.0)
+
+        jb = RoomJukebox()
+        self.assertFalse(jb.is_playing)
+        jb.stop()
+
+        themes = list_themes()
+        for tid in (
+            "default",
+            "midnight_ink",
+            "warm_paper",
+            "retro_crt",
+            "cachy_cyan",
+            "sakura_latte",
+            "solarized_studio",
+            "nord_frost",
+            "amber_terminal",
+            "gameboy_pocket",
+            "lavender_dusk",
+        ):
+            self.assertIn(tid, themes)
+
 
 if __name__ == "__main__":
     unittest.main()

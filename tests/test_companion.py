@@ -75,6 +75,7 @@ class TestCompanionProfilesAndRag(unittest.TestCase):
                 "pepako_puppet",
                 "libtas",
                 "blender",
+                "kdenlive",
             ],
         )
         kami_dir = get_profile("pepako_puppet")["character_dir"]

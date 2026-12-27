@@ -116,6 +116,8 @@ def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
         return "tas_stopwatch"
     if "blender" in low_t or ".blend" in low_t:
         return "blender_monkey"
+    if "kdenlive" in low_t:
+        return "photo_camera"
     if "godot" in low_t or "tscn" in low_t or "gdscript" in low_t:
         return "godot_gear"
     if "scratch" in low_t or "snap" in low_t or "turbowarp" in low_t or "sb3" in low_t:

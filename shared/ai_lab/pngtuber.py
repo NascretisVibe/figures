@@ -1560,9 +1560,9 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self.connect("button-release-event", self._on_pointer_release)
             self.connect("draw", self._on_draw)
 
-        def handle_room_press(self, x, y):
+        def handle_room_press(self, x, y, shift_held=False):
             if self.room_stage is not None and self.room_stage.enabled:
-                if self.room_stage.on_pointer_press(x, y):
+                if self.room_stage.on_pointer_press(x, y, shift_held=shift_held):
                     self.queue_draw()
                     return True
             return False
@@ -2972,10 +2972,19 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 cr.set_source_rgba(fr, fg, fb, 0.98)
                 cr.rectangle(rx, split_y + 2.0, rw, rh - (split_y - ry))
                 cr.fill()
-            # Circadian time-of-day glaze
+            # Circadian time-of-day glaze + subtle high-system-load amber tint
             ov = (bd.get("circadian") or {}).get("overlay_rgba") or (0.0, 0.0, 0.0, 0.0)
             if ov[3] > 0.005:
                 cr.set_source_rgba(ov[0], ov[1], ov[2], ov[3])
+                cr.rectangle(rx, ry, rw, rh)
+                cr.fill()
+            sys_load = float(bd.get("system_load", 0.0) or 0.0)
+            if sys_load > 0.65:
+                intensity = min(0.18, (sys_load - 0.65) * 0.45)
+                grad_l = cairo.RadialGradient(rx + rw * 0.85, ry + 18.0, 4, rx + rw * 0.85, ry + 18.0, rw * 0.65)
+                grad_l.add_color_stop_rgba(0.0, 1.0, 0.56, 0.24, intensity)
+                grad_l.add_color_stop_rgba(1.0, 1.0, 0.42, 0.16, 0.0)
+                cr.set_source(grad_l)
                 cr.rectangle(rx, ry, rw, rh)
                 cr.fill()
             # Subtle warm lamp glow at dusk/night
@@ -3045,6 +3054,26 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             cr.move_to(bx + 5.0 - ext.x_bearing, by + (bh - ext.height) / 2.0 - ext.y_bearing)
             cr.show_text(tag)
             cr.restore()
+            gbub = str(guest.get("bubble_text") or "").strip()
+            if gbub and float(guest.get("remaining_s", 0.0)) > 12.0:
+                short = gbub if len(gbub) <= 28 else (gbub[:26] + "…")
+                cr.save()
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                cr.set_font_size(8.5)
+                ext2 = cr.text_extents(short)
+                sw2, sh2 = ext2.width + 10.0, 14.0
+                sx2 = max(6.0, gx - sw2 / 2.0)
+                sy2 = max(2.0, by - sh2 - 2.0)
+                self._draw_rounded_rect(cr, sx2, sy2, sw2, sh2, 6.0)
+                cr.set_source_rgba(0.98, 0.98, 1.0, 0.92)
+                cr.fill_preserve()
+                cr.set_line_width(1.0)
+                cr.set_source_rgba(0.32, 0.56, 0.78, 0.72)
+                cr.stroke()
+                cr.set_source_rgba(0.10, 0.14, 0.22, 0.96)
+                cr.move_to(sx2 + 5.0 - ext2.x_bearing, sy2 + (sh2 - ext2.height) / 2.0 - ext2.y_bearing)
+                cr.show_text(short)
+                cr.restore()
 
         def _draw_room_fore_prop(self, cr, prop):
             px, py, sz = prop["x"], prop["y"], prop["size"]

@@ -368,6 +368,20 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Enable 'Figures Bridge (Suzanne)' in Blender Edit -> Preferences -> Add-ons.",
         ],
     },
+    "kdenlive": {
+        "target": "kdenlive",
+        "title": "Kdenlive Project (.kdenlive MLT XML) Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "kdenlive",
+        "manifest_rel": "figures_kdenlive_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-kdenlive-bridge to inspect .kdenlive timelines, tracks, missing media, and guides without launching Kdenlive.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install kdenlive).",
+            "Ask Clap-tan to inspect your newest .kdenlive project before exporting.",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -519,6 +533,9 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
     if gkey == "blender":
         bb = shutil.which("blender")
         return f"Blender ready ({bb}) + .blend reader & live addon" if bb else "blender binary not on PATH (.blend header reader works standalone)"
+    if gkey == "kdenlive":
+        kb = shutil.which("kdenlive")
+        return f"Kdenlive ready ({kb}) + .kdenlive MLT XML inspector" if kb else "kdenlive binary not on PATH (.kdenlive XML inspection works standalone)"
     return ""
 
 
@@ -531,7 +548,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -637,6 +654,7 @@ def list_all_bridge_setups(
             "scratch",
             "libtas",
             "blender",
+            "kdenlive",
             "kde_konqi",
             "cachyos",
             "antigravity_tan",
@@ -719,7 +737,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
             script_name = f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -760,7 +778,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
@@ -992,6 +1010,7 @@ def resolve_app_launch_spec(
         "firefox": ("firefox", "org.mozilla.firefox"),
         "libtas": ("libTAS", "com.github.c0r73x.libTAS"),
         "blender": ("blender", "org.blender.Blender"),
+        "kdenlive": ("kdenlive", "org.kde.kdenlive"),
     }
     if clean in native_map:
         bin_name, fp_id = native_map[clean]

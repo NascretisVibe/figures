@@ -55,7 +55,7 @@ except ImportError:
     list_agy_themes = manage_agy_plugin = merge_antigravity_hook_event = None
     recommend_slash_commands = None
 from .agent_tools import rollback_edit_snapshots  # noqa: E402
-from .audio import SoundEngine  # noqa: E402
+from .audio import RoomJukebox, SoundEngine  # noqa: E402
 from .brain import ask_companion  # noqa: E402
 try:
     from .cachyos_tools import (  # noqa: E402
@@ -479,6 +479,7 @@ def run_companion_app(
         min_cooldown_s=45.0,
     )
     sound_engine = SoundEngine(enabled=bool(cfg.get("companion_sound_enabled", True)))
+    room_jukebox = RoomJukebox()
 
     available_fonts = sync_companion_fonts()
     initial_voice_mode = str(initial_decor.get("voice_mode") or "auto").lower()
@@ -2611,8 +2612,48 @@ def run_companion_app(
             _speak_in_bubble(line, mood="alert")
         status_lbl.set_text(line[:110])
 
+    def _on_room_prop_activated(prop_id):
+        if prop_id in ("mini_boombox", "synth_deck"):
+            _playing, msg = room_jukebox.toggle(
+                app_id=state["app_id"],
+                genre=str(state.get("music_genre") or "auto"),
+                scope_monitor=sound_engine.scope_monitor,
+            )
+            status_lbl.set_text(msg)
+            if mascot_win.get_visible():
+                _speak_in_bubble(msg, mood="happy" if _playing else "idle")
+        elif prop_id == "mini_browser":
+            _open_bridge_setup_dialog("firefox")
+        elif prop_id == "jd_tray":
+            status_lbl.set_text("JDownloader tray clicked — ask Kit to inspect queues or launch JDownloader.")
+            if mascot_win.get_visible():
+                _speak_in_bubble("Need me to check the JDownloader tray or send a .crawljob?", mood="thinking")
+        elif prop_id in ("easel", "palette_tray"):
+            _open_practice_dialog()
+        elif prop_id == "cutting_mat":
+            _open_companion_studio_dialog()
+        elif prop_id in ("bookshelf_rag", "pinboard_mem"):
+            _open_room_hub_dialog()
+        else:
+            _open_bridge_setup_dialog(state["app_id"])
+
+    def _on_room_prop_bonk(_target, _prop_id, line):
+        canvas.poke_puppet(fx=42.0, fy=-115.0)
+        sm.set_mood("alert")
+        if mascot_win.get_visible():
+            _speak_in_bubble(line, mood="alert")
+
+    def _on_room_guest_clicked(_guest_app_id, line):
+        room_stage.award_bond_xp(3, reason="guest_banter")
+        _save_voice_decor()
+        if mascot_win.get_visible():
+            _speak_in_bubble(line, mood="happy")
+
     room_stage.on_keepaway_complaint = _on_room_keepaway
     room_stage.on_playful_interrupt = _on_room_interrupt
+    room_stage.on_prop_activated = _on_room_prop_activated
+    room_stage.on_prop_bonk = _on_room_prop_bonk
+    room_stage.on_guest_clicked = _on_room_guest_clicked
 
     def _save_voice_decor():
         decor = load_room_decor(state["app_id"])
@@ -6581,6 +6622,11 @@ def run_companion_app(
 
     def _quit(*_args):
         _stop_all_bridge_watchers()
+        try:
+            sound_engine.scope_monitor.stop_desktop_tap()
+            room_jukebox.stop()
+        except Exception:
+            pass
         settings_win.hide()
         ipc_server.stop()
         Gtk.main_quit()
@@ -7066,7 +7112,8 @@ def run_companion_app(
             if event.type == Gdk.EventType._2BUTTON_PRESS:
                 _toggle_chat()
                 return True
-            if canvas.handle_room_press(event.x, event.y):
+            shift_held = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+            if canvas.handle_room_press(event.x, event.y, shift_held=shift_held):
                 state["roam_pause_until"] = time.monotonic() + 8.0
                 return True
             state["roam_pause_until"] = time.monotonic() + 8.0
@@ -7897,6 +7944,29 @@ def run_companion_app(
         gv_cb = Gtk.CheckButton(label="Allow guest visits")
         gv_cb.set_active(bool(room_stage.guest_visits_enabled))
         r_opts.pack_start(gv_cb, False, False, 0)
+        scope_tap_cb = Gtk.CheckButton(label="Live desktop audio scope (PipeWire/Pulse)")
+        scope_tap_cb.set_active(bool(sound_engine.scope_monitor.desktop_tap_active))
+        def _on_scope_tap_toggled(cb):
+            if cb.get_active():
+                ok_t, msg_t = sound_engine.scope_monitor.start_desktop_tap()
+                status_lbl.set_text(msg_t)
+                if not ok_t:
+                    cb.set_active(False)
+            else:
+                sound_engine.scope_monitor.stop_desktop_tap()
+                status_lbl.set_text("Live desktop audio scope stopped.")
+        scope_tap_cb.connect("toggled", _on_scope_tap_toggled)
+        r_opts.pack_start(scope_tap_cb, False, False, 0)
+        jukebox_btn = Gtk.Button(label="Boombox: Play/Pause")
+        def _on_jukebox_btn(_b):
+            _pl, msg_j = room_jukebox.toggle(
+                app_id=state["app_id"],
+                genre=str(state.get("music_genre") or "auto"),
+                scope_monitor=sound_engine.scope_monitor,
+            )
+            status_lbl.set_text(msg_j)
+        jukebox_btn.connect("clicked", _on_jukebox_btn)
+        r_opts.pack_start(jukebox_btn, False, False, 0)
         room_box.pack_start(r_opts, False, False, 0)
         room_frame.add(room_box)
         area.pack_start(room_frame, False, False, 0)
@@ -8643,6 +8713,67 @@ def run_companion_app(
         acc_row.pack_start(acc_combo, True, True, 0)
         if has_br:
             area.pack_start(acc_row, False, False, 0)
+
+        def _open_bridge_health_dashboard(_b=None):
+            h_dlg = Gtk.Dialog(
+                title="All Bridges Health & Launch Dashboard",
+                transient_for=dlg,
+                flags=0,
+            )
+            h_dlg.set_default_size(680, 440)
+            h_dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+            h_area = h_dlg.get_content_area()
+            h_area.set_border_width(10)
+            h_area.set_spacing(6)
+            h_sw = Gtk.ScrolledWindow()
+            h_sw.set_vexpand(True)
+            h_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            h_status = Gtk.Label(label="Showing live/installed status across all known bridges.", xalign=0.0)
+            for b_info in list_all_bridge_setups(app_states=state.get("app_states") or {}):
+                aid = b_info.get("app_id") or ""
+                st = str(b_info.get("status") or "unknown")
+                dot = "●" if st in ("live", "installed", "connected") else "○"
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                txt_lbl = Gtk.Label(xalign=0.0)
+                txt_lbl.set_markup(
+                    f"<b>{dot} {GLib.markup_escape_text(b_info.get('title') or aid)}</b> "
+                    f"<small>[{GLib.markup_escape_text(st)} · {GLib.markup_escape_text(str(b_info.get('access_level') or 'read_only'))}]</small>"
+                )
+                row.pack_start(txt_lbl, True, True, 0)
+                if b_info.get("auto_installable"):
+                    ib = Gtk.Button(label="Install")
+                    def _do_inst(_btn, a_id=aid):
+                        ok_i, msg_i = run_auto_bridge_install(a_id)
+                        h_status.set_text(f"{a_id}: {'OK' if ok_i else 'ERR'} — {msg_i}")
+                    ib.connect("clicked", _do_inst)
+                    row.pack_start(ib, False, False, 0)
+                lspec = resolve_app_launch_spec(aid, config=cfg)
+                if lspec is not None:
+                    lb = Gtk.Button(label="Launch")
+                    def _do_ln(_btn, a_id=aid):
+                        lr = launch_companion_app(a_id, config=cfg)
+                        h_status.set_text(str(lr.get("message") or lr.get("error") or ""))
+                    lb.connect("clicked", _do_ln)
+                    row.pack_start(lb, False, False, 0)
+                ob = Gtk.Button(label="Setup")
+                def _do_op(_btn, a_id=aid):
+                    h_dlg.destroy()
+                    dlg.destroy()
+                    _open_bridge_setup_dialog(a_id)
+                ob.connect("clicked", _do_op)
+                row.pack_start(ob, False, False, 0)
+                h_list.pack_start(row, False, False, 0)
+            h_sw.add(h_list)
+            h_area.pack_start(h_sw, True, True, 0)
+            h_area.pack_start(h_status, False, False, 0)
+            h_dlg.connect("response", lambda d, _r: d.destroy())
+            h_dlg.show_all()
+
+        dash_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dash_btn = Gtk.Button(label="All Bridges Health Dashboard...")
+        dash_btn.connect("clicked", _open_bridge_health_dashboard)
+        dash_row.pack_start(dash_btn, False, False, 0)
+        area.pack_start(dash_row, False, False, 0)
 
         launch_spec = resolve_app_launch_spec(target_app, config=cfg)
         if launch_spec is not None:

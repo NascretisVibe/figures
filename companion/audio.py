@@ -76,6 +76,97 @@ class AudioScopeMonitor:
         self._left = None
         self._right = None
         self._is_stereo = False
+        # Live desktop monitor tap (PipeWire / PulseAudio)
+        self._live_left = None
+        self._live_right = None
+        self._live_sr = SAMPLE_RATE
+        self._live_ts = 0.0
+        self._tap_proc = None
+        self._tap_stop = threading.Event()
+        self._tap_thread = None
+
+    @property
+    def desktop_tap_active(self) -> bool:
+        return bool(self._tap_proc is not None and self._tap_proc.poll() is None)
+
+    def push_live_pcm(self, raw_int16_bytes, channels=2, sample_rate=SAMPLE_RATE):
+        """Ingest raw signed 16-bit LE PCM samples into the live desktop oscilloscope ring."""
+        try:
+            import numpy as np
+
+            if not raw_int16_bytes:
+                return False
+            arr = np.frombuffer(raw_int16_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+            if int(channels) == 2 and arr.size >= 2:
+                arr = arr[: (arr.size // 2) * 2]
+                left = arr[0::2]
+                right = arr[1::2]
+            else:
+                left = arr
+                right = arr
+            max_keep = max(512, int(sample_rate) // 8)
+            if left.size > max_keep:
+                left = left[-max_keep:]
+                right = right[-max_keep:]
+        except Exception:
+            return False
+        with self._lock:
+            self._live_left = left.copy()
+            self._live_right = right.copy()
+            self._live_sr = max(1, int(sample_rate))
+            self._live_ts = time.monotonic()
+        return True
+
+    def start_desktop_tap(self, sample_rate=SAMPLE_RATE):
+        """Start an opt-in PipeWire/PulseAudio monitor tap feeding live XY Lissajous oscilloscope data."""
+        if self.desktop_tap_active:
+            return True, "Live desktop scope already running."
+        sr = max(8000, int(sample_rate or SAMPLE_RATE))
+        cmd = None
+        if shutil.which("parec"):
+            cmd = ["parec", "--format=s16le", "--channels=2", f"--rate={sr}", "--device=@DEFAULT_MONITOR@"]
+        elif shutil.which("pw-record"):
+            cmd = ["pw-record", "--format", "s16", "--channels", "2", "--rate", str(sr), "-"]
+        if cmd is None:
+            return False, "Neither parec nor pw-record found on PATH."
+        self._tap_stop.clear()
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            return False, f"Could not start desktop audio tap: {exc}"
+        self._tap_proc = proc
+
+        def _reader():
+            chunk_bytes = 2048
+            try:
+                while not self._tap_stop.is_set() and proc.poll() is None:
+                    data = proc.stdout.read(chunk_bytes) if proc.stdout else b""
+                    if not data:
+                        break
+                    self.push_live_pcm(data, channels=2, sample_rate=sr)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=_reader, daemon=True)
+        self._tap_thread = t
+        t.start()
+        return True, f"Live desktop audio scope active ({cmd[0]})."
+
+    def stop_desktop_tap(self):
+        """Cleanly stop the background desktop audio monitor subprocess."""
+        self._tap_stop.set()
+        proc = self._tap_proc
+        self._tap_proc = None
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except OSError:
+                pass
+        with self._lock:
+            self._live_left = None
+            self._live_right = None
+            self._live_ts = 0.0
 
     def clear(self):
         with self._lock:
@@ -122,7 +213,19 @@ class AudioScopeMonitor:
 
     def sample_window(self, now_ts=None, max_points=160):
         cur_t = float(now_ts) if now_ts is not None else time.monotonic()
+        # Prefer fresh live desktop monitor samples (stereo XY Lissajous) when active
         with self._lock:
+            if self._live_left is not None and (cur_t - self._live_ts) <= 0.35 and self._live_left.size >= 8:
+                seg_l = self._live_left
+                seg_r = self._live_right
+                rms = float((seg_l ** 2 + seg_r ** 2).mean() ** 0.5)
+                n_pts = max(16, min(int(max_points), int(seg_l.size)))
+                if seg_l.size > n_pts:
+                    step = max(1, seg_l.size // n_pts)
+                    seg_l = seg_l[::step][:n_pts]
+                    seg_r = seg_r[::step][:n_pts]
+                pts = [(float(max(-1.0, min(1.0, x))), float(max(-1.0, min(1.0, y)))) for x, y in zip(seg_l, seg_r)]
+                return {"mode": "xy", "points": pts, "rms": rms, "source": "desktop"}
             if self._left is None or self._duration_s <= 0.0:
                 return None
             elapsed = cur_t - self._start_ts
@@ -1584,3 +1687,53 @@ class SoundEngine:
             bypass_rate_limit=True,
         )
         return ok
+
+
+class RoomJukebox:
+    """Lightweight on-demand room boombox player backed by companion/music_snippets.py."""
+
+    def __init__(self, cache_dir=None):
+        self.cache_dir = Path(cache_dir) if cache_dir else (Path.home() / ".config" / "ai_gimp_addons" / "cache" / "jukebox")
+        self._proc = None
+        self._player = shutil.which("pw-play") or shutil.which("paplay") or shutil.which("aplay")
+
+    @property
+    def is_playing(self) -> bool:
+        return bool(self._proc is not None and self._proc.poll() is None)
+
+    def stop(self):
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except OSError:
+                pass
+
+    def toggle(self, app_id="gimp", genre="auto", scope_monitor=None):
+        """Toggle a cheerful synthesized room snippet; returns (playing_bool, message)."""
+        if self.is_playing:
+            self.stop()
+            return False, "Boombox paused."
+        try:
+            from .music_snippets import resolve_music_genre, synthesize_genre_snippet_wav
+
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            chosen_genre = resolve_music_genre(app_id, requested=genre)
+            wav_path = self.cache_dir / f"room_{chosen_genre}.wav"
+            synthesize_genre_snippet_wav(
+                text=f"{app_id} cozy studio room vibes loop",
+                genre=chosen_genre,
+                out_path=wav_path,
+                mood="happy",
+                complexity="rich",
+            )
+            if scope_monitor is not None:
+                scope_monitor.load_wav_playback(wav_path)
+            if self._player:
+                self._proc = subprocess.Popen([self._player, str(wav_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True, f"Playing {chosen_genre} snippet on the Boombox."
+            return False, f"Rendered {chosen_genre} snippet (no audio player on PATH)."
+        except Exception as exc:
+            return False, f"Boombox unavailable: {exc}"

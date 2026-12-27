@@ -114,6 +114,7 @@ DEFAULT_DECOR = {
     "room_guest_visits_enabled": True,
     "room_back_decor": ["desk_plant", "desk_lamp"],
     "room_fore_props": [],
+    "room_back_positions": {},
 }
 
 ROOM_DECOR_OVERRIDES = {
@@ -155,6 +156,9 @@ ROOM_DECOR_OVERRIDES = {
     },
     "blender": {
         "room_wallpaper": "cyber_terminal",
+    },
+    "kdenlive": {
+        "room_wallpaper": "studio_loft",
     },
 }
 

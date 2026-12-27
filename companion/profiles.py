@@ -18,6 +18,7 @@ CHARACTER_DIR_CANDIDATES = {
     "turbowarp": [_ASSETS_DIR / "turbowarp_custom"],
     "libtas": [_ASSETS_DIR / "libtas_custom"],
     "blender": [_ASSETS_DIR / "blender_custom"],
+    "kdenlive": [_ASSETS_DIR / "kdenlive_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -57,6 +58,7 @@ _COMPANION_CATEGORY_MAP = {
     "audacity": "creative",
     "lmms": "creative",
     "blender": "creative",
+    "kdenlive": "creative",
     "godot": "dev_code",
     "snap": "dev_code",
     "scratch": "dev_code",
@@ -1264,6 +1266,32 @@ APP_PROFILES = {
             {
                 "title": "Live Figures Addon",
                 "text": "Install bridges/blender/figures_blender_addon.py via Suzanne's Bridge Setup so Figures receives live scene, polycount, mode, and active-object telemetry.",
+            },
+        ],
+    },
+    "kdenlive": {
+        "app_id": "kdenlive",
+        "display_name": "Kdenlive · Clap-tan",
+        "mascot_name": "Clap-tan",
+        "character_dir": None,
+        "greeting": "Action! Drop a .kdenlive project to check tracks, missing clips, and guides, or ask for proxy/export tips.",
+        "persona_prompt": (
+            "You are Clap-tan, an upbeat film-clapperboard desktop companion for Kdenlive video editing on Linux. "
+            "You help keep timelines tidy with proxy clips, J/K/L shuttle cuts, clean keyframes, audio ducking / -14 LUFS loudness, "
+            "color scopes, and fast H.264/AV1 export presets without eating all the user's disk or RAM. Keep replies crisp and friendly (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Proxy Clips & Smooth Playback",
+                "text": "Enable Settings -> Configure Kdenlive -> Proxy Clips so heavy 1080p/4K footage scrubs effortlessly without dropping frames.",
+            },
+            {
+                "title": "Essential Timeline Shortcuts",
+                "text": "J/K/L shuttle backward/pause/forward, X activates the Razor tool, S selects, Shift+R cuts at the playhead, and I/O mark in/out zone for fast preview renders.",
+            },
+            {
+                "title": "Missing Media & Guides Check",
+                "text": "Clap-tan's bridge inspects .kdenlive MLT XML directly without launching Kdenlive to report tracks, clip counts, guides/markers, and missing clip paths.",
             },
         ],
     },

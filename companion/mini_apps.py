@@ -216,6 +216,18 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "blender_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
+    "kdenlive": {
+        "title": "Clap-tan · Kdenlive Edit Bay",
+        "description": "Inspect .kdenlive MLT timelines, missing clips, and guides without opening Kdenlive.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "kdenlive_launch", "label": "▶ Launch Kdenlive", "kind": "launch_app", "payload": {"app_id": "kdenlive"}},
+            {"id": "kdenlive_inspect", "label": "Inspect Project", "kind": "prompt", "payload": {"text": "Check my recent .kdenlive projects and inspect the newest timeline for tracks, missing clips, and guides."}},
+            {"id": "kdenlive_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "kdenlive_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "kdenlive_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
 }
 
 

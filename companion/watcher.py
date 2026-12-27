@@ -26,6 +26,7 @@ APP_PROCESS_PATTERNS = {
     "turbowarp": ("turbowarp",),
     "libtas": ("libtas",),
     "blender": ("blender",),
+    "kdenlive": ("kdenlive",),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -41,6 +42,7 @@ APP_LINK_PRIORITY = (
     "turbowarp",
     "libtas",
     "blender",
+    "kdenlive",
     "firefox",
     "antigravity_tan",
 )

@@ -208,7 +208,7 @@ class TestVoicePipelineAndTheming(unittest.TestCase):
         self.assertEqual(out["fx_applied"], "test_fx")
 
     def test_semantic_theming_presets_custom_and_kami_action(self):
-        self.assertEqual(len(THEME_PRESETS), 5)
+        self.assertEqual(len(THEME_PRESETS), 11)
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp) / "themes"
             tdir.mkdir()

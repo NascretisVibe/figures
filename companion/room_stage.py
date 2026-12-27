@@ -97,6 +97,34 @@ def _bond_level(xp: int) -> Tuple[int, int, int]:
     return lvl, clean % span, span
 
 
+_GUEST_BANTER_PAIRS: Dict[Tuple[str, str], Tuple[str, str]] = {
+    ("gimp", "krita"): ("Nice brush jitter!", "Hehe, try flipping the canvas too!"),
+    ("krita", "gimp"): ("Wilber, still rocking layer masks?", "Always—non-destructive or bust!"),
+    ("snap", "scratch"): ("Need a custom lambda block?", "Whoa, calm down Alonzo, we keep it simple!"),
+    ("scratch", "snap"): ("Check out this clone loop!", "Ooh, I could wrap that in map/keep!"),
+    ("audacity", "lmms"): ("Got a fresh stem to normalize?", "Sending a bass loop right over!"),
+    ("firefox", "cachyos"): ("Tabs are totally under control.", "Sure, Kit, your RAM says otherwise."),
+    ("blender", "godot"): ("Low-poly .glb exported clean!", "Importing into the scene tree now!"),
+}
+
+
+def guest_banter_lines(host_app_id: str, guest_app_id: str) -> Tuple[str, str]:
+    """Return a crisp 2-beat offline banter pair (host_line, guest_line)."""
+    h = (host_app_id or "gimp").strip().lower()
+    g = (guest_app_id or "pepako_puppet").strip().lower()
+    if (h, g) in _GUEST_BANTER_PAIRS:
+        return _GUEST_BANTER_PAIRS[(h, g)]
+    if (g, h) in _GUEST_BANTER_PAIRS:
+        g_line, h_line = _GUEST_BANTER_PAIRS[(g, h)]
+        return h_line, g_line
+    h_name = get_profile(h).get("mascot_name", h)
+    g_name = get_profile(g).get("mascot_name", g)
+    return (
+        f"Oh hey {g_name}, pull up a cushion!",
+        f"Just swinging by {h_name}'s room to check in!",
+    )
+
+
 class InteractiveRoomStage:
     """Stateful 2D layered diorama stage with Souptoys drag physics, keep-away, and guest visits."""
 
@@ -108,6 +136,9 @@ class InteractiveRoomStage:
         rng: Optional[random.Random] = None,
         on_keepaway_complaint: Optional[Callable[[str, str], None]] = None,
         on_playful_interrupt: Optional[Callable[[str, str, str], None]] = None,
+        on_prop_activated: Optional[Callable[[str], None]] = None,
+        on_prop_bonk: Optional[Callable[[str, str, str], None]] = None,
+        on_guest_clicked: Optional[Callable[[str, str], None]] = None,
     ):
         self.app_id = (app_id or "gimp").strip().lower()
         self.assets_dir = Path(assets_dir) if assets_dir is not None else DEFAULT_ASSETS_DIR
@@ -115,6 +146,9 @@ class InteractiveRoomStage:
         self._rng = rng or random.Random()
         self.on_keepaway_complaint = on_keepaway_complaint
         self.on_playful_interrupt = on_playful_interrupt
+        self.on_prop_activated = on_prop_activated
+        self.on_prop_bonk = on_prop_bonk
+        self.on_guest_clicked = on_guest_clicked
 
         self.enabled: bool = False
         self.wallpaper_id: str = "auto"
@@ -123,6 +157,8 @@ class InteractiveRoomStage:
         self.bond_xp: int = 0
         self.back_decor_ids: List[str] = ["desk_plant", "desk_lamp"]
         self.pinned_fore_prop_ids: List[str] = []
+        self.back_positions: Dict[str, List[float]] = {}
+        self.system_load: float = 0.0
 
         self.stage_w: float = 340.0
         self.stage_h: float = 290.0
@@ -135,12 +171,19 @@ class InteractiveRoomStage:
         # Active foreground physics bodies keyed by prop_id
         self.props: Dict[str, Dict[str, Any]] = {}
         self.dragging_prop_id: Optional[str] = None
+        self.dragging_back_id: Optional[str] = None
+        self._press_origin: Tuple[float, float] = (0.0, 0.0)
+        self._drag_moved_px: float = 0.0
         self._drag_offset: Tuple[float, float] = (0.0, 0.0)
         self._drag_hist: List[Tuple[float, float, float]] = []
         self.gaze_target_norm: Optional[Tuple[float, float]] = None
 
         # Guest companion visit state
         self.guest: Optional[Dict[str, Any]] = None
+
+    def set_system_load(self, load_norm: float) -> None:
+        """Update normalized system load (0.0..1.0) for ambient window/backdrop tint."""
+        self.system_load = max(0.0, min(1.0, float(load_norm or 0.0)))
 
     def sync_from_decor(self, decor: Optional[Dict[str, Any]], app_id: Optional[str] = None) -> None:
         if app_id is not None:
@@ -163,6 +206,16 @@ class InteractiveRoomStage:
         raw_fore = d.get("room_fore_props")
         if isinstance(raw_fore, list):
             self.pinned_fore_prop_ids = [fid for fid in raw_fore if fid in _FURN_MAP]
+        raw_pos = d.get("room_back_positions")
+        if isinstance(raw_pos, dict):
+            cleaned_pos: Dict[str, List[float]] = {}
+            for k, v in raw_pos.items():
+                if k in _FURN_MAP and isinstance(v, (list, tuple)) and len(v) == 2:
+                    try:
+                        cleaned_pos[k] = [max(0.06, min(0.94, float(v[0]))), max(0.12, min(0.96, float(v[1])))]
+                    except (TypeError, ValueError):
+                        pass
+            self.back_positions = cleaned_pos
         for fid in self.pinned_fore_prop_ids:
             self._ensure_prop_body(fid, temporary=False)
         for fid in list(self.props.keys()):
@@ -178,6 +231,7 @@ class InteractiveRoomStage:
             "room_guest_visits_enabled": bool(self.guest_visits_enabled),
             "room_back_decor": list(self.back_decor_ids),
             "room_fore_props": list(self.pinned_fore_prop_ids),
+            "room_back_positions": {k: [round(v[0], 3), round(v[1], 3)] for k, v in self.back_positions.items()},
         }
 
     def set_geometry(self, width: float, height: float, anchor_x: float, anchor_y: float, mascot_w: float, mascot_h: float) -> None:
@@ -262,42 +316,100 @@ class InteractiveRoomStage:
         lines = _KEEPAWAY_LINES.get(self.app_id) or _KEEPAWAY_LINES["_default"]
         return self._rng.choice(lines)
 
-    def on_pointer_press(self, x: float, y: float) -> bool:
-        """Hit-test foreground interactive props; returns True if a prop grabbed the pointer."""
-        if not self.enabled or not self.props:
+    def _back_item_pos(self, fid: str, idx: int) -> Tuple[float, float, float]:
+        floor_y = self._floor_y()
+        if fid == "cozy_rug":
+            default_x, default_y, bsz = self.anchor_x, floor_y + 4.0, min(self.stage_w * 0.72, 220.0)
+        elif fid in ("room_window", "pinboard_mem"):
+            default_x = self.stage_w * _BACK_SLOTS_X[idx % len(_BACK_SLOTS_X)]
+            default_y = self.stage_h * 0.44
+            bsz = 62.0
+        else:
+            default_x = self.stage_w * _BACK_SLOTS_X[idx % len(_BACK_SLOTS_X)]
+            default_y = floor_y - 18.0
+            bsz = 54.0
+        custom = self.back_positions.get(fid)
+        if custom and len(custom) == 2:
+            return custom[0] * self.stage_w, custom[1] * self.stage_h, bsz
+        return default_x, default_y, bsz
+
+    def on_pointer_press(self, x: float, y: float, shift_held: bool = False) -> bool:
+        """Hit-test foreground props, Shift-drag back decor, or visiting guest; returns True if consumed."""
+        if not self.enabled:
             return False
-        best_id: Optional[str] = None
-        best_d2 = 1e18
-        for pid, body in self.props.items():
-            cy = body["y"] - body["size"] * 0.5
-            dx = float(x) - body["x"]
-            dy = float(y) - cy
-            rad = body["size"] * 0.65
-            d2 = dx * dx + dy * dy
-            if d2 <= rad * rad and d2 < best_d2:
-                best_id = pid
-                best_d2 = d2
-        if best_id is None:
-            return False
-        body = self.props[best_id]
-        body["dragging"] = True
-        body["vx"] = 0.0
-        body["vy"] = 0.0
-        body["ang_vel"] = 0.0
-        self.dragging_prop_id = best_id
-        self._drag_offset = (body["x"] - float(x), (body["y"] - body["size"] * 0.5) - float(y))
-        self._drag_hist = [(self.elapsed_s, body["x"], body["y"])]
-        return True
+        fx, fy = float(x), float(y)
+        self._press_origin = (fx, fy)
+        self._drag_moved_px = 0.0
+
+        # Shift-drag repositions back-wall decor items (saved in room_back_positions)
+        if shift_held and self.back_decor_ids:
+            unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
+            for idx, fid in enumerate(self.back_decor_ids):
+                if fid not in _FURN_MAP or fid not in unlocked:
+                    continue
+                bx, by, bsz = self._back_item_pos(fid, idx)
+                cy = by - bsz * 0.42
+                if (fx - bx) ** 2 + (fy - cy) ** 2 <= (bsz * 0.60) ** 2:
+                    self.dragging_back_id = fid
+                    return True
+
+        # Foreground interactive tool props (drag/toss or quick click-to-activate)
+        if self.props:
+            best_id: Optional[str] = None
+            best_d2 = 1e18
+            for pid, body in self.props.items():
+                cy = body["y"] - body["size"] * 0.5
+                dx = fx - body["x"]
+                dy = fy - cy
+                rad = body["size"] * 0.65
+                d2 = dx * dx + dy * dy
+                if d2 <= rad * rad and d2 < best_d2:
+                    best_id = pid
+                    best_d2 = d2
+            if best_id is not None:
+                body = self.props[best_id]
+                body["dragging"] = True
+                body["vx"] = 0.0
+                body["vy"] = 0.0
+                body["ang_vel"] = 0.0
+                self.dragging_prop_id = best_id
+                self._drag_offset = (body["x"] - fx, (body["y"] - body["size"] * 0.5) - fy)
+                self._drag_hist = [(self.elapsed_s, body["x"], body["y"])]
+                return True
+
+        # Visiting guest click triggers friendly 2-beat banter
+        if self.guest is not None:
+            gx = max(38.0, self.anchor_x - self.mascot_w * 0.56)
+            gsz = min(86.0, self.mascot_h * 0.46)
+            gy = self._floor_y() - 4.0 - gsz * 0.45
+            if (fx - gx) ** 2 + (fy - gy) ** 2 <= (gsz * 0.58) ** 2:
+                h_line, g_line = guest_banter_lines(self.app_id, self.guest["guest_app_id"])
+                self.guest["bubble_text"] = g_line
+                self.guest["remaining_s"] = max(float(self.guest["remaining_s"]), 18.0)
+                if callable(self.on_guest_clicked):
+                    self.on_guest_clicked(self.guest["guest_app_id"], f"{h_line}\n{self.guest['mascot_name']}: {g_line}")
+                return True
+        return False
 
     def on_pointer_motion(self, x: float, y: float) -> bool:
-        """Move the currently grabbed prop and update gaze tracking."""
+        """Move the currently grabbed prop (or Shift-dragged back decor) and update gaze tracking."""
+        fx, fy = float(x), float(y)
+        self._drag_moved_px = max(
+            self._drag_moved_px,
+            math.hypot(fx - self._press_origin[0], fy - self._press_origin[1]),
+        )
+        if self.dragging_back_id:
+            xf = max(0.06, min(0.94, fx / max(1.0, self.stage_w)))
+            yf = max(0.14, min(0.96, (fy + 22.0) / max(1.0, self.stage_h)))
+            self.back_positions[self.dragging_back_id] = [xf, yf]
+            return True
         pid = self.dragging_prop_id
         if not pid or pid not in self.props:
             return False
         body = self.props[pid]
         half = body["size"] * 0.5
-        nx = max(half * 0.5, min(self.stage_w - half * 0.5, float(x) + self._drag_offset[0]))
-        ny = max(body["size"], min(self._floor_y(), float(y) + self._drag_offset[1] + half))
+        nx = max(half * 0.5, min(self.stage_w - half * 0.5, fx + self._drag_offset[0]))
+        ny = max(body["size"], min(self._floor_y(), fy + self._drag_offset[1] + half))
         body["x"] = nx
         body["y"] = ny
         self._drag_hist.append((self.elapsed_s, nx, ny))
@@ -309,7 +421,10 @@ class InteractiveRoomStage:
         return True
 
     def on_pointer_release(self, x: Optional[float] = None, y: Optional[float] = None) -> bool:
-        """Release the grabbed prop with Souptoys toss velocity."""
+        """Release grabbed prop (tap activates if moved < 6 px, drag tosses with velocity)."""
+        if self.dragging_back_id:
+            self.dragging_back_id = None
+            return True
         pid = self.dragging_prop_id
         if not pid or pid not in self.props:
             self.dragging_prop_id = None
@@ -318,8 +433,9 @@ class InteractiveRoomStage:
             self.on_pointer_motion(x, y)
         body = self.props[pid]
         body["dragging"] = False
+        was_tap = self._drag_moved_px < 6.0
         vx, vy = 0.0, 0.0
-        if len(self._drag_hist) >= 2:
+        if not was_tap and len(self._drag_hist) >= 2:
             t0, x0, y0 = self._drag_hist[0]
             t1, x1, y1 = self._drag_hist[-1]
             dt = max(0.016, t1 - t0)
@@ -328,9 +444,12 @@ class InteractiveRoomStage:
         body["vx"] = vx
         body["vy"] = vy
         body["ang_vel"] = max(-8.0, min(8.0, vx * 0.012))
+        body["bonk_cd_s"] = 0.0
         self.dragging_prop_id = None
         self._drag_hist.clear()
         self.gaze_target_norm = None
+        if was_tap and callable(self.on_prop_activated):
+            self.on_prop_activated(pid)
         return True
 
     def step(self, dt: float) -> None:
@@ -409,6 +528,30 @@ class InteractiveRoomStage:
                         body["vx"] *= max(0.0, 1.0 - 8.5 * dt)
                         body["ang_vel"] *= max(0.0, 1.0 - 10.0 * dt)
                         body["angle"] *= max(0.0, 1.0 - 6.0 * dt)
+
+                # Check high-speed toss collisions (bonk!) with host or guest
+                body["bonk_cd_s"] = max(0.0, float(body.get("bonk_cd_s", 0.0)) - dt)
+                speed = math.hypot(body["vx"], body["vy"])
+                if speed >= 180.0 and body["bonk_cd_s"] <= 0.0:
+                    host_cy = self.anchor_y - self.mascot_h * 0.52
+                    if math.hypot(body["x"] - self.anchor_x, (body["y"] - half) - host_cy) <= self.mascot_w * 0.34:
+                        body["bonk_cd_s"] = 1.2
+                        body["vx"] *= -0.45
+                        body["vy"] = -abs(body["vy"]) * 0.35 - 60.0
+                        if callable(self.on_prop_bonk):
+                            self.on_prop_bonk("host", pid, f"Ow! Careful tossing my {pid.replace('_', ' ')}!")
+                    elif self.guest is not None:
+                        gx = max(38.0, self.anchor_x - self.mascot_w * 0.56)
+                        gsz = min(86.0, self.mascot_h * 0.46)
+                        gy = floor_y - 4.0 - gsz * 0.45
+                        if math.hypot(body["x"] - gx, (body["y"] - half) - gy) <= gsz * 0.52:
+                            body["bonk_cd_s"] = 1.2
+                            body["vx"] *= -0.45
+                            body["vy"] = -abs(body["vy"]) * 0.35 - 60.0
+                            gname = self.guest.get("mascot_name", "Friend")
+                            self.guest["bubble_text"] = "Hey! Watch it!"
+                            if callable(self.on_prop_bonk):
+                                self.on_prop_bonk(self.guest["guest_app_id"], pid, f"{gname}: Hey! Watch it with that {pid.replace('_', ' ')}!")
 
                 # Smoothly slide back near companion when active tool prop isn't being dragged
                 if body.get("active_tool") and abs(body["vx"]) < 12.0 and body["y"] >= floor_y - 1.5:
@@ -506,17 +649,7 @@ class InteractiveRoomStage:
         for idx, fid in enumerate(self.back_decor_ids):
             if fid not in _FURN_MAP or fid not in unlocked:
                 continue
-            x_frac = _BACK_SLOTS_X[idx % len(_BACK_SLOTS_X)]
-            if fid == "cozy_rug":
-                bx, by, bsz = anchor_x, floor_y + 4.0, min(width * 0.72, 220.0)
-            elif fid in ("room_window", "pinboard_mem"):
-                bx = width * x_frac
-                by = height * 0.44
-                bsz = 62.0
-            else:
-                bx = width * x_frac
-                by = floor_y - 18.0
-                bsz = 54.0
+            bx, by, bsz = self._back_item_pos(fid, idx)
             back_furniture.append(
                 {
                     "id": fid,
@@ -579,6 +712,7 @@ class InteractiveRoomStage:
                 "floor_rgb": wp_meta["floor_rgb"],
                 "trim_rgb": wp_meta["trim_rgb"],
                 "accent_rgb": wp_meta["accent_rgb"],
+                "system_load": self.system_load,
                 "circadian": circ,
             },
             "back_furniture": back_furniture,

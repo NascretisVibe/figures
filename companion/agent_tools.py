@@ -255,6 +255,8 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "inspect_svg": "read_only",
         "list_layers": "read_only",
         "render_preview_png": "assisted",
+        "compose_svg": "assisted",
+        "open_in_inkscape": "assisted",
         "export_png": "assisted",
         "toggle_layer_visibility": "user_mode",
         "rename_layer": "user_mode",
@@ -337,6 +339,12 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "inspect_blend": "read_only",
         "install_addon": "assisted",
         "launch_blender": "assisted",
+    },
+    "kdenlive": {
+        "status": "read_only",
+        "recent_projects": "read_only",
+        "inspect_project": "read_only",
+        "launch_kdenlive": "assisted",
     },
 }
 
@@ -1864,6 +1872,15 @@ def execute_agent_tool(
                         "blender", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
                     )
                 return execute_blender_action(act, params=params, allowed_roots=allowed_roots)
+
+            if clean_app == "kdenlive":
+                try:
+                    from bridges.kdenlive.figures_kdenlive_bridge import execute_kdenlive_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "kdenlive", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_kdenlive_action(act, params=params, allowed_roots=allowed_roots)
 
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)
