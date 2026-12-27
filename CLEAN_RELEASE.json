@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-26T23:21:16.107546+00:00",
+  "generated_at": "2026-12-27T00:27:43.052933+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -11,6 +11,7 @@
   "excluded_assets": [
     "antigravity_tan",
     "audacity_custom",
+    "blender_custom",
     "cachyos_custom",
     "carbon_orchestrator",
     "claude_tan",
@@ -26,6 +27,7 @@
     "kiki_custom",
     "konqi_custom",
     "kori_custom",
+    "libtas_custom",
     "nano_banana_helper",
     "neon_agent",
     "neon_orchestrator",

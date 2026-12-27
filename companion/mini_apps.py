@@ -71,6 +71,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "quick_actions": [
             {"id": "kit_tabs", "label": "Tab Check", "kind": "interaction", "payload": {"interaction_id": "kit_tab_check"}},
             {"id": "firefox_launch", "label": "▶ Launch Firefox", "kind": "launch_app", "payload": {"app_id": "firefox"}},
+            {"id": "kit_jd_queue", "label": "JDownloader Queue", "kind": "prompt", "payload": {"text": "Check my local JDownloader 2 status and summarize Download List and LinkGrabber queues briefly."}},
             {"id": "kit_containers", "label": "Container Tip", "kind": "prompt", "payload": {"text": "Share one quick Firefox Multi-Account Containers or keyboard shortcut tip for staying organized."}},
             {"id": "kit_decor", "label": "Decor", "kind": "open_dialog", "payload": {"dialog": "decor"}},
             {"id": "kit_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
@@ -173,6 +174,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "default_engine": "",
         "quick_actions": [
             {"id": "godot_launch", "label": "▶ Launch Godot", "kind": "launch_app", "payload": {"app_id": "godot"}},
+            {"id": "godot_plugin", "label": "Install EditorPlugin", "kind": "prompt", "payload": {"text": "Install the live Figures Godot 4 EditorPlugin into my current project so you can see live scene selection telemetry."}},
             {"id": "godot_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
             {"id": "godot_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "godot_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
@@ -187,6 +189,31 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "lmms_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
             {"id": "lmms_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "lmms_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "libtas": {
+        "title": "TAS-chan · LibTAS Lab",
+        "description": "Frame-exact movie inspection, input slicing, and non-destructive .ltm patching.",
+        "default_engine": "still",
+        "quick_actions": [
+            {"id": "libtas_launch", "label": "▶ Launch LibTAS", "kind": "launch_app", "payload": {"app_id": "libtas"}},
+            {"id": "libtas_inspect", "label": "Inspect .ltm", "kind": "prompt", "payload": {"text": "Check my LibTAS status and inspect any recent .ltm movie archive."}},
+            {"id": "libtas_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "libtas_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "libtas_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "blender": {
+        "title": "Suzanne · Blender Studio",
+        "description": "Read .blend headers without launching Blender, install live addon, and model low-poly props.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "blender_launch", "label": "▶ Launch Blender", "kind": "launch_app", "payload": {"app_id": "blender"}},
+            {"id": "blender_recent", "label": "Recent .blend", "kind": "prompt", "payload": {"text": "Check my recent .blend files and inspect the newest header without launching Blender."}},
+            {"id": "blender_addon", "label": "Install Live Addon", "kind": "prompt", "payload": {"text": "Install the live Figures Blender addon so you can see scene telemetry."}},
+            {"id": "blender_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "blender_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "blender_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
 }

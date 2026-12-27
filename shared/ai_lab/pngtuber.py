@@ -1514,8 +1514,8 @@ def compute_rig_transforms(
     return sorted(solved.values(), key=lambda d: (d["z"], d["id"]))
 
 
-def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
-    """Build a GTK3 DrawingArea rendering the PNGTuber with Cairo bounce/squash-stretch & optional room decor."""
+def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=None):
+    """Build a GTK3 DrawingArea rendering the PNGTuber with Cairo bounce/squash-stretch, decor, & optional Room Stage."""
     import cairo
     import gi
 
@@ -1525,11 +1525,12 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
     from gi.repository import Gdk, GdkPixbuf, Gtk
 
     class _PngTuberCanvas(Gtk.DrawingArea):
-        def __init__(self, initial_pack, sm, stage=None):
+        def __init__(self, initial_pack, sm, stage=None, r_stage=None):
             super().__init__()
             self.sm = sm
             self.pack = initial_pack
             self.decor_stage = stage
+            self.room_stage = r_stage
             self.pixbufs = {}
             self._base_pil_frames = {}
             self._fx_pb_cache = {}
@@ -1550,11 +1551,44 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             self._sprite_engine = create_sprite_engine(getattr(sm, "motion_style", "smooth"))
             self._audio_monitor = None
             self._load_pixbufs(initial_pack)
-            self.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
+            self.add_events(
+                Gdk.EventMask.POINTER_MOTION_MASK
+                | Gdk.EventMask.BUTTON_PRESS_MASK
+                | Gdk.EventMask.BUTTON_RELEASE_MASK
+            )
             self.connect("motion-notify-event", self._on_pointer_motion)
+            self.connect("button-release-event", self._on_pointer_release)
             self.connect("draw", self._on_draw)
 
+        def handle_room_press(self, x, y):
+            if self.room_stage is not None and self.room_stage.enabled:
+                if self.room_stage.on_pointer_press(x, y):
+                    self.queue_draw()
+                    return True
+            return False
+
+        def handle_room_motion(self, x, y):
+            if self.room_stage is not None and self.room_stage.enabled:
+                if self.room_stage.on_pointer_motion(x, y):
+                    if self.room_stage.gaze_target_norm is not None:
+                        self.set_look_target(*self.room_stage.gaze_target_norm)
+                    self.queue_draw()
+                    return True
+            return False
+
+        def handle_room_release(self, x=None, y=None):
+            if self.room_stage is not None and self.room_stage.enabled:
+                if self.room_stage.on_pointer_release(x, y):
+                    self.queue_draw()
+                    return True
+            return False
+
+        def _on_pointer_release(self, _widget, event):
+            return self.handle_room_release(event.x, event.y)
+
         def _on_pointer_motion(self, _widget, event):
+            if self.handle_room_motion(event.x, event.y):
+                return True
             alloc = self.get_allocation()
             if alloc.width > 2 and alloc.height > 2:
                 nx = (event.x - alloc.width * 0.5) / max(1.0, alloc.width * 0.5)
@@ -1700,17 +1734,21 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
 
         def refresh_canvas_size(self):
             dw, dh = self.pack["display_size"]
+            has_room = bool(self.room_stage is not None and self.room_stage.enabled)
             has_decor = bool(self.decor_stage and self.decor_stage.has_active_decor())
             has_stage = self.stage_frame in ("desk", "portal", "line")
-            if has_decor:
+            if has_room:
+                target_w, target_h = max(360, dw + 168), max(296, dh + 96)
+            elif has_decor:
                 target_w, target_h = dw + 116, dh + 42
             elif has_stage:
                 target_w, target_h = dw + 40, dh + 36
             else:
                 target_w, target_h = dw, dh + 28
             self.set_size_request(target_w, target_h)
-            changed = (has_decor or has_stage) != self._last_has_decor
-            self._last_has_decor = has_decor or has_stage
+            cur_mode = (has_room, has_decor or has_stage)
+            changed = cur_mode != self._last_has_decor
+            self._last_has_decor = cur_mode
             return changed
 
         def _get_cached_pixbuf(self, path, size_px):
@@ -2230,6 +2268,250 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                 cr.arc(sz * 0.26, -sz * 0.45, 2.4, 0, math.tau)
                 cr.set_source_rgba(1.0, 0.92, 0.55, 0.95)
                 cr.fill()
+            elif fid == "beanbag_chair":
+                cr.set_source_rgba(0.76, 0.68, 0.94, 0.96)
+                cr.save()
+                cr.translate(0, -sz * 0.24)
+                cr.scale(1.0, 0.68)
+                cr.arc(0, 0, sz * 0.42, 0, math.tau)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.24, 0.48, 0.88)
+                cr.stroke()
+                cr.restore()
+            elif fid == "desk_plant":
+                cr.set_source_rgba(0.80, 0.44, 0.30, 0.96)
+                cr.move_to(-sz * 0.22, 0)
+                cr.line_to(sz * 0.22, 0)
+                cr.line_to(sz * 0.28, -sz * 0.34)
+                cr.line_to(-sz * 0.28, -sz * 0.34)
+                cr.close_path()
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.16, 0.10, 0.9)
+                cr.stroke()
+                for lx, ly, rx_l in ((-sz * 0.12, -sz * 0.44, 0.14), (0, -sz * 0.56, 0.16), (sz * 0.14, -sz * 0.44, 0.14)):
+                    cr.set_source_rgba(0.26, 0.62, 0.48, 0.96)
+                    cr.arc(lx, ly, sz * rx_l, 0, math.tau)
+                    cr.fill()
+            elif fid == "bookshelf_rag":
+                self._draw_rounded_rect(cr, -sz * 0.40, -sz * 0.88, sz * 0.80, sz * 0.88, 3)
+                cr.set_source_rgba(0.54, 0.38, 0.24, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.26, 0.16, 0.10, 0.92)
+                cr.stroke()
+                for shelf_y in (-sz * 0.46, -sz * 0.08):
+                    for bi, col in enumerate(((0.90, 0.36, 0.34), (0.34, 0.66, 0.92), (0.94, 0.78, 0.30), (0.64, 0.50, 0.88))):
+                        bx = -sz * 0.32 + bi * sz * 0.16
+                        cr.set_source_rgba(*col, 0.96)
+                        cr.rectangle(bx, shelf_y - sz * 0.30, sz * 0.13, sz * 0.30)
+                        cr.fill()
+            elif fid == "desk_lamp":
+                cr.set_source_rgba(0.38, 0.34, 0.28, 0.98)
+                cr.rectangle(-sz * 0.20, -sz * 0.08, sz * 0.40, sz * 0.08)
+                cr.fill()
+                cr.set_line_width(2.4)
+                cr.set_source_rgba(0.76, 0.62, 0.36, 0.96)
+                cr.move_to(0, -sz * 0.08)
+                cr.line_to(-sz * 0.16, -sz * 0.46)
+                cr.line_to(sz * 0.06, -sz * 0.72)
+                cr.stroke()
+                cr.move_to(-sz * 0.08, -sz * 0.78)
+                cr.line_to(sz * 0.28, -sz * 0.62)
+                cr.line_to(sz * 0.10, -sz * 0.46)
+                cr.close_path()
+                cr.set_source_rgba(0.98, 0.92, 0.70, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.45, 0.32, 0.16, 0.92)
+                cr.stroke()
+            elif fid == "pinboard_mem":
+                self._draw_rounded_rect(cr, -sz * 0.46, -sz * 0.72, sz * 0.92, sz * 0.68, 4)
+                cr.set_source_rgba(0.74, 0.56, 0.36, 0.96)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.34, 0.22, 0.12, 0.92)
+                cr.stroke()
+                for sx, sy, col in ((-sz * 0.30, -sz * 0.56, (1.0, 0.92, 0.56)), (sz * 0.04, -sz * 0.50, (0.68, 0.92, 1.0)), (-sz * 0.10, -sz * 0.28, (1.0, 0.74, 0.80))):
+                    cr.set_source_rgba(*col, 0.96)
+                    cr.rectangle(sx, sy, sz * 0.24, sz * 0.20)
+                    cr.fill()
+            elif fid == "rank_trophy":
+                cr.set_source_rgba(0.32, 0.20, 0.12, 0.98)
+                cr.rectangle(-sz * 0.22, -sz * 0.14, sz * 0.44, sz * 0.14)
+                cr.fill()
+                cr.set_source_rgba(0.98, 0.80, 0.22, 0.98)
+                cr.move_to(-sz * 0.26, -sz * 0.68)
+                cr.line_to(sz * 0.26, -sz * 0.68)
+                cr.line_to(sz * 0.14, -sz * 0.28)
+                cr.line_to(-sz * 0.14, -sz * 0.28)
+                cr.close_path()
+                cr.fill_preserve()
+                cr.set_source_rgba(0.56, 0.38, 0.08, 0.92)
+                cr.stroke()
+                cr.rectangle(-sz * 0.06, -sz * 0.28, sz * 0.12, sz * 0.14)
+                cr.fill()
+            elif fid == "mini_boombox":
+                self._draw_rounded_rect(cr, -sz * 0.44, -sz * 0.48, sz * 0.88, sz * 0.46, 5)
+                cr.set_source_rgba(0.84, 0.86, 0.90, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.28, 0.30, 0.36, 0.95)
+                cr.stroke()
+                for cx_s in (-sz * 0.24, sz * 0.24):
+                    cr.arc(cx_s, -sz * 0.24, sz * 0.14, 0, math.tau)
+                    cr.set_source_rgba(0.20, 0.22, 0.28, 0.96)
+                    cr.fill()
+            elif fid == "room_window":
+                self._draw_rounded_rect(cr, -sz * 0.42, -sz * 0.84, sz * 0.84, sz * 0.78, 4)
+                cr.set_source_rgba(0.52, 0.78, 0.96, 0.92)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.46, 0.32, 0.20, 0.96)
+                cr.set_line_width(3.0)
+                cr.stroke()
+                cr.move_to(0, -sz * 0.84)
+                cr.line_to(0, -sz * 0.06)
+                cr.move_to(-sz * 0.42, -sz * 0.45)
+                cr.line_to(sz * 0.42, -sz * 0.45)
+                cr.stroke()
+            elif fid == "cozy_rug":
+                cr.save()
+                cr.translate(0, -sz * 0.06)
+                cr.scale(1.0, 0.22)
+                cr.arc(0, 0, sz * 0.48, 0, math.tau)
+                cr.set_source_rgba(0.92, 0.62, 0.56, 0.72)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.98, 0.88, 0.80, 0.85)
+                cr.set_line_width(3.0)
+                cr.stroke()
+                cr.restore()
+            elif fid == "jd_tray":
+                self._draw_rounded_rect(cr, -sz * 0.40, -sz * 0.36, sz * 0.80, sz * 0.36, 4)
+                cr.set_source_rgba(0.24, 0.62, 0.72, 0.96)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.12, 0.28, 0.34, 0.92)
+                cr.stroke()
+                cr.set_source_rgba(0.98, 0.84, 0.48, 0.96)
+                cr.rectangle(-sz * 0.28, -sz * 0.56, sz * 0.56, sz * 0.24)
+                cr.fill()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+                cr.move_to(0, -sz * 0.08)
+                cr.line_to(-sz * 0.14, -sz * 0.24)
+                cr.line_to(sz * 0.14, -sz * 0.24)
+                cr.close_path()
+                cr.fill()
+            elif fid == "tas_stopwatch":
+                cr.arc(0, -sz * 0.34, sz * 0.30, 0, math.tau)
+                cr.set_source_rgba(0.96, 0.76, 0.22, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.22, 0.08, 0.95)
+                cr.stroke()
+                cr.arc(0, -sz * 0.34, sz * 0.22, 0, math.tau)
+                cr.set_source_rgba(0.14, 0.24, 0.38, 0.98)
+                cr.fill()
+                cr.set_source_rgba(0.45, 0.95, 1.0, 0.96)
+                cr.move_to(0, -sz * 0.34)
+                cr.line_to(sz * 0.12, -sz * 0.44)
+                cr.stroke()
+            elif fid == "blender_monkey":
+                cr.set_source_rgba(0.94, 0.54, 0.22, 0.98)
+                cr.arc(-sz * 0.26, -sz * 0.40, sz * 0.14, 0, math.tau)
+                cr.arc(sz * 0.26, -sz * 0.40, sz * 0.14, 0, math.tau)
+                cr.fill()
+                cr.arc(0, -sz * 0.38, sz * 0.26, 0, math.tau)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.34, 0.16, 0.08, 0.9)
+                cr.stroke()
+                cr.set_source_rgba(0.98, 0.88, 0.78, 0.94)
+                cr.arc(-sz * 0.09, -sz * 0.40, sz * 0.06, 0, math.tau)
+                cr.arc(sz * 0.09, -sz * 0.40, sz * 0.06, 0, math.tau)
+                cr.fill()
+            elif fid == "godot_gear":
+                cr.arc(0, -sz * 0.38, sz * 0.28, 0, math.tau)
+                cr.set_source_rgba(0.28, 0.56, 0.88, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.75, 0.92, 1.0, 0.95)
+                cr.stroke()
+                cr.arc(-sz * 0.10, -sz * 0.38, sz * 0.06, 0, math.tau)
+                cr.arc(sz * 0.10, -sz * 0.38, sz * 0.06, 0, math.tau)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+                cr.fill()
+            elif fid == "scratch_blocks":
+                for bi, col in enumerate(((0.98, 0.62, 0.18), (0.30, 0.62, 0.98), (0.62, 0.42, 0.96))):
+                    by = -sz * 0.20 - bi * sz * 0.18
+                    self._draw_rounded_rect(cr, -sz * 0.34, by, sz * 0.68, sz * 0.17, 3)
+                    cr.set_source_rgba(*col, 0.98)
+                    cr.fill_preserve()
+                    cr.set_source_rgba(0.18, 0.18, 0.24, 0.72)
+                    cr.stroke()
+            elif fid == "audio_scope":
+                self._draw_rounded_rect(cr, -sz * 0.38, -sz * 0.60, sz * 0.76, sz * 0.54, 5)
+                cr.set_source_rgba(0.24, 0.26, 0.28, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.70, 0.72, 0.68, 0.95)
+                cr.stroke()
+                cr.set_source_rgba(0.08, 0.22, 0.18, 0.98)
+                cr.rectangle(-sz * 0.30, -sz * 0.52, sz * 0.60, sz * 0.34)
+                cr.fill()
+                cr.set_source_rgba(0.32, 0.94, 0.72, 0.96)
+                cr.move_to(-sz * 0.26, -sz * 0.35)
+                for k in range(1, 13):
+                    t = k / 12.0
+                    cr.line_to(-sz * 0.26 + t * sz * 0.52, -sz * 0.35 + math.sin(t * math.tau * 2.0) * sz * 0.10)
+                cr.stroke()
+            elif fid == "cachy_fan":
+                cr.arc(0, -sz * 0.36, sz * 0.30, 0, math.tau)
+                cr.set_source_rgba(0.14, 0.18, 0.24, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.18, 0.92, 0.86, 0.95)
+                cr.set_line_width(2.2)
+                cr.stroke()
+                for k in range(4):
+                    ang = k * (math.pi / 2.0) + 0.3
+                    cr.move_to(0, -sz * 0.36)
+                    cr.line_to(math.cos(ang) * sz * 0.22, -sz * 0.36 + math.sin(ang) * sz * 0.22)
+                    cr.stroke()
+            elif fid == "vector_nib":
+                cr.set_source_rgba(0.46, 0.24, 0.72, 0.96)
+                cr.rectangle(-sz * 0.20, -sz * 0.24, sz * 0.40, sz * 0.24)
+                cr.fill()
+                cr.set_source_rgba(0.86, 0.88, 0.94, 0.98)
+                cr.move_to(0, -sz * 0.78)
+                cr.line_to(sz * 0.16, -sz * 0.38)
+                cr.line_to(0, -sz * 0.22)
+                cr.line_to(-sz * 0.16, -sz * 0.38)
+                cr.close_path()
+                cr.fill_preserve()
+                cr.set_source_rgba(0.24, 0.26, 0.34, 0.92)
+                cr.stroke()
+            elif fid == "mini_browser":
+                self._draw_rounded_rect(cr, -sz * 0.40, -sz * 0.60, sz * 0.80, sz * 0.56, 5)
+                cr.set_source_rgba(0.98, 0.94, 0.88, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.96, 0.50, 0.22, 0.95)
+                cr.stroke()
+                cr.rectangle(-sz * 0.40, -sz * 0.60, sz * 0.80, sz * 0.14)
+                cr.fill()
+            elif fid == "gamepad_cart":
+                self._draw_rounded_rect(cr, -sz * 0.38, -sz * 0.36, sz * 0.76, sz * 0.32, 10)
+                cr.set_source_rgba(0.76, 0.78, 0.84, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.34, 0.42, 0.92)
+                cr.stroke()
+                cr.set_source_rgba(0.56, 0.42, 0.84, 0.98)
+                cr.arc(sz * 0.18, -sz * 0.20, 3.2, 0, math.tau)
+                cr.arc(sz * 0.26, -sz * 0.24, 3.2, 0, math.tau)
+                cr.fill()
+            elif fid == "cutting_mat":
+                self._draw_rounded_rect(cr, -sz * 0.44, -sz * 0.36, sz * 0.88, sz * 0.34, 3)
+                cr.set_source_rgba(0.42, 0.78, 0.74, 0.96)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.92, 0.98, 0.96, 0.75)
+                cr.stroke()
+            elif fid == "bridge_toolbox":
+                self._draw_rounded_rect(cr, -sz * 0.38, -sz * 0.48, sz * 0.76, sz * 0.46, 4)
+                cr.set_source_rgba(0.86, 0.30, 0.28, 0.98)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.12, 0.12, 0.92)
+                cr.stroke()
+                cr.set_source_rgba(0.82, 0.84, 0.88, 0.95)
+                cr.rectangle(-sz * 0.38, -sz * 0.28, sz * 0.76, sz * 0.06)
+                cr.fill()
             else:  # synth_deck
                 self._draw_rounded_rect(cr, -sz * 0.38, -sz * 0.42, sz * 0.76, sz * 0.40, 4)
                 cr.set_source_rgba(0.18, 0.26, 0.48, 0.98)
@@ -2645,6 +2927,157 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                     cr.fill()
                 cr.restore()
 
+        def _get_wallpaper_pixbuf(self, path, w, h):
+            if not path:
+                return None
+            key = ("wp", str(path), int(w), int(h))
+            if key in self._decor_pb_cache:
+                return self._decor_pb_cache[key]
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), max(16, int(w)), max(16, int(h)), False)
+            except Exception:
+                pb = None
+            if len(self._decor_pb_cache) > 96:
+                self._decor_pb_cache.clear()
+            self._decor_pb_cache[key] = pb
+            return pb
+
+        def _draw_room_backdrop(self, cr, room_plan, alloc):
+            bd = room_plan["backdrop"]
+            wp_id = bd["wallpaper_id"]
+            if wp_id == "none":
+                return
+            w, h = float(alloc.width), float(alloc.height)
+            pad = 4.0
+            rx, ry, rw, rh = pad, pad, max(20.0, w - pad * 2.0), max(20.0, h - pad * 2.0)
+            cr.save()
+            self._draw_rounded_rect(cr, rx, ry, rw, rh, 14.0)
+            cr.clip()
+            wp_pb = self._get_wallpaper_pixbuf(bd.get("wallpaper_path"), rw, rh)
+            if wp_pb is not None:
+                Gdk.cairo_set_source_pixbuf(cr, wp_pb, rx, ry)
+                cr.paint()
+            else:
+                # Procedural Cairo fallback (used when PNG wallpapers are absent, e.g. clean repo)
+                wr, wg, wb = bd["wall_rgb"]
+                fr, fg, fb = bd["floor_rgb"]
+                tr, tg, tb = bd["trim_rgb"]
+                split_y = ry + rh * 0.76
+                cr.set_source_rgba(wr, wg, wb, 0.96)
+                cr.rectangle(rx, ry, rw, split_y - ry)
+                cr.fill()
+                cr.set_source_rgba(tr, tg, tb, 0.98)
+                cr.rectangle(rx, split_y - 6.0, rw, 8.0)
+                cr.fill()
+                cr.set_source_rgba(fr, fg, fb, 0.98)
+                cr.rectangle(rx, split_y + 2.0, rw, rh - (split_y - ry))
+                cr.fill()
+            # Circadian time-of-day glaze
+            ov = (bd.get("circadian") or {}).get("overlay_rgba") or (0.0, 0.0, 0.0, 0.0)
+            if ov[3] > 0.005:
+                cr.set_source_rgba(ov[0], ov[1], ov[2], ov[3])
+                cr.rectangle(rx, ry, rw, rh)
+                cr.fill()
+            # Subtle warm lamp glow at dusk/night
+            lamp_glow = float((bd.get("circadian") or {}).get("lamp_glow", 0.0))
+            if lamp_glow > 0.05:
+                for b_it in room_plan.get("back_furniture") or ():
+                    if b_it.get("id") == "desk_lamp":
+                        lx, ly = b_it["x"], b_it["y"] - b_it["size"] * 0.56
+                        grad = cairo.RadialGradient(lx, ly, 4, lx, ly, 110)
+                        grad.add_color_stop_rgba(0.0, 1.0, 0.88, 0.54, 0.34 * lamp_glow)
+                        grad.add_color_stop_rgba(1.0, 1.0, 0.76, 0.32, 0.0)
+                        cr.set_source(grad)
+                        cr.arc(lx, ly, 110, 0, math.tau)
+                        cr.fill()
+            cr.restore()
+            # Crisp diorama frame stroke
+            cr.save()
+            ar, ag, ab = bd["accent_rgb"]
+            self._draw_rounded_rect(cr, rx, ry, rw, rh, 14.0)
+            cr.set_line_width(2.0)
+            cr.set_source_rgba(ar, ag, ab, 0.55)
+            cr.stroke()
+            cr.restore()
+
+        def _draw_room_guest(self, cr, guest):
+            if not guest:
+                return
+            gx, gy, gsz = guest["x"], guest["y"], guest["size"]
+            pb_g = self._get_cached_pixbuf(guest.get("sprite_path"), gsz)
+            cr.save()
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.22)
+            cr.translate(gx, gy + 2.0)
+            cr.scale(1.0, 0.28)
+            cr.arc(0, 0, gsz * 0.34, 0, math.tau)
+            cr.fill()
+            cr.restore()
+            if pb_g is not None:
+                cr.save()
+                cr.translate(gx - pb_g.get_width() / 2.0, gy - pb_g.get_height())
+                Gdk.cairo_set_source_pixbuf(cr, pb_g, 0, 0)
+                cr.paint_with_alpha(0.95)
+                cr.restore()
+                top_y = gy - pb_g.get_height()
+            else:
+                cr.save()
+                cr.arc(gx, gy - gsz * 0.42, gsz * 0.26, 0, math.tau)
+                cr.set_source_rgba(0.45, 0.78, 0.96, 0.92)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.14, 0.20, 0.32, 0.9)
+                cr.stroke()
+                cr.restore()
+                top_y = gy - gsz * 0.72
+            tag = str(guest.get("mascot_name") or "Friend")[:12]
+            cr.save()
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(9.0)
+            ext = cr.text_extents(tag)
+            bw, bh = ext.width + 10.0, 14.0
+            bx, by = gx - bw / 2.0, max(4.0, top_y - bh - 2.0)
+            self._draw_rounded_rect(cr, bx, by, bw, bh, 6.0)
+            cr.set_source_rgba(0.08, 0.10, 0.16, 0.88)
+            cr.fill_preserve()
+            cr.set_line_width(1.1)
+            cr.set_source_rgba(0.55, 0.86, 1.0, 0.85)
+            cr.stroke()
+            cr.set_source_rgba(0.95, 0.98, 1.0, 0.98)
+            cr.move_to(bx + 5.0 - ext.x_bearing, by + (bh - ext.height) / 2.0 - ext.y_bearing)
+            cr.show_text(tag)
+            cr.restore()
+
+        def _draw_room_fore_prop(self, cr, prop):
+            px, py, sz = prop["x"], prop["y"], prop["size"]
+            ang = float(prop.get("angle", 0.0))
+            glow = float(prop.get("glow_alpha", 0.0))
+            dragging = bool(prop.get("dragging"))
+            snatched = bool(prop.get("snatched"))
+            # Grounded shadow directly below prop
+            cr.save()
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.25 if not dragging else 0.14)
+            cr.translate(px, py)
+            cr.scale(1.0, 0.26)
+            cr.arc(0, 0, sz * 0.42, 0, math.tau)
+            cr.fill()
+            cr.restore()
+            if glow > 0.04 or dragging:
+                cr.save()
+                r, g, b = (1.0, 0.42, 0.36) if snatched else ((0.98, 0.86, 0.32) if dragging else (0.32, 0.88, 1.0))
+                rad = sz * 0.72
+                grad = cairo.RadialGradient(px, py - sz * 0.46, 4, px, py - sz * 0.46, rad)
+                grad.add_color_stop_rgba(0.0, r, g, b, max(0.32, glow * 0.55))
+                grad.add_color_stop_rgba(1.0, r, g, b, 0.0)
+                cr.set_source(grad)
+                cr.arc(px, py - sz * 0.46, rad, 0, math.tau)
+                cr.fill()
+                cr.restore()
+            cr.save()
+            cr.translate(px, py - sz * 0.45)
+            cr.rotate(ang)
+            cr.translate(-px, -(py - sz * 0.45))
+            self._draw_furniture(cr, prop)
+            cr.restore()
+
         def _on_draw(self, _widget, cr):
             alloc = self.get_allocation()
             key = self.sm.current_frame_key()
@@ -2671,6 +3104,17 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
             amp = abs(float(getattr(self.sm, "float_amplitude", 0.0) or 0.0))
             anchor_x = alloc.width / 2.0 + pose["shake_x"]
             anchor_y = alloc.height - 8.0 - amp + pose["bounce_y"] + hover_y
+
+            room_plan = None
+            if self.room_stage is not None and self.room_stage.enabled:
+                room_plan = self.room_stage.compute_room_plan(
+                    alloc.width, alloc.height, anchor_x, anchor_y, pw, ph
+                )
+                self._draw_room_backdrop(cr, room_plan, alloc)
+                for b_furn in room_plan["back_furniture"]:
+                    self._draw_furniture(cr, b_furn)
+                if room_plan.get("guest"):
+                    self._draw_room_guest(cr, room_plan["guest"])
 
             self._draw_stage_back(cr, anchor_x, anchor_y, pw, ph)
 
@@ -2809,7 +3253,11 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None):
                     self._draw_charm(cr, charm)
                 self._draw_mini_agents(cr, decor_plan["mini_agents"])
 
+            if room_plan is not None:
+                for f_prop in room_plan["fore_props"]:
+                    self._draw_room_fore_prop(cr, f_prop)
+
             self._draw_particles(cr, anchor_x, anchor_y)
             return False
 
-    return _PngTuberCanvas(pack, state_machine, stage=decor_stage)
+    return _PngTuberCanvas(pack, state_machine, stage=decor_stage, r_stage=room_stage)

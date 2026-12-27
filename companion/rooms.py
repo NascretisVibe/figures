@@ -107,6 +107,13 @@ DEFAULT_DECOR = {
     "auto_title_use_llm": False,
     "ambient_hallway_banter": False,
     "edge_peek_on_hold": True,
+    "room_mode_enabled": False,
+    "room_wallpaper": "auto",
+    "room_playful_interrupt": False,
+    "room_bond_xp": 0,
+    "room_guest_visits_enabled": True,
+    "room_back_decor": ["desk_plant", "desk_lamp"],
+    "room_fore_props": [],
 }
 
 ROOM_DECOR_OVERRIDES = {
@@ -141,6 +148,13 @@ ROOM_DECOR_OVERRIDES = {
     "firefox": {
         "auto_tone_lean": "lean_casual",
         "allow_agent_tools": True,
+    },
+    "libtas": {
+        "voice_mode": "bytebeat",
+        "room_wallpaper": "pixel_arcade",
+    },
+    "blender": {
+        "room_wallpaper": "cyber_terminal",
     },
 }
 

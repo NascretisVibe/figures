@@ -301,10 +301,11 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manifest_rel": "figures_godot_bridge.py",
         "helper_url": "",
         "auto_installable": True,
-        "summary": "Installs ~/.local/bin/figures-godot-bridge to inspect project.godot, .tscn node trees, signals, and headless GDScript syntax checks.",
+        "summary": "Installs ~/.local/bin/figures-godot-bridge plus live addons/figures_bridge/ EditorPlugin for real-time scene/selection telemetry and safe assisted Godot actions.",
         "manual_steps": [
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install godot).",
-            "Open or create a project in Godot 4, then click 'Sync Now' or 'Start Live Watcher'.",
+            "Ask Godette to run 'install_editor_plugin' (copies addons/figures_bridge/ into your project and enables it in project.godot).",
+            "Open or reload the project in Godot 4, then click 'Sync Now' or 'Start Live Watcher'.",
         ],
     },
     "snap": {
@@ -337,6 +338,34 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install scratch).",
             "Launch Scratch via ~/.local/bin/figures-scratch-launch (adds --remote-debugging-port=9229).",
             "Click 'Sync Now' or 'Start Live Watcher' so Scratch Cat can inspect, build, and push .sb3 projects live.",
+        ],
+    },
+    "libtas": {
+        "target": "libtas",
+        "title": "LibTAS Movie (.ltm) Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "libtas",
+        "manifest_rel": "figures_libtas_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-libtas-bridge to inspect, slice, create, and non-destructively patch LibTAS .ltm movie archives.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install libtas).",
+            "Ask TAS-chan to inspect or slice any .ltm file (patches write *_edited.ltm without overwriting originals).",
+        ],
+    },
+    "blender": {
+        "target": "blender",
+        "title": "Blender (.blend Header + Live Addon) Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "blender",
+        "manifest_rel": "figures_blender_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-blender-bridge and copies figures_blender_addon.py into Blender's addons folder for live scene/polycount telemetry.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install blender).",
+            "Enable 'Figures Bridge (Suzanne)' in Blender Edit -> Preferences -> Add-ons.",
         ],
     },
     "antigravity": {
@@ -484,6 +513,12 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
         fp_txt = "Flatpak ready" if has_fp else "flatpak not found"
         cdp_txt = "CDP :9229 LIVE" if cdp_up else "CDP :9229 offline (use figures-scratch-launch)"
         return f"{fp_txt} · {cdp_txt} · .sb3 compiler/inspector"
+    if gkey == "libtas":
+        lb = shutil.which("libTAS")
+        return f"libTAS ready ({lb}) + .ltm movie tools" if lb else "libTAS binary not on PATH (.ltm inspection works standalone)"
+    if gkey == "blender":
+        bb = shutil.which("blender")
+        return f"Blender ready ({bb}) + .blend reader & live addon" if bb else "blender binary not on PATH (.blend header reader works standalone)"
     return ""
 
 
@@ -496,7 +531,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -600,6 +635,8 @@ def list_all_bridge_setups(
             "godot",
             "snap",
             "scratch",
+            "libtas",
+            "blender",
             "kde_konqi",
             "cachyos",
             "antigravity_tan",
@@ -682,7 +719,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
             script_name = f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -691,6 +728,13 @@ def run_auto_bridge_install(
                 if ff_src.is_file():
                     script_src = ff_src
             _write_cli_wrapper(bin_path, script_src)
+            if gkey == "blender":
+                try:
+                    from bridges.blender.figures_blender_bridge import install_blender_addon
+
+                    install_blender_addon(blender_config_dir=base_home / ".config" / "blender")
+                except Exception:
+                    pass
             return True, f"Installed {gkey} bridge wrapper at {bin_path}."
         if gkey == "antigravity":
             dst = base_home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge"
@@ -716,7 +760,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
@@ -946,6 +990,8 @@ def resolve_app_launch_spec(
         "inkscape": ("inkscape", "org.inkscape.Inkscape"),
         "audacity": ("audacity", "org.audacityteam.Audacity"),
         "firefox": ("firefox", "org.mozilla.firefox"),
+        "libtas": ("libTAS", "com.github.c0r73x.libTAS"),
+        "blender": ("blender", "org.blender.Blender"),
     }
     if clean in native_map:
         bin_name, fp_id = native_map[clean]

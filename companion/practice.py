@@ -170,7 +170,27 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("audacity", "Audacity Audio Lab (6 drills)"),
     ("lmms", "LMMS Music Production (8 drills)"),
     ("snap", "Snap! Visual Programming (6 drills)"),
+    ("libtas", "LibTAS Frame-Exact Basics (6 drills)"),
+    ("blender", "Blender Low-Poly & glTF (6 drills)"),
 )
+
+LIBTAS_TRACK: List[Dict[str, Any]] = [
+    {"id": "tas_1_launch", "tier": 1, "title": "Configure Determinism & Launch", "goal": "Verify a native Linux target launches cleanly under LibTAS with fixed framerate.", "hint": "Keep Wine/Proton off for your first deterministic run."},
+    {"id": "tas_2_advance", "tier": 1, "title": "Record & Frame Advance", "goal": "Record 60 frames using pause + single-frame advance (V) and save a state.", "hint": "Use F1 to save and Shift+F1 (or load key) to revert."},
+    {"id": "tas_3_inspect", "tier": 2, "title": "Inspect Your .ltm Archive", "goal": "Use TAS-chan's inspect_ltm tool to view frame count, rerecords, fps, and active inputs.", "hint": "Ask TAS-chan: 'Inspect my starter .ltm movie.'"},
+    {"id": "tas_4_slice", "tier": 2, "title": "Slice & Read Frame Inputs", "goal": "Slice a 30-frame window around a jump or turn to spot dead frames.", "hint": "Use slice_inputs with start_frame and count."},
+    {"id": "tas_5_patch", "tier": 3, "title": "Non-Destructive Frame Patch", "goal": "Apply a 1-frame shift via patch_ltm into a *_edited.ltm copy and compare timing.", "hint": "Original .ltm stays untouched by default."},
+    {"id": "tas_6_notes", "tier": 3, "title": "Annotate & Sync Notes", "goal": "Log key splits and desync notes inside annotations.txt for reproducible runs.", "hint": "Document exact game binary version and LibTAS flags."},
+]
+
+BLENDER_TRACK: List[Dict[str, Any]] = [
+    {"id": "bl_1_nav", "tier": 1, "title": "Viewport & Object Transforms", "goal": "Orbit, pan, zoom, and practice G/R/S with X/Y/Z axis locking and Ctrl+A apply scale.", "hint": "Numpad 1/3/7 jump cleanly to Front/Right/Top views."},
+    {"id": "bl_2_edit", "tier": 1, "title": "Edit Mode Low-Poly Blocking", "goal": "Press Tab, add a loop cut (Ctrl+R), and extrude (E) a simple prop silhouette.", "hint": "Keep quads clean and under 2,000 tris for desktop companions."},
+    {"id": "bl_3_mod", "tier": 2, "title": "Non-Destructive Mirror Modifier", "goal": "Use a Mirror modifier on X axis with Clipping enabled so both halves stay symmetrical.", "hint": "Only apply modifiers when ready to export."},
+    {"id": "bl_4_mat", "tier": 2, "title": "Principled BSDF Flat/Stylized Material", "goal": "Assign a warm matte color material in Solid/Material Preview without heavy shader graphs.", "hint": "Simple base color + roughness exports super cleanly to glTF."},
+    {"id": "bl_5_glb", "tier": 3, "title": "Export Compact .glb for Figures", "goal": "Export a low-poly prop as .glb (<250 KB) and drop it into assets/decor/furniture/.", "hint": "Test live Cairo 3D spinning directly in Room Decor!"},
+    {"id": "bl_6_addon", "tier": 3, "title": "Connect Live Figures Addon", "goal": "Install figures_blender_addon.py so Suzanne sees live object count, mode, and active mesh.", "hint": "Use Bridge Setup -> Auto-Install Bridge or ask Suzanne."},
+]
 
 CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "pepako_puppet": FIGURES_MAKER_TRACK,
@@ -183,6 +203,8 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "snap": SNAP_TRACK,
     "scratch": SNAP_TRACK,
     "turbowarp": SNAP_TRACK,
+    "libtas": LIBTAS_TRACK,
+    "blender": BLENDER_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)

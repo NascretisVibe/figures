@@ -99,8 +99,11 @@ from .decor import (  # noqa: E402
     CHARM_CATALOG,
     FURNITURE_CATALOG,
     MINI_AGENT_CATALOG,
+    WALLPAPER_CATALOG,
     RoomDecorStage,
+    get_unlocked_room_items,
 )
+from .room_stage import InteractiveRoomStage, pick_visit_candidate  # noqa: E402
 from .forge import BRIDGE_KINDS, forge_companion_pack, install_forged_bridge  # noqa: E402
 from .pack_manager import (  # noqa: E402
     build_pack_server_index,
@@ -488,6 +491,8 @@ def run_companion_app(
     )
     decor_stage = RoomDecorStage(app_id=profile["app_id"])
     decor_stage.sync_from_decor(initial_decor, app_id=profile["app_id"])
+    room_stage = InteractiveRoomStage(app_id=profile["app_id"])
+    room_stage.sync_from_decor(initial_decor, app_id=profile["app_id"])
 
     state = {
         "app_id": profile["app_id"],
@@ -691,7 +696,7 @@ def run_companion_app(
     bubble_box.set_no_show_all(True)
     bubble_box.hide()
 
-    canvas = create_pngtuber_canvas(pack, sm, decor_stage=decor_stage)
+    canvas = create_pngtuber_canvas(pack, sm, decor_stage=decor_stage, room_stage=room_stage)
     _init_fx_p = resolve_engine_params("fx", state["sprite_fx"], state.get("fx_params"))
     canvas.set_sprite_fx(
         state["sprite_fx"],
@@ -2593,6 +2598,22 @@ def run_companion_app(
             bubble_box.hide()
         return True
 
+    def _on_room_keepaway(_prop_id, line):
+        sm.set_mood("alert")
+        if mascot_win.get_visible():
+            _speak_in_bubble(line, mood="alert")
+
+    def _on_room_interrupt(_prop_id, _tool_name, line):
+        cancel_ev = state.get("cancel_event")
+        if cancel_ev is not None:
+            cancel_ev.set()
+        if mascot_win.get_visible():
+            _speak_in_bubble(line, mood="alert")
+        status_lbl.set_text(line[:110])
+
+    room_stage.on_keepaway_complaint = _on_room_keepaway
+    room_stage.on_playful_interrupt = _on_room_interrupt
+
     def _save_voice_decor():
         decor = load_room_decor(state["app_id"])
         decor["voice_mode"] = state["voice_mode"]
@@ -2650,6 +2671,7 @@ def run_companion_app(
         decor["furniture"] = list(decor_stage.pinned_furniture)
         decor["orbiting_helpers"] = list(decor_stage.pinned_agents)
         decor["auto_hook_agents"] = bool(decor_stage.auto_hook_agents)
+        decor.update(room_stage.export_to_decor())
         decor["use_orchestrator"] = bool(use_orch_check.get_active())
         decor["allow_agent_tools"] = bool(agent_tools_check.get_active())
         decor["model_override"] = room_model_entry.get_text().strip()
@@ -2873,6 +2895,7 @@ def run_companion_app(
         _apply_bubble_font(app_id, decor)
         _refresh_style_combo(app_id, desired_style)
         decor_stage.sync_from_decor(decor, app_id=app_id)
+        room_stage.sync_from_decor(decor, app_id=app_id)
         if canvas.refresh_canvas_size():
             state["last_mascot_h"] = None
             mascot_win.resize(1, 1)
@@ -3927,12 +3950,13 @@ def run_companion_app(
                 st_n = ev.get("step", "?")
                 nm = ev.get("name", "tool")
                 ok_s = "ok" if ev.get("ok") else "err"
-                GLib.idle_add(
-                    lambda: (
-                        status_lbl.set_text(f"{prof['mascot_name']} [{st_n}]: {nm} ({ok_s})..."),
-                        False,
-                    )[1]
-                )
+                def _ui_tool_step():
+                    status_lbl.set_text(f"{prof['mascot_name']} [{st_n}]: {nm} ({ok_s})...")
+                    room_stage.notify_tool_start(nm, cur_app)
+                    if room_stage.enabled:
+                        canvas.queue_draw()
+                    return False
+                GLib.idle_add(_ui_tool_step)
 
             try:
                 state["last_activity_ts"] = time.monotonic()
@@ -3975,6 +3999,7 @@ def run_companion_app(
             def _done():
                 state["busy"] = False
                 state["cancel_event"] = None
+                room_stage.notify_tool_end()
                 stop_btn.hide()
                 send_btn.show()
                 if turn_journal:
@@ -6944,6 +6969,16 @@ def run_companion_app(
         m_kami.connect("activate", lambda _i: _open_kami_hub_dialog())
         m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
         m_hub.connect("activate", lambda _i: _open_room_hub_dialog())
+        m_room_mode = Gtk.CheckMenuItem(label="Interactive 2D Room Mode")
+        m_room_mode.set_active(bool(room_stage.enabled))
+        def _on_quick_room_toggle(item):
+            room_stage.enabled = bool(item.get_active())
+            _save_voice_decor()
+            if canvas.refresh_canvas_size():
+                state["last_mascot_h"] = None
+                mascot_win.resize(1, 1)
+            canvas.queue_draw()
+        m_room_mode.connect("toggled", _on_quick_room_toggle)
         m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
         m_decor.connect("activate", lambda _i: _open_decor_dialog())
         _pmode_menu = get_practice_mode(state["app_id"])
@@ -6957,7 +6992,7 @@ def run_companion_app(
         m_room.connect("activate", _on_open_room)
         m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
         m_bridge_q.connect("activate", lambda _i: _open_bridge_setup_dialog(state["app_id"]))
-        ws_items = [m_studio, m_kami, m_hub, m_decor]
+        ws_items = [m_studio, m_kami, m_hub, m_room_mode, m_decor]
         if m_practice is not None:
             ws_items.append(m_practice)
         ws_items.extend([m_bridge_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room])
@@ -7030,6 +7065,9 @@ def run_companion_app(
                 return True
             if event.type == Gdk.EventType._2BUTTON_PRESS:
                 _toggle_chat()
+                return True
+            if canvas.handle_room_press(event.x, event.y):
+                state["roam_pause_until"] = time.monotonic() + 8.0
                 return True
             state["roam_pause_until"] = time.monotonic() + 8.0
             state["roam_synced"] = False
@@ -7818,7 +7856,8 @@ def run_companion_app(
             transient_for=chat_win if chat_win.get_visible() else mascot_win,
             modal=False,
         )
-        dlg.set_default_size(560, 360)
+        dlg.set_default_size(700, 560)
+        dlg.add_button("Invite Friend", 2)
         dlg.add_button("Test Hop / Orbit", 1)
         dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
@@ -7826,27 +7865,79 @@ def run_companion_app(
         area.set_border_width(12)
         area.set_spacing(10)
 
-        cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        # Interactive 2D Room Mode header controls
+        room_frame = Gtk.Frame(label="Interactive 2D Room Mode (Flat 2.5D Diorama)")
+        room_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        room_box.set_border_width(8)
+        r_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        room_en_cb = Gtk.CheckButton(label="Enable Room Mode")
+        room_en_cb.set_active(bool(room_stage.enabled))
+        r_top.pack_start(room_en_cb, False, False, 0)
+        r_top.pack_start(Gtk.Label(label="Wallpaper:"), False, False, 0)
+        wp_combo = Gtk.ComboBoxText()
+        unlocked_now = get_unlocked_room_items(room_stage.bond_xp)
+        for wp_it in WALLPAPER_CATALOG:
+            need = int(wp_it.get("unlock_xp", 0))
+            if need <= room_stage.bond_xp:
+                wp_combo.append(wp_it["id"], wp_it["label"])
+            else:
+                wp_combo.append(wp_it["id"], f"{wp_it['label']} (Bond {need} XP)")
+        wp_combo.set_active_id(room_stage.wallpaper_id if room_stage.wallpaper_id in unlocked_now["wallpapers"] else "auto")
+        r_top.pack_start(wp_combo, True, True, 0)
+        bond_lbl = Gtk.Label(xalign=1.0)
+        bond_info = room_stage.compute_room_plan(320, 260, 160, 240, 160, 160)["bond"]
+        bond_lbl.set_markup(f"<b>Bond Lv.{bond_info['level']}</b> ({bond_info['xp']} XP)")
+        r_top.pack_start(bond_lbl, False, False, 0)
+        room_box.pack_start(r_top, False, False, 0)
+
+        r_opts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        pi_cb = Gtk.CheckButton(label="Playful Interrupt (snatching active tool prop pauses action)")
+        pi_cb.set_active(bool(room_stage.playful_interrupt))
+        r_opts.pack_start(pi_cb, False, False, 0)
+        gv_cb = Gtk.CheckButton(label="Allow guest visits")
+        gv_cb.set_active(bool(room_stage.guest_visits_enabled))
+        r_opts.pack_start(gv_cb, False, False, 0)
+        room_box.pack_start(r_opts, False, False, 0)
+        room_frame.add(room_box)
+        area.pack_start(room_frame, False, False, 0)
+
+        scroll_cols = Gtk.ScrolledWindow()
+        scroll_cols.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll_cols.set_min_content_height(220)
+        cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         charm_checks = {}
         furn_checks = {}
+        back_checks = {}
+        fore_checks = {}
         agent_checks = {}
 
-        def _make_col(title, catalog, active_ids, out_map):
-            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        def _make_col(title, catalog, active_ids, out_map, check_xp=False):
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             lbl = Gtk.Label(xalign=0.0)
             lbl.set_markup(f"<b>{title}</b>")
             vbox.pack_start(lbl, False, False, 2)
             for item in catalog:
-                cb = Gtk.CheckButton(label=item["label"])
+                need = int(item.get("unlock_xp", 0)) if check_xp else 0
+                txt = item["label"] if need <= room_stage.bond_xp else f"{item['label']} ({need} XP)"
+                cb = Gtk.CheckButton(label=txt)
                 cb.set_active(item["id"] in active_ids)
+                if need > room_stage.bond_xp:
+                    cb.set_sensitive(False)
                 out_map[item["id"]] = cb
                 vbox.pack_start(cb, False, False, 0)
             return vbox
 
-        cols.pack_start(_make_col("Orbiting Charms (2.5D)", CHARM_CATALOG, decor_stage.pinned_charms, charm_checks), True, True, 0)
-        cols.pack_start(_make_col("Grounded Furniture", FURNITURE_CATALOG, decor_stage.pinned_furniture, furn_checks), True, True, 0)
-        cols.pack_start(_make_col("Pinned Mini-Agents", MINI_AGENT_CATALOG, decor_stage.pinned_agents, agent_checks), True, True, 0)
-        area.pack_start(cols, True, True, 0)
+        tool_items = [f for f in FURNITURE_CATALOG if f.get("category") == "tool"]
+        cozy_items = [f for f in FURNITURE_CATALOG if f.get("category") == "cozy"]
+        bridge_items = [f for f in FURNITURE_CATALOG if f.get("category") == "bridge"]
+
+        cols.pack_start(_make_col("Charms (2.5D)", CHARM_CATALOG, decor_stage.pinned_charms, charm_checks), True, True, 0)
+        cols.pack_start(_make_col("Room Tool Props", tool_items, room_stage.pinned_fore_prop_ids, fore_checks), True, True, 0)
+        cols.pack_start(_make_col("Cozy Back Decor", cozy_items, room_stage.back_decor_ids, back_checks, check_xp=True), True, True, 0)
+        cols.pack_start(_make_col("Bridge Gadgets", bridge_items, decor_stage.pinned_furniture, furn_checks), True, True, 0)
+        cols.pack_start(_make_col("Mini-Agents", MINI_AGENT_CATALOG, decor_stage.pinned_agents, agent_checks), True, True, 0)
+        scroll_cols.add(cols)
+        area.pack_start(scroll_cols, True, True, 0)
 
         auto_cb = Gtk.CheckButton(label="Auto-spawn bouncy Mini-Agents on live Antigravity hooks")
         auto_cb.set_active(decor_stage.auto_hook_agents)
@@ -7869,7 +7960,7 @@ def run_companion_app(
         area.pack_start(stage_row, False, False, 2)
 
         hint = Gtk.Label(
-            label="Custom PNGs: drop <id>.png into assets/decor/{charms,furniture}/ or rooms/<app>/decor/ to override built-in vector props.",
+            label="Room tip: Enable Room Mode, then grab & toss foreground Tool Props! Custom PNGs in assets/decor/{furniture,wallpapers}/ override defaults.",
             xalign=0.0,
         )
         hint.set_line_wrap(True)
@@ -7880,20 +7971,54 @@ def run_companion_app(
             decor_stage.pinned_furniture = [fid for fid, cb in furn_checks.items() if cb.get_active()]
             decor_stage.pinned_agents = [aid for aid, cb in agent_checks.items() if cb.get_active()]
             decor_stage.auto_hook_agents = auto_cb.get_active()
+            room_stage.enabled = room_en_cb.get_active()
+            sel_wp = wp_combo.get_active_id() or "auto"
+            if sel_wp in unlocked_now["wallpapers"]:
+                room_stage.wallpaper_id = sel_wp
+            room_stage.playful_interrupt = pi_cb.get_active()
+            room_stage.guest_visits_enabled = gv_cb.get_active()
+            room_stage.back_decor_ids = [fid for fid, cb in back_checks.items() if cb.get_active()]
+            room_stage.pinned_fore_prop_ids = [fid for fid, cb in fore_checks.items() if cb.get_active()]
+            for fid in room_stage.pinned_fore_prop_ids:
+                room_stage._ensure_prop_body(fid, temporary=False)
+            for fid in list(room_stage.props.keys()):
+                if fid not in room_stage.pinned_fore_prop_ids and not room_stage.props[fid].get("temporary"):
+                    del room_stage.props[fid]
             _save_voice_decor()
             if canvas.refresh_canvas_size():
                 state["last_mascot_h"] = None
                 mascot_win.resize(1, 1)
             canvas.queue_draw()
 
-        for cb in list(charm_checks.values()) + list(furn_checks.values()) + list(agent_checks.values()) + [auto_cb]:
+        all_cbs = (
+            list(charm_checks.values())
+            + list(furn_checks.values())
+            + list(back_checks.values())
+            + list(fore_checks.values())
+            + list(agent_checks.values())
+            + [auto_cb, room_en_cb, pi_cb, gv_cb]
+        )
+        for cb in all_cbs:
             cb.connect("toggled", _apply_decor_changes)
+        wp_combo.connect("changed", _apply_decor_changes)
         stage_combo.connect("changed", lambda _c: _set_stage_frame(stage_combo.get_active_id() or "none"))
         motion_combo.connect("changed", lambda _c: _set_motion_style(motion_combo.get_active_id() or "smooth"))
 
         def _on_resp(_d, resp_id):
             if resp_id == 1:
                 decor_stage.trigger_demo_hop()
+                if canvas.refresh_canvas_size():
+                    state["last_mascot_h"] = None
+                    mascot_win.resize(1, 1)
+                canvas.queue_draw()
+            elif resp_id == 2:
+                room_stage.enabled = True
+                room_en_cb.set_active(True)
+                cand = pick_visit_candidate(state["app_id"])
+                room_stage.invite_guest(cand, duration_s=50.0)
+                prog = room_stage.award_bond_xp(5, reason="guest_visit")
+                bond_lbl.set_markup(f"<b>Bond Lv.{prog['level']}</b> ({prog['xp_in_level']}/{prog['xp_span']} · {prog['bond_xp']} XP)")
+                _save_voice_decor()
                 if canvas.refresh_canvas_size():
                     state["last_mascot_h"] = None
                     mascot_win.resize(1, 1)
@@ -10126,6 +10251,9 @@ def run_companion_app(
             pass
         canvas.step_engine(dt)
         decor_stage.step(dt)
+        room_stage.step(dt)
+        if room_stage.enabled and room_stage.gaze_target_norm is not None:
+            canvas.set_look_target(*room_stage.gaze_target_norm)
         if canvas.refresh_canvas_size():
             state["last_mascot_h"] = None
             mascot_win.resize(1, 1)

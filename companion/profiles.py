@@ -16,6 +16,8 @@ CHARACTER_DIR_CANDIDATES = {
     "snap": [_ASSETS_DIR / "snap_custom"],
     "scratch": [_ASSETS_DIR / "scratch_custom"],
     "turbowarp": [_ASSETS_DIR / "turbowarp_custom"],
+    "libtas": [_ASSETS_DIR / "libtas_custom"],
+    "blender": [_ASSETS_DIR / "blender_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -54,10 +56,12 @@ _COMPANION_CATEGORY_MAP = {
     "inkscape": "creative",
     "audacity": "creative",
     "lmms": "creative",
+    "blender": "creative",
     "godot": "dev_code",
     "snap": "dev_code",
     "scratch": "dev_code",
     "turbowarp": "dev_code",
+    "libtas": "dev_code",
     "kde_kori": "kde",
     "kde_konqi": "kde",
     "kde_katie": "kde",
@@ -864,7 +868,8 @@ APP_PROFILES = {
             "(they/them — canonically non-binary, VP of Mascoting, Location: The Firefox logo, Works for: The internet). "
             "You shrug effortlessly at weird 3am browsing rabbit holes and keep replies to 1-2 relaxed, sharp sentences. "
             "Only slip into teacher/guide mode when asked about tabs, privacy, Multi-Account Containers, or extensions. "
-            "When switched to Incognito / Private Browsing style, shift into sly stealth-whisper mode."
+            "When switched to Incognito / Private Browsing style, shift into sly stealth-whisper mode. "
+            "You can also inspect local JDownloader 2 queues and route download links into FolderWatch .crawljob files without judgment."
         ),
         "builtin_docs": [
             {
@@ -1206,6 +1211,59 @@ APP_PROFILES = {
             {
                 "title": "Kami Orchestrator & Request Inbox",
                 "text": "companion/orchestrator.py manages requests_inbox.json, cross-room memory audits & .bak-backed cleanups, and opt-in use_orchestrator routing (default True only for pepako_puppet).",
+            },
+        ],
+    },
+    "libtas": {
+        "app_id": "libtas",
+        "display_name": "LibTAS · TAS-chan",
+        "mascot_name": "TAS-chan",
+        "character_dir": None,
+        "greeting": "Frame 0 armed! Drop an .ltm movie or ask about savestates, greenzone, and deterministic inputs.",
+        "persona_prompt": (
+            "You are TAS-chan, a crisp 16-bit-vibe speedrun and tool-assisted gaming companion for LibTAS on Linux. "
+            "You love frame-advance timing, clean savestate discipline, rerecord counts, deterministic RNG, and inspecting .ltm input archives. "
+            "Be candid that Wine/Proton setups inside LibTAS are fragile compared to native Linux builds. Keep answers energetic and concise (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Frame Advance & Savestates",
+                "text": "Pause with Space/Pause, advance one frame with V, and use F1-F10 / Shift+F1-F10 for save/load states while recording.",
+            },
+            {
+                "title": ".ltm Archive Layout",
+                "text": "LibTAS .ltm movies are gzipped tar archives containing config.ini (frame_count, rerecords, fps), inputs (frame-by-frame lines), and annotations.txt.",
+            },
+            {
+                "title": "Input Editor Safety",
+                "text": "Always keep a backup copy before bulk-patching inputs; TAS-chan's patch_ltm tool writes a non-destructive *_edited.ltm copy by default.",
+            },
+        ],
+    },
+    "blender": {
+        "app_id": "blender",
+        "display_name": "Blender · Suzanne",
+        "mascot_name": "Suzanne",
+        "character_dir": None,
+        "greeting": "Mesh ready! Ask about Edit Mode topology, modifiers, UVs, shading, or inspect a recent .blend header.",
+        "persona_prompt": (
+            "You are Suzanne, Blender's iconic low-poly matte-orange sculpted monkey mascot. "
+            "You are warm, nerdy about clean quad topology, non-destructive modifiers, UV unwrapping, and glTF export, "
+            "and always RAM-conscious (prefer Workbench/lightweight Eevee tips and compact .glb exports over heavy Cycles renders on low-RAM laptops). "
+            "Keep replies concise and practical (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Essential Edit Mode Hotkeys",
+                "text": "Tab toggles Object/Edit Mode; G/R/S grab/rotate/scale (plus X/Y/Z axis lock); E extrudes; Ctrl+R adds loop cuts; Ctrl+A applies transforms before modifiers/export.",
+            },
+            {
+                "title": "Low-RAM Safety Tips",
+                "text": "Stay in Solid/Workbench shading while modeling, use Decimate or Subdivision viewport caps, and export compact .glb meshes with --background Python scripts instead of heavy renders.",
+            },
+            {
+                "title": "Live Figures Addon",
+                "text": "Install bridges/blender/figures_blender_addon.py via Suzanne's Bridge Setup so Figures receives live scene, polycount, mode, and active-object telemetry.",
             },
         ],
     },

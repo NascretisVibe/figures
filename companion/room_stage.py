@@ -1,0 +1,587 @@
+"""UI-agnostic Modular Interactive 2D Room Stage (flat 2.5D layered diorama).
+
+Provides 4 visual layers without importing GTK:
+  Layer 0: Backdrop (wallpaper PNG or procedural Cairo palette + circadian window tint)
+  Layer 1: Back furniture (cozy grounded decor: lamp, bookshelf, pinboard, plant, rug, etc.)
+  Layer 2: Optional visiting guest companion (Tomodachi Life-style side-stage visit)
+  Layer 3: Foreground interactive tool props with Souptoys drag/toss physics,
+           live tool bindings, and opt-in Pokémon-Amie keep-away reactions.
+"""
+
+from __future__ import annotations
+
+import datetime
+import math
+from pathlib import Path
+import random
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .decor import (
+    DEFAULT_ASSETS_DIR,
+    DEFAULT_ROOMS_DIR,
+    FURNITURE_CATALOG,
+    WALLPAPER_CATALOG,
+    default_wallpaper_for_app,
+    get_unlocked_room_items,
+    resolve_decor_asset_path,
+    resolve_decor_mesh_path,
+    resolve_prop_for_tool,
+    resolve_wallpaper_path,
+    style_hint_for_app,
+)
+from .profiles import get_companion_siblings, get_profile, resolve_character_style_dir
+
+_FURN_MAP: Dict[str, Dict[str, Any]] = {f["id"]: f for f in FURNITURE_CATALOG}
+_WP_MAP: Dict[str, Dict[str, Any]] = {w["id"]: w for w in WALLPAPER_CATALOG}
+
+_BACK_SLOTS_X: Tuple[float, ...] = (0.14, 0.86, 0.28, 0.72, 0.08, 0.92, 0.38, 0.62)
+_GRAVITY_PX_S2 = 920.0
+_FLOOR_RESTITUTION = 0.48
+_FLOOR_FRICTION = 0.78
+_WALL_RESTITUTION = 0.55
+_MAX_THROW_SPEED = 620.0
+_KEEP_AWAY_INTERRUPT_S = 2.2
+
+_KEEPAWAY_LINES: Dict[str, Tuple[str, ...]] = {
+    "firefox": ("Hey! I was literally reading that tab!", "Give my mini browser back!"),
+    "cachyos": ("Bro stop stealing the fan, temps are climbing.", "Hands off the terminal!"),
+    "godot": ("My scene node! Don't dangle that!", "Hey, careful with the gear!"),
+    "scratch": ("Whoa—my blocks! Put 'em back!", "Hey, that's my script stack!"),
+    "snap": ("Hey! I was building a lambda with those!", "Put the blocks down!"),
+    "libtas": ("NOOO my frame counter! That's a rerecord!", "Hey! Don't drop the stopwatch!"),
+    "blender": ("Careful! Don't mess up my topology!", "Give Suzanne back!"),
+    "pepako_puppet": ("Ooh, careful with the cutting mat!", "Hey, I need those scissors to wire that up!"),
+    "_default": ("Hey! I was using that!", "Give that back, I need it!", "Whoa, careful with my prop!"),
+}
+
+
+def circadian_phase_for_hour(hour: Optional[int] = None) -> Dict[str, Any]:
+    """Return subtle time-of-day sky tint and warm lamp glow intensity."""
+    h = int(datetime.datetime.now().hour if hour is None else hour) % 24
+    if 5 <= h < 8:
+        return {"phase": "dawn", "overlay_rgba": (1.0, 0.78, 0.56, 0.09), "lamp_glow": 0.35, "window_rgb": (0.98, 0.74, 0.62)}
+    if 8 <= h < 17:
+        return {"phase": "day", "overlay_rgba": (1.0, 1.0, 0.96, 0.0), "lamp_glow": 0.0, "window_rgb": (0.58, 0.84, 0.98)}
+    if 17 <= h < 20:
+        return {"phase": "sunset", "overlay_rgba": (0.98, 0.56, 0.36, 0.12), "lamp_glow": 0.55, "window_rgb": (0.96, 0.58, 0.42)}
+    return {"phase": "night", "overlay_rgba": (0.08, 0.12, 0.28, 0.26), "lamp_glow": 0.95, "window_rgb": (0.12, 0.16, 0.36)}
+
+
+def pick_visit_candidate(
+    app_id: str,
+    corridor_partners: Sequence[str] = (),
+    rng: Optional[random.Random] = None,
+) -> str:
+    """Pick a friendly companion to drop into ``app_id``'s room (siblings & corridor partners first)."""
+    clean = (app_id or "gimp").strip().lower()
+    pool: List[str] = []
+    for p in corridor_partners or ():
+        pc = str(p or "").strip().lower()
+        if pc and pc != clean and pc not in pool:
+            pool.append(pc)
+    for sib in get_companion_siblings(clean, limit=6):
+        if sib != clean and sib not in pool:
+            pool.append(sib)
+    if not pool:
+        fallbacks = ["pepako_puppet", "gimp", "krita", "firefox", "cachyos", "godot", "scratch"]
+        pool = [f for f in fallbacks if f != clean]
+    chooser = rng or random
+    return chooser.choice(pool)
+
+
+def _bond_level(xp: int) -> Tuple[int, int, int]:
+    """Return (level, xp_in_level, next_level_xp_span) from cumulative room bond XP."""
+    clean = max(0, int(xp or 0))
+    span = 25
+    lvl = (clean // span) + 1
+    return lvl, clean % span, span
+
+
+class InteractiveRoomStage:
+    """Stateful 2D layered diorama stage with Souptoys drag physics, keep-away, and guest visits."""
+
+    def __init__(
+        self,
+        app_id: str = "gimp",
+        assets_dir: Optional[Path] = None,
+        rooms_dir: Optional[Path] = None,
+        rng: Optional[random.Random] = None,
+        on_keepaway_complaint: Optional[Callable[[str, str], None]] = None,
+        on_playful_interrupt: Optional[Callable[[str, str, str], None]] = None,
+    ):
+        self.app_id = (app_id or "gimp").strip().lower()
+        self.assets_dir = Path(assets_dir) if assets_dir is not None else DEFAULT_ASSETS_DIR
+        self.rooms_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+        self._rng = rng or random.Random()
+        self.on_keepaway_complaint = on_keepaway_complaint
+        self.on_playful_interrupt = on_playful_interrupt
+
+        self.enabled: bool = False
+        self.wallpaper_id: str = "auto"
+        self.playful_interrupt: bool = False
+        self.guest_visits_enabled: bool = True
+        self.bond_xp: int = 0
+        self.back_decor_ids: List[str] = ["desk_plant", "desk_lamp"]
+        self.pinned_fore_prop_ids: List[str] = []
+
+        self.stage_w: float = 340.0
+        self.stage_h: float = 290.0
+        self.anchor_x: float = 170.0
+        self.anchor_y: float = 278.0
+        self.mascot_w: float = 190.0
+        self.mascot_h: float = 200.0
+        self.elapsed_s: float = 0.0
+
+        # Active foreground physics bodies keyed by prop_id
+        self.props: Dict[str, Dict[str, Any]] = {}
+        self.dragging_prop_id: Optional[str] = None
+        self._drag_offset: Tuple[float, float] = (0.0, 0.0)
+        self._drag_hist: List[Tuple[float, float, float]] = []
+        self.gaze_target_norm: Optional[Tuple[float, float]] = None
+
+        # Guest companion visit state
+        self.guest: Optional[Dict[str, Any]] = None
+
+    def sync_from_decor(self, decor: Optional[Dict[str, Any]], app_id: Optional[str] = None) -> None:
+        if app_id is not None:
+            new_app = (app_id or "gimp").strip().lower()
+            if new_app != self.app_id:
+                self.props.clear()
+                self.dragging_prop_id = None
+                self.gaze_target_norm = None
+            self.app_id = new_app
+        d = decor if isinstance(decor, dict) else {}
+        self.enabled = bool(d.get("room_mode_enabled", False))
+        wp = str(d.get("room_wallpaper") or "auto").strip().lower()
+        self.wallpaper_id = wp if wp in _WP_MAP else "auto"
+        self.playful_interrupt = bool(d.get("room_playful_interrupt", False))
+        self.guest_visits_enabled = bool(d.get("room_guest_visits_enabled", True))
+        self.bond_xp = max(0, int(d.get("room_bond_xp", 0) or 0))
+        raw_back = d.get("room_back_decor")
+        if isinstance(raw_back, list):
+            self.back_decor_ids = [fid for fid in raw_back if fid in _FURN_MAP]
+        raw_fore = d.get("room_fore_props")
+        if isinstance(raw_fore, list):
+            self.pinned_fore_prop_ids = [fid for fid in raw_fore if fid in _FURN_MAP]
+        for fid in self.pinned_fore_prop_ids:
+            self._ensure_prop_body(fid, temporary=False)
+        for fid in list(self.props.keys()):
+            if fid not in self.pinned_fore_prop_ids and not self.props[fid].get("temporary"):
+                del self.props[fid]
+
+    def export_to_decor(self) -> Dict[str, Any]:
+        return {
+            "room_mode_enabled": bool(self.enabled),
+            "room_wallpaper": self.wallpaper_id,
+            "room_playful_interrupt": bool(self.playful_interrupt),
+            "room_bond_xp": int(self.bond_xp),
+            "room_guest_visits_enabled": bool(self.guest_visits_enabled),
+            "room_back_decor": list(self.back_decor_ids),
+            "room_fore_props": list(self.pinned_fore_prop_ids),
+        }
+
+    def set_geometry(self, width: float, height: float, anchor_x: float, anchor_y: float, mascot_w: float, mascot_h: float) -> None:
+        self.stage_w = max(120.0, float(width))
+        self.stage_h = max(120.0, float(height))
+        self.anchor_x = float(anchor_x)
+        self.anchor_y = float(anchor_y)
+        self.mascot_w = max(40.0, float(mascot_w))
+        self.mascot_h = max(40.0, float(mascot_h))
+
+    def _floor_y(self) -> float:
+        return max(40.0, self.stage_h - 10.0)
+
+    def _home_pos_for(self, prop_id: str) -> Tuple[float, float]:
+        info = _FURN_MAP.get(prop_id) or {}
+        slot = info.get("slot", "right")
+        offset = self.mascot_w * 0.44
+        base_x = self.anchor_x - offset if slot == "left" else self.anchor_x + offset
+        # Spread multiple props slightly along the floor strip
+        keys = sorted(self.props.keys())
+        idx = keys.index(prop_id) if prop_id in keys else 0
+        jitter = (idx % 3) * 18.0 * (-1.0 if slot == "left" else 1.0)
+        px = max(26.0, min(self.stage_w - 26.0, base_x + jitter))
+        return px, self._floor_y()
+
+    def _ensure_prop_body(self, prop_id: str, temporary: bool = False) -> Dict[str, Any]:
+        if prop_id not in self.props:
+            hx, hy = self._home_pos_for(prop_id)
+            self.props[prop_id] = {
+                "id": prop_id,
+                "x": hx,
+                "y": hy,
+                "vx": 0.0,
+                "vy": 0.0,
+                "angle": 0.0,
+                "ang_vel": 0.0,
+                "size": 48.0,
+                "dragging": False,
+                "temporary": bool(temporary),
+                "temp_expire_s": 0.0,
+                "active_tool": False,
+                "active_tool_name": "",
+                "active_until_s": 0.0,
+                "snatch_s": 0.0,
+                "snatched": False,
+                "complained_this_snatch": False,
+                "interrupted_this_call": False,
+            }
+        elif not temporary:
+            self.props[prop_id]["temporary"] = False
+        return self.props[prop_id]
+
+    def notify_tool_start(self, tool_name: str, app_id: Optional[str] = None, duration_s: float = 20.0) -> str:
+        """Activate and slide the matching interactive tool prop toward the companion."""
+        target_app = (app_id or self.app_id).strip().lower()
+        prop_id = resolve_prop_for_tool(tool_name, app_id=target_app)
+        if prop_id not in _FURN_MAP:
+            prop_id = "bridge_toolbox"
+        body = self._ensure_prop_body(prop_id, temporary=(prop_id not in self.pinned_fore_prop_ids))
+        body["active_tool"] = True
+        body["active_tool_name"] = str(tool_name or "tool")
+        body["active_until_s"] = self.elapsed_s + max(2.0, float(duration_s))
+        body["temp_expire_s"] = max(float(body.get("temp_expire_s", 0.0)), body["active_until_s"] + 12.0)
+        body["interrupted_this_call"] = False
+        if not body["dragging"] and not body["snatched"]:
+            hx, hy = self._home_pos_for(prop_id)
+            body["x"] = hx
+            body["y"] = hy - 8.0
+            body["vy"] = -95.0
+        return prop_id
+
+    def notify_tool_end(self, tool_name: Optional[str] = None) -> None:
+        """Relax active glow shortly after a tool call completes."""
+        clean = str(tool_name or "").strip().lower()
+        for body in self.props.values():
+            if not body.get("active_tool"):
+                continue
+            if not clean or str(body.get("active_tool_name") or "").lower() == clean:
+                body["active_until_s"] = min(float(body.get("active_until_s", 0.0)), self.elapsed_s + 2.5)
+
+    def _pick_keepaway_line(self) -> str:
+        lines = _KEEPAWAY_LINES.get(self.app_id) or _KEEPAWAY_LINES["_default"]
+        return self._rng.choice(lines)
+
+    def on_pointer_press(self, x: float, y: float) -> bool:
+        """Hit-test foreground interactive props; returns True if a prop grabbed the pointer."""
+        if not self.enabled or not self.props:
+            return False
+        best_id: Optional[str] = None
+        best_d2 = 1e18
+        for pid, body in self.props.items():
+            cy = body["y"] - body["size"] * 0.5
+            dx = float(x) - body["x"]
+            dy = float(y) - cy
+            rad = body["size"] * 0.65
+            d2 = dx * dx + dy * dy
+            if d2 <= rad * rad and d2 < best_d2:
+                best_id = pid
+                best_d2 = d2
+        if best_id is None:
+            return False
+        body = self.props[best_id]
+        body["dragging"] = True
+        body["vx"] = 0.0
+        body["vy"] = 0.0
+        body["ang_vel"] = 0.0
+        self.dragging_prop_id = best_id
+        self._drag_offset = (body["x"] - float(x), (body["y"] - body["size"] * 0.5) - float(y))
+        self._drag_hist = [(self.elapsed_s, body["x"], body["y"])]
+        return True
+
+    def on_pointer_motion(self, x: float, y: float) -> bool:
+        """Move the currently grabbed prop and update gaze tracking."""
+        pid = self.dragging_prop_id
+        if not pid or pid not in self.props:
+            return False
+        body = self.props[pid]
+        half = body["size"] * 0.5
+        nx = max(half * 0.5, min(self.stage_w - half * 0.5, float(x) + self._drag_offset[0]))
+        ny = max(body["size"], min(self._floor_y(), float(y) + self._drag_offset[1] + half))
+        body["x"] = nx
+        body["y"] = ny
+        self._drag_hist.append((self.elapsed_s, nx, ny))
+        if len(self._drag_hist) > 6:
+            self._drag_hist = self._drag_hist[-6:]
+        gx = max(-1.0, min(1.0, (nx - self.anchor_x) / max(40.0, self.stage_w * 0.45)))
+        gy = max(-1.0, min(1.0, ((ny - half) - (self.anchor_y - self.mascot_h * 0.55)) / max(40.0, self.stage_h * 0.45)))
+        self.gaze_target_norm = (gx, gy)
+        return True
+
+    def on_pointer_release(self, x: Optional[float] = None, y: Optional[float] = None) -> bool:
+        """Release the grabbed prop with Souptoys toss velocity."""
+        pid = self.dragging_prop_id
+        if not pid or pid not in self.props:
+            self.dragging_prop_id = None
+            return False
+        if x is not None and y is not None:
+            self.on_pointer_motion(x, y)
+        body = self.props[pid]
+        body["dragging"] = False
+        vx, vy = 0.0, 0.0
+        if len(self._drag_hist) >= 2:
+            t0, x0, y0 = self._drag_hist[0]
+            t1, x1, y1 = self._drag_hist[-1]
+            dt = max(0.016, t1 - t0)
+            vx = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (x1 - x0) / dt))
+            vy = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (y1 - y0) / dt))
+        body["vx"] = vx
+        body["vy"] = vy
+        body["ang_vel"] = max(-8.0, min(8.0, vx * 0.012))
+        self.dragging_prop_id = None
+        self._drag_hist.clear()
+        self.gaze_target_norm = None
+        return True
+
+    def step(self, dt: float) -> None:
+        dt = max(0.0, min(0.1, float(dt)))
+        self.elapsed_s += dt
+        floor_y = self._floor_y()
+
+        # Update visiting guest timer & cheerful idle hop
+        if self.guest is not None:
+            self.guest["remaining_s"] = max(0.0, float(self.guest["remaining_s"]) - dt)
+            self.guest["hop_phase"] = float(self.guest.get("hop_phase", 0.0)) + dt * 3.1
+            if self.guest["remaining_s"] <= 0.0:
+                self.guest = None
+
+        to_remove: List[str] = []
+        keepaway_dist = max(68.0, self.mascot_w * 0.62)
+
+        for pid, body in self.props.items():
+            if body.get("active_tool") and self.elapsed_s >= float(body.get("active_until_s", 0.0)):
+                body["active_tool"] = False
+                body["snatch_s"] = 0.0
+                body["snatched"] = False
+                body["complained_this_snatch"] = False
+
+            if body.get("dragging"):
+                dist = abs(body["x"] - self.anchor_x)
+                if body.get("active_tool") and dist >= keepaway_dist:
+                    body["snatched"] = True
+                    body["snatch_s"] = float(body.get("snatch_s", 0.0)) + dt
+                    if not body.get("complained_this_snatch"):
+                        body["complained_this_snatch"] = True
+                        if callable(self.on_keepaway_complaint):
+                            self.on_keepaway_complaint(pid, self._pick_keepaway_line())
+                    if (
+                        self.playful_interrupt
+                        and not body.get("interrupted_this_call")
+                        and float(body["snatch_s"]) >= _KEEP_AWAY_INTERRUPT_S
+                    ):
+                        body["interrupted_this_call"] = True
+                        t_name = str(body.get("active_tool_name") or "tool")
+                        msg = f"Okay okay, pausing {t_name} since you ran off with my {pid.replace('_', ' ')}!"
+                        if callable(self.on_playful_interrupt):
+                            self.on_playful_interrupt(pid, t_name, msg)
+                elif not body.get("active_tool"):
+                    body["snatched"] = False
+            else:
+                body["snatch_s"] = max(0.0, float(body.get("snatch_s", 0.0)) - dt * 1.5)
+                if body["snatch_s"] <= 0.05:
+                    body["snatched"] = False
+                    body["complained_this_snatch"] = False
+
+                # Rigid-body gravity & bounce
+                half = body["size"] * 0.5
+                body["vy"] += _GRAVITY_PX_S2 * dt
+                body["x"] += body["vx"] * dt
+                body["y"] += body["vy"] * dt
+                body["angle"] += body["ang_vel"] * dt
+
+                if body["x"] < half * 0.5:
+                    body["x"] = half * 0.5
+                    body["vx"] = abs(body["vx"]) * _WALL_RESTITUTION
+                    body["ang_vel"] *= 0.65
+                elif body["x"] > self.stage_w - half * 0.5:
+                    body["x"] = self.stage_w - half * 0.5
+                    body["vx"] = -abs(body["vx"]) * _WALL_RESTITUTION
+                    body["ang_vel"] *= 0.65
+
+                if body["y"] >= floor_y:
+                    body["y"] = floor_y
+                    if abs(body["vy"]) > 28.0:
+                        body["vy"] = -abs(body["vy"]) * _FLOOR_RESTITUTION
+                        body["vx"] *= _FLOOR_FRICTION
+                        body["ang_vel"] *= 0.60
+                    else:
+                        body["vy"] = 0.0
+                        body["vx"] *= max(0.0, 1.0 - 8.5 * dt)
+                        body["ang_vel"] *= max(0.0, 1.0 - 10.0 * dt)
+                        body["angle"] *= max(0.0, 1.0 - 6.0 * dt)
+
+                # Smoothly slide back near companion when active tool prop isn't being dragged
+                if body.get("active_tool") and abs(body["vx"]) < 12.0 and body["y"] >= floor_y - 1.5:
+                    hx, _hy = self._home_pos_for(pid)
+                    body["x"] += (hx - body["x"]) * min(1.0, dt * 3.8)
+
+            if (
+                body.get("temporary")
+                and not body.get("dragging")
+                and not body.get("active_tool")
+                and pid not in self.pinned_fore_prop_ids
+                and self.elapsed_s >= float(body.get("temp_expire_s", 0.0))
+            ):
+                to_remove.append(pid)
+
+        for pid in to_remove:
+            self.props.pop(pid, None)
+
+    def award_bond_xp(self, delta: int = 5, reason: str = "") -> Dict[str, Any]:
+        """Increment room bond XP and report any newly unlocked furniture/wallpapers."""
+        prev_xp = int(self.bond_xp)
+        prev_u = get_unlocked_room_items(prev_xp)
+        self.bond_xp = max(0, prev_xp + int(delta or 0))
+        new_u = get_unlocked_room_items(self.bond_xp)
+        new_furn = [f for f in new_u["furniture"] if f not in prev_u["furniture"]]
+        new_wps = [w for w in new_u["wallpapers"] if w not in prev_u["wallpapers"]]
+        lvl, cur_in_lvl, span = _bond_level(self.bond_xp)
+        return {
+            "bond_xp": self.bond_xp,
+            "level": lvl,
+            "xp_in_level": cur_in_lvl,
+            "xp_span": span,
+            "reason": str(reason or ""),
+            "unlocked_furniture": new_furn,
+            "unlocked_wallpapers": new_wps,
+        }
+
+    def invite_guest(
+        self,
+        guest_app_id: str,
+        bubble_text: str = "",
+        duration_s: float = 45.0,
+    ) -> Dict[str, Any]:
+        """Invite another companion into the side-stage guest spot (Tomodachi Life style)."""
+        clean_guest = (guest_app_id or "pepako_puppet").strip().lower()
+        prof = get_profile(clean_guest)
+        sprite_path: Optional[Path] = None
+        try:
+            c_dir = resolve_character_style_dir(clean_guest)
+            if c_dir is not None:
+                cand = Path(c_dir) / "idle.png"
+                if cand.is_file():
+                    sprite_path = cand
+        except Exception:
+            sprite_path = None
+        self.guest = {
+            "guest_app_id": clean_guest,
+            "mascot_name": prof.get("mascot_name", clean_guest),
+            "sprite_path": sprite_path,
+            "bubble_text": str(bubble_text or f"Hey! Visiting from {prof.get('display_name', clean_guest)}!"),
+            "remaining_s": max(5.0, float(duration_s)),
+            "hop_phase": 0.0,
+        }
+        return dict(self.guest)
+
+    def dismiss_guest(self) -> None:
+        self.guest = None
+
+    def compute_room_plan(
+        self,
+        width: float,
+        height: float,
+        anchor_x: float,
+        anchor_y: float,
+        mascot_w: float,
+        mascot_h: float,
+        hour: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Compute all 4 diorama layers cleanly without any GUI dependencies."""
+        self.set_geometry(width, height, anchor_x, anchor_y, mascot_w, mascot_h)
+        resolved_wp = default_wallpaper_for_app(self.app_id) if self.wallpaper_id == "auto" else self.wallpaper_id
+        wp_meta = _WP_MAP.get(resolved_wp) or _WP_MAP["studio_loft"]
+        wp_path = resolve_wallpaper_path(
+            self.wallpaper_id,
+            app_id=self.app_id,
+            assets_dir=self.assets_dir,
+            rooms_dir=self.rooms_dir,
+        )
+        circ = circadian_phase_for_hour(hour=hour)
+        floor_y = self._floor_y()
+        style_hint = style_hint_for_app(self.app_id)
+
+        unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
+        back_furniture: List[Dict[str, Any]] = []
+        for idx, fid in enumerate(self.back_decor_ids):
+            if fid not in _FURN_MAP or fid not in unlocked:
+                continue
+            x_frac = _BACK_SLOTS_X[idx % len(_BACK_SLOTS_X)]
+            if fid == "cozy_rug":
+                bx, by, bsz = anchor_x, floor_y + 4.0, min(width * 0.72, 220.0)
+            elif fid in ("room_window", "pinboard_mem"):
+                bx = width * x_frac
+                by = height * 0.44
+                bsz = 62.0
+            else:
+                bx = width * x_frac
+                by = floor_y - 18.0
+                bsz = 54.0
+            back_furniture.append(
+                {
+                    "id": fid,
+                    "x": bx,
+                    "y": by,
+                    "size": bsz,
+                    "style_hint": style_hint,
+                    "asset_path": resolve_decor_asset_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
+                    "mesh_path": resolve_decor_mesh_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
+                    "spin_angle": self.elapsed_s * 1.1,
+                }
+            )
+
+        guest_plan: Optional[Dict[str, Any]] = None
+        if self.guest is not None:
+            hop = abs(math.sin(float(self.guest.get("hop_phase", 0.0)))) * 6.0
+            guest_plan = {
+                "guest_app_id": self.guest["guest_app_id"],
+                "mascot_name": self.guest["mascot_name"],
+                "sprite_path": self.guest.get("sprite_path"),
+                "x": max(38.0, anchor_x - mascot_w * 0.56),
+                "y": floor_y - 4.0 - hop,
+                "size": min(86.0, mascot_h * 0.46),
+                "bubble_text": self.guest.get("bubble_text", ""),
+                "remaining_s": self.guest["remaining_s"],
+            }
+
+        fore_props: List[Dict[str, Any]] = []
+        for pid, body in self.props.items():
+            glow = 0.0
+            if body.get("active_tool"):
+                glow = 0.65 + 0.30 * math.sin(self.elapsed_s * 5.0)
+            fore_props.append(
+                {
+                    "id": pid,
+                    "x": body["x"],
+                    "y": body["y"],
+                    "size": body["size"],
+                    "angle": body["angle"],
+                    "active_tool": bool(body.get("active_tool")),
+                    "active_tool_name": body.get("active_tool_name", ""),
+                    "dragging": bool(body.get("dragging")),
+                    "snatched": bool(body.get("snatched")),
+                    "glow_alpha": glow,
+                    "style_hint": style_hint,
+                    "asset_path": resolve_decor_asset_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
+                    "mesh_path": resolve_decor_mesh_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
+                    "spin_angle": self.elapsed_s * 1.25,
+                }
+            )
+
+        lvl, cur_in_lvl, span = _bond_level(self.bond_xp)
+        return {
+            "enabled": self.enabled,
+            "bond": {"xp": self.bond_xp, "level": lvl, "xp_in_level": cur_in_lvl, "xp_span": span},
+            "backdrop": {
+                "wallpaper_id": resolved_wp,
+                "wallpaper_path": wp_path,
+                "wall_rgb": wp_meta["wall_rgb"],
+                "floor_rgb": wp_meta["floor_rgb"],
+                "trim_rgb": wp_meta["trim_rgb"],
+                "accent_rgb": wp_meta["accent_rgb"],
+                "circadian": circ,
+            },
+            "back_furniture": back_furniture,
+            "guest": guest_plan,
+            "fore_props": fore_props,
+        }

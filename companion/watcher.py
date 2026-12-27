@@ -24,6 +24,8 @@ APP_PROCESS_PATTERNS = {
     "godot": ("godot", "godot4"),
     "scratch": ("scratch-desktop", "edu.mit.scratch"),
     "turbowarp": ("turbowarp",),
+    "libtas": ("libtas",),
+    "blender": ("blender",),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -37,6 +39,8 @@ APP_LINK_PRIORITY = (
     "godot",
     "scratch",
     "turbowarp",
+    "libtas",
+    "blender",
     "firefox",
     "antigravity_tan",
 )

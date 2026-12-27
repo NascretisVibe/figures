@@ -299,6 +299,7 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "inspect_scene": "read_only",
         "list_scripts": "read_only",
         "check_gdscript": "assisted",
+        "install_editor_plugin": "assisted",
     },
     "snap": {
         "inspect_project": "read_only",
@@ -320,6 +321,22 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
     },
     "kde": {
         "sync_now": "read_only",
+    },
+    "libtas": {
+        "status": "read_only",
+        "list_movies": "read_only",
+        "inspect_ltm": "read_only",
+        "slice_inputs": "read_only",
+        "create_starter_ltm": "assisted",
+        "patch_ltm": "assisted",
+        "launch_libtas": "assisted",
+    },
+    "blender": {
+        "status": "read_only",
+        "recent_blends": "read_only",
+        "inspect_blend": "read_only",
+        "install_addon": "assisted",
+        "launch_blender": "assisted",
     },
 }
 
@@ -864,7 +881,9 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                                 "description": (
                                     "One of: list_profiles, profile_info, bookmarks_search, history_search, "
                                     "extensions_list, fetch_page, strip_assets, probe_media, download_media, "
-                                    "jdownloader, create_theme, capture_screenshot, extract_page_assets, "
+                                    "jdownloader, jdownloader_status, jdownloader_inspect_queues, "
+                                    "jdownloader_queue_links, jdownloader_list_crawljobs, jdownloader_launch, "
+                                    "create_theme, capture_screenshot, extract_page_assets, "
                                     "browser_ui_action, queue_browser_action."
                                 ),
                             },
@@ -874,7 +893,12 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                             },
                             "query": {"type": "STRING", "description": "Search query for bookmarks_search or history_search."},
                             "url": {"type": "STRING", "description": "Target HTTP/HTTPS URL for fetch_page/strip_assets/probe_media/download_media."},
-                            "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "URLs for jdownloader create_crawljob."},
+                            "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "URLs for jdownloader create_crawljob / jdownloader_queue_links."},
+                            "package_name": {"type": "STRING", "description": "Optional JDownloader package name."},
+                            "download_folder": {"type": "STRING", "description": "Optional JDownloader destination folder (defaults to Storage Room/jdownloader)."},
+                            "auto_start": {"type": "BOOLEAN", "description": "Auto-start JDownloader crawljob (default false)."},
+                            "auto_confirm": {"type": "BOOLEAN", "description": "Auto-confirm LinkGrabber entries into Downloads (default false)."},
+                            "extract_after": {"type": "BOOLEAN", "description": "Extract archives after download (default false)."},
                             "include_types": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Asset kinds for strip_assets: image, icon, media, download."},
                             "max_files": {"type": "INTEGER", "description": "Max assets to download on strip_assets (default 25)."},
                             "jdownloader_action": {"type": "STRING", "description": "status, create_crawljob, or setup_guide."},
@@ -1786,7 +1810,7 @@ def execute_agent_tool(
                     act,
                     params=params,
                     project_dir=params.get("project_dir") or None,
-                    allowed_roots=allowed_roots if act == "check_gdscript" else None,
+                    allowed_roots=allowed_roots if act in ("check_gdscript", "install_editor_plugin") else None,
                 )
 
             if clean_app == "snap":
@@ -1821,6 +1845,25 @@ def execute_agent_tool(
                     allowed_roots=gate_roots,
                     cdp_port=int(params.get("cdp_port") or 9229),
                 )
+
+            if clean_app == "libtas":
+                try:
+                    from bridges.libtas.figures_libtas_bridge import execute_libtas_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "libtas", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                gate_roots = allowed_roots if act in ("create_starter_ltm", "patch_ltm") else None
+                return execute_libtas_action(act, params=params, allowed_roots=gate_roots)
+
+            if clean_app == "blender":
+                try:
+                    from bridges.blender.figures_blender_bridge import execute_blender_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "blender", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_blender_action(act, params=params, allowed_roots=allowed_roots)
 
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)
@@ -1903,7 +1946,53 @@ def execute_agent_tool(
                     max_height=int(a.get("max_height") or 1080),
                     config=cfg_now,
                 )
+            if act in (
+                "jdownloader_status",
+                "jdownloader_inspect_queues",
+                "jdownloader_queue_links",
+                "jdownloader_list_crawljobs",
+                "jdownloader_launch",
+            ):
+                req_lvl = "assisted" if act in ("jdownloader_queue_links", "jdownloader_launch") else "read_only"
+                ok_lvl, lvl_err = check_bridge_action_allowed("firefox", req_lvl, rooms_dir=rooms_dir)
+                if not ok_lvl:
+                    return {"ok": False, "error": lvl_err}
+                try:
+                    from bridges.jdownloader.figures_jdownloader_bridge import execute_jdownloader_action
+                except ImportError:
+                    return {"ok": False, "error": "JDownloader bridge module is not installed in this build."}
+                jd_params = {
+                    "urls": list(a.get("urls") or ()),
+                    "package_name": str(a.get("package_name") or ""),
+                    "download_folder": str(a.get("download_folder") or ""),
+                    "auto_start": bool(a.get("auto_start", False)),
+                    "auto_confirm": bool(a.get("auto_confirm", False)),
+                    "extract_after": bool(a.get("extract_after", False)),
+                    "max_packages": int(a.get("limit") or 25),
+                }
+                return execute_jdownloader_action(act, params=jd_params, allowed_roots=allowed_roots if act == "jdownloader_queue_links" else None)
             if act == "jdownloader":
+                try:
+                    from bridges.jdownloader.figures_jdownloader_bridge import execute_jdownloader_action
+
+                    jd_sub = str(a.get("jdownloader_action") or "status").strip().lower()
+                    if jd_sub in ("status", "inspect_queues", "list_crawljobs", "launch"):
+                        return execute_jdownloader_action(jd_sub, params={"max_packages": int(a.get("limit") or 25)})
+                    if jd_sub in ("create_crawljob", "queue_links"):
+                        return execute_jdownloader_action(
+                            "queue_links",
+                            params={
+                                "urls": list(a.get("urls") or ()),
+                                "package_name": str(a.get("package_name") or ""),
+                                "download_folder": str(a.get("download_folder") or ""),
+                                "auto_start": bool(a.get("auto_start", False)),
+                                "auto_confirm": bool(a.get("auto_confirm", False)),
+                                "extract_after": bool(a.get("extract_after", False)),
+                            },
+                            allowed_roots=allowed_roots,
+                        )
+                except ImportError:
+                    pass
                 return ff.jdownloader_helper(
                     action=str(a.get("jdownloader_action") or "status"),
                     urls=list(a.get("urls") or ()),

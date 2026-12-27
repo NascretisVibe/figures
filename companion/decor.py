@@ -20,14 +20,172 @@ CHARM_CATALOG: List[Dict[str, Any]] = [
 ]
 
 FURNITURE_CATALOG: List[Dict[str, Any]] = [
-    {"id": "easel", "label": "Mini Painting Easel", "slot": "left"},
-    {"id": "coffee_mug", "label": "Steaming Studio Mug", "slot": "right"},
-    {"id": "crt_monitor", "label": "Mini Cyber Terminal", "slot": "left"},
-    {"id": "palette_tray", "label": "Paint Palette & Brushes", "slot": "right"},
-    {"id": "photo_camera", "label": "Photo Camera (Cutout/Studio)", "slot": "right"},
-    {"id": "synth_deck", "label": "Mini Cassette / Synth Deck", "slot": "left"},
-    {"id": "godette_plush", "label": "Godette 3D Plushie (Spinning)", "slot": "right"},
+    # Functional Tool Props (Sheet 1)
+    {"id": "mini_browser", "label": "Kit's Mini Browser", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("firefox_kit_tool", "browser", "web")},
+    {"id": "easel", "label": "Mini Painting Easel", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("gimp", "krita", "canvas", "draw")},
+    {"id": "coffee_mug", "label": "Steaming Studio Mug", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("idle", "break")},
+    {"id": "synth_deck", "label": "Mini Cassette / Synth Deck", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("audacity", "lmms", "audio", "music", "voice")},
+    {"id": "crt_monitor", "label": "Mini Cyber Terminal", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("run_shell", "run_command", "cachyos", "terminal", "shell", "read_file", "search_code")},
+    {"id": "palette_tray", "label": "Paint Palette & Brushes", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("palette", "brush", "color", "theme")},
+    {"id": "gamepad_cart", "label": "Gamepad & Dev Cart", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("gamepad", "play", "test_game", "run_main_scene")},
+    {"id": "cutting_mat", "label": "Kami's Cutting Mat", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("companion_studio", "edit_file", "write_file", "forge", "studio")},
+    {"id": "bridge_toolbox", "label": "Bridge Toolbox", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("app_bridge_action", "bridge", "install")},
+    # Cozy XP-Unlock Room Decor (Sheet 2)
+    {"id": "beanbag_chair", "label": "Pastel Beanbag Cushion", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 20, "tool_bindings": ()},
+    {"id": "desk_plant", "label": "Potted Succulent Plant", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
+    {"id": "bookshelf_rag", "label": "Mini Bookshelf (RAG)", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 35, "tool_bindings": ("search_threads", "rag", "memory")},
+    {"id": "desk_lamp", "label": "Studio Desk Lamp", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
+    {"id": "pinboard_mem", "label": "Memory Pinboard", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 15, "tool_bindings": ("manage_threads", "write_offline_phrases")},
+    {"id": "rank_trophy", "label": "Practice Rank Trophy", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 50, "tool_bindings": ("propose_next_tier_drills", "practice")},
+    {"id": "mini_boombox", "label": "Retro Mini Boombox", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 30, "tool_bindings": ()},
+    {"id": "room_window", "label": "Starry Bedroom Window", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 10, "tool_bindings": ()},
+    {"id": "cozy_rug", "label": "Woven Floor Rug", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
+    # Bridge Gadgets & Companion Props (Sheet 3 + 3D Plushie)
+    {"id": "jd_tray", "label": "JDownloader Inbox Tray", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("jdownloader", "crawljob", "download")},
+    {"id": "tas_stopwatch", "label": "TAS Frame Stopwatch", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("libtas", "ltm", "tas")},
+    {"id": "blender_monkey", "label": "Suzanne Sculpt Bust", "slot": "left", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("blender", "blend")},
+    {"id": "godot_gear", "label": "Godot Engine Gear Node", "slot": "left", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("godot", "tscn", "gdscript")},
+    {"id": "scratch_blocks", "label": "Scratch/Snap! Blocks", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("scratch", "snap", "turbowarp", "sb3")},
+    {"id": "audio_scope", "label": "CRT Oscilloscope Monitor", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("oscilloscope", "waveform")},
+    {"id": "cachy_fan", "label": "CachyOS Cooling Fan", "slot": "left", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("cachyos_system_map", "system", "temp")},
+    {"id": "vector_nib", "label": "Vector Pen Nib Stand", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("inkscape", "svg", "vector")},
+    {"id": "photo_camera", "label": "Photo Camera (Cutout/Studio)", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("screenshot", "peek", "photo")},
+    {"id": "godette_plush", "label": "Godette 3D Plushie (Spinning)", "slot": "right", "layer": "back", "category": "bridge", "unlock_xp": 0, "tool_bindings": ()},
 ]
+
+WALLPAPER_CATALOG: List[Dict[str, Any]] = [
+    {"id": "auto", "label": "Auto (Match Companion)", "unlock_xp": 0, "wall_rgb": (0.20, 0.22, 0.28), "floor_rgb": (0.14, 0.14, 0.18), "trim_rgb": (0.40, 0.44, 0.54), "accent_rgb": (0.45, 0.85, 1.0)},
+    {"id": "none", "label": "Minimal Transparent Stage", "unlock_xp": 0, "wall_rgb": (0.0, 0.0, 0.0), "floor_rgb": (0.0, 0.0, 0.0), "trim_rgb": (0.0, 0.0, 0.0), "accent_rgb": (0.0, 0.0, 0.0)},
+    {"id": "studio_loft", "label": "Sunlit Studio Loft", "unlock_xp": 0, "wall_rgb": (0.95, 0.90, 0.82), "floor_rgb": (0.64, 0.46, 0.30), "trim_rgb": (0.82, 0.72, 0.58), "accent_rgb": (1.0, 0.78, 0.42)},
+    {"id": "cyber_terminal", "label": "Cyber Terminal Den", "unlock_xp": 0, "wall_rgb": (0.12, 0.16, 0.24), "floor_rgb": (0.08, 0.10, 0.16), "trim_rgb": (0.22, 0.30, 0.42), "accent_rgb": (0.24, 0.88, 1.0)},
+    {"id": "cozy_cafe", "label": "Study Cafe Corner", "unlock_xp": 20, "wall_rgb": (0.93, 0.88, 0.80), "floor_rgb": (0.58, 0.42, 0.28), "trim_rgb": (0.76, 0.62, 0.46), "accent_rgb": (0.98, 0.62, 0.36)},
+    {"id": "pixel_arcade", "label": "Retro 16-Bit Arcade", "unlock_xp": 35, "wall_rgb": (0.20, 0.17, 0.32), "floor_rgb": (0.14, 0.12, 0.24), "trim_rgb": (0.36, 0.30, 0.54), "accent_rgb": (1.0, 0.48, 0.78)},
+]
+
+_WALLPAPER_MAP = {w["id"]: w for w in WALLPAPER_CATALOG}
+
+
+def default_wallpaper_for_app(app_id: Optional[str]) -> str:
+    """Return the themed wallpaper id matching a companion's aesthetic."""
+    key = (app_id or "gimp").strip().lower()
+    if key in ("gimp", "krita", "inkscape"):
+        return "studio_loft"
+    if key in ("cachyos", "blender", "antigravity_tan", "kde_konqi", "kde_kori", "kde_katie") or key.startswith("antigravity_"):
+        return "cyber_terminal"
+    if key in ("firefox", "pepako_puppet", "audacity", "lmms"):
+        return "cozy_cafe"
+    if key in ("libtas", "godot", "scratch", "snap", "turbowarp"):
+        return "pixel_arcade"
+    return "studio_loft"
+
+
+def resolve_wallpaper_path(
+    wallpaper_id: str,
+    app_id: Optional[str] = None,
+    assets_dir: Optional[Path] = None,
+    rooms_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    """Locate optional wallpaper PNG for Room Mode (falls back to procedural Cairo backdrop when None)."""
+    clean_wp = (wallpaper_id or "auto").strip().lower()
+    if clean_wp == "none":
+        return None
+    if clean_wp == "auto":
+        clean_wp = default_wallpaper_for_app(app_id)
+    a_dir = Path(assets_dir) if assets_dir is not None else DEFAULT_ASSETS_DIR
+    r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    clean_app = (app_id or "").strip().lower()
+    candidates: List[Path] = []
+    if clean_app:
+        candidates.append(r_dir / clean_app / "decor" / "wallpapers" / f"{clean_wp}.png")
+    candidates.append(a_dir / "decor" / "wallpapers" / f"{clean_wp}.png")
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
+    """Map an active tool name (and companion app_id) to the matching interactive furniture prop id."""
+    low_t = (tool_name or "").strip().lower()
+    low_a = (app_id or "").strip().lower()
+    if "jdownloader" in low_t or "crawljob" in low_t or "download" in low_t:
+        return "jd_tray"
+    if "firefox" in low_t or "browser" in low_t:
+        return "mini_browser"
+    if "libtas" in low_t or "ltm" in low_t or ("tas" in low_t and low_a == "libtas"):
+        return "tas_stopwatch"
+    if "blender" in low_t or ".blend" in low_t:
+        return "blender_monkey"
+    if "godot" in low_t or "tscn" in low_t or "gdscript" in low_t:
+        return "godot_gear"
+    if "scratch" in low_t or "snap" in low_t or "turbowarp" in low_t or "sb3" in low_t:
+        return "scratch_blocks"
+    if "cachyos" in low_t or "system_map" in low_t:
+        return "cachy_fan"
+    if "inkscape" in low_t or "svg" in low_t:
+        return "vector_nib"
+    if "oscilloscope" in low_t or "waveform" in low_t:
+        return "audio_scope"
+    if "audacity" in low_t or "lmms" in low_t or "audio" in low_t or "music" in low_t:
+        return "synth_deck"
+    if "companion_studio" in low_t or "edit_file" in low_t or "write_file" in low_t or "studio" in low_t:
+        return "cutting_mat"
+    if "run_shell" in low_t or "run_command" in low_t or "read_file" in low_t or "search_code" in low_t:
+        return "crt_monitor"
+    if "search_threads" in low_t or "rag" in low_t:
+        return "bookshelf_rag"
+    if "manage_threads" in low_t or "offline_phrases" in low_t:
+        return "pinboard_mem"
+    if "propose_next_tier_drills" in low_t or "practice" in low_t:
+        return "rank_trophy"
+    if "agy_theme" in low_t or "theme" in low_t or "palette" in low_t:
+        return "palette_tray"
+    if "gimp" in low_t or "krita" in low_t or "canvas" in low_t:
+        return "easel"
+    if "screenshot" in low_t or "peek" in low_t or "camera" in low_t:
+        return "photo_camera"
+    if "bridge" in low_t:
+        return {
+            "firefox": "mini_browser",
+            "godot": "godot_gear",
+            "scratch": "scratch_blocks",
+            "snap": "scratch_blocks",
+            "turbowarp": "scratch_blocks",
+            "libtas": "tas_stopwatch",
+            "blender": "blender_monkey",
+            "cachyos": "cachy_fan",
+            "inkscape": "vector_nib",
+            "audacity": "audio_scope",
+            "lmms": "synth_deck",
+            "gimp": "easel",
+            "krita": "palette_tray",
+            "pepako_puppet": "cutting_mat",
+        }.get(low_a, "bridge_toolbox")
+    # Companion-specific fallback for generic tools
+    return {
+        "firefox": "mini_browser",
+        "godot": "godot_gear",
+        "scratch": "scratch_blocks",
+        "snap": "scratch_blocks",
+        "turbowarp": "scratch_blocks",
+        "libtas": "tas_stopwatch",
+        "blender": "blender_monkey",
+        "cachyos": "cachy_fan",
+        "inkscape": "vector_nib",
+        "audacity": "synth_deck",
+        "lmms": "synth_deck",
+        "gimp": "easel",
+        "krita": "easel",
+        "pepako_puppet": "cutting_mat",
+    }.get(low_a, "bridge_toolbox")
+
+
+def get_unlocked_room_items(bond_xp: int) -> Dict[str, List[str]]:
+    """Return lists of unlocked furniture and wallpaper ids at ``bond_xp``."""
+    xp = max(0, int(bond_xp or 0))
+    furniture = [f["id"] for f in FURNITURE_CATALOG if int(f.get("unlock_xp", 0)) <= xp]
+    wallpapers = [w["id"] for w in WALLPAPER_CATALOG if int(w.get("unlock_xp", 0)) <= xp]
+    return {"furniture": furniture, "wallpapers": wallpapers}
 
 
 def style_hint_for_app(app_id: Optional[str]) -> str:
@@ -41,7 +199,7 @@ def style_hint_for_app(app_id: Optional[str]) -> str:
         return "vector"
     if key in ("audacity", "lmms"):
         return "retro_audio"
-    if key in ("firefox", "snap", "scratch", "turbowarp"):
+    if key in ("firefox", "snap", "scratch", "turbowarp", "libtas"):
         return "vector"
     return "cyber_neon"
 

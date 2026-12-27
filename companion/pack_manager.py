@@ -63,6 +63,8 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_agy_tools.py",
         "tests/test_firefox_tools.py",
         "tests/test_bridges_and_polish.py",
+        "tests/test_jdownloader_and_godot_plugin.py",
+        "tests/test_libtas_and_blender_bridges.py",
         "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
@@ -81,9 +83,17 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "snap": ("bridges/snap",),
     "scratch": ("bridges/scratch",),
     "turbowarp": ("bridges/scratch",),
+    "libtas": ("bridges/libtas",),
+    "blender": (
+        "bridges/blender",
+        "assets/decor/furniture/blender_monkey.png",
+        "assets/decor/furniture/blender_monkey.glb",
+        "assets/decor/furniture/suzanne_bust.glb",
+    ),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",
+        "bridges/jdownloader",
         "companion/firefox_tools.py",
         "scripts/package_firefox_webext.py",
     ),
@@ -562,6 +572,35 @@ def export_private_pack_server(
                 packs_dir=packs_dir,
             )
             created_zips.append(zpath)
+
+    # Bundle shared Room Mode furniture props & wallpapers if present
+    decor_root = _REPO_ROOT / "assets" / "decor"
+    furn_dir = decor_root / "furniture"
+    wp_dir = decor_root / "wallpapers"
+    decor_files: List[tuple[Path, str]] = []
+    for sub_dir, sub_name in ((furn_dir, "furniture"), (wp_dir, "wallpapers")):
+        if sub_dir.is_dir():
+            for fp in sorted(sub_dir.iterdir()):
+                if fp.is_file() and not fp.name.startswith(".") and fp.suffix.lower() in (".png", ".glb", ".obj", ".svg"):
+                    decor_files.append((fp, f"assets/decor/{sub_name}/{fp.name}"))
+    if app_ids is None and decor_files:
+        decor_zip = dest / "room_decor_bundle.companionpack.zip"
+        d_manifest = {
+            "schema_version": 1,
+            "pack_id": "room_decor_bundle",
+            "name": "Bundle: Room Decor & Wallpapers",
+            "description": f"Shared furniture props and wallpapers for Interactive 2D Room Mode ({len(decor_files)} files).",
+            "author": author,
+            "version": version,
+            "kind": "decor_bundle",
+            "companions": [],
+            "file_count": len(decor_files),
+        }
+        with zipfile.ZipFile(decor_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("pack_manifest.json", json.dumps(d_manifest, indent=2) + "\n")
+            for src_f, arc_name in decor_files:
+                zf.write(src_f, arc_name)
+        created_zips.append(decor_zip)
 
     clean_base = str(base_url or "").strip().rstrip("/")
     index_path = dest / "index.json"
