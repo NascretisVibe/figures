@@ -77,7 +77,7 @@ class TestWave1To3Core(unittest.TestCase):
         dr.ellipse([10, 10, 20, 20], fill=(40, 190, 230, 255))
         base_arr = np.array(img)
 
-        for fx_id in ("bayer_dither", "halftone_dots", "crt_phosphor"):
+        for fx_id in ("bayer_dither", "halftone_dots", "crt_phosphor", "pen_sketch", "posterize_dither", "datamosh_glitch"):
             self.assertIn(fx_id, SPRITE_FX_CATALOG)
             sc = get_engine_settings_schema("fx", fx_id)
             self.assertEqual(sc["engine_id"], fx_id)
@@ -260,6 +260,8 @@ class TestWave1To3Core(unittest.TestCase):
         ):
             prof = get_profile(aid)
             self.assertEqual(prof["app_id"], aid)
+            if aid == "github_copilot":
+                self.assertEqual(prof["mascot_name"], "Pearl Mona")
             self.assertEqual(get_companion_category(aid)[0], expected_cat)
             self.assertEqual(default_wallpaper_for_app(aid), expected_wp)
             self.assertEqual(resolve_prop_for_tool(aid, app_id=aid), expected_prop)

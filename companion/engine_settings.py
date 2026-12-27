@@ -394,6 +394,9 @@ def _register_builtins() -> None:
         ("bayer_dither", "Ordered Bayer Dither (DMG / 1-Bit)"),
         ("halftone_dots", "Comic Halftone Dots"),
         ("crt_phosphor", "CRT Aperture Grille + Bloom"),
+        ("pen_sketch", "Loose Pen & Ink Sketch"),
+        ("posterize_dither", "Posterize + Pixel Dither"),
+        ("datamosh_glitch", "Datamosh / Frame-Gen Smear"),
     ):
         register_engine_settings(
             "fx",

@@ -21,6 +21,9 @@ SPRITE_FX_CATALOG = {
     "bayer_dither": "Ordered Bayer Dither (DMG / 1-Bit)",
     "halftone_dots": "Comic Halftone Dots",
     "crt_phosphor": "CRT Aperture Grille + Bloom",
+    "pen_sketch": "Loose Pen & Ink Sketch",
+    "posterize_dither": "Posterize + Pixel Dither",
+    "datamosh_glitch": "Datamosh / Frame-Gen Smear",
 }
 
 STAGE_FRAMES = {
@@ -286,6 +289,82 @@ def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0, intensity=1.0):
         pulse = 0.95 + 0.05 * math.sin(ph * math.tau)
         out_rgb = np.clip((rgb * grille * scan + bloom * 0.42) * pulse, 0.0, 1.0)
         rgb[opaque] = out_rgb[opaque]
+
+    elif fx == "pen_sketch":
+        lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        # Crisp luminance edge magnitude for organic fineliner contours
+        gx = np.abs(np.roll(lum, -1, axis=1) - np.roll(lum, 1, axis=1))
+        gy = np.abs(np.roll(lum, -1, axis=0) - np.roll(lum, 1, axis=0))
+        edge = np.clip((gx + gy) * 3.8, 0.0, 1.0)
+        # Diagonal pen cross-hatching in mid-dark shadow tones
+        yy = np.arange(h_px, dtype=np.int32)[:, None]
+        xx = np.arange(w_px, dtype=np.int32)[None, :]
+        hatch1 = (((xx + yy) % 6) == 0).astype(np.float32) * (lum < 0.58).astype(np.float32) * 0.52
+        hatch2 = (((xx - yy) % 8) == 0).astype(np.float32) * (lum < 0.32).astype(np.float32) * 0.48
+        ink_mask = np.clip(edge * 1.15 + hatch1 + hatch2, 0.0, 1.0)[..., None]
+        # Retain selective high-saturation hues as translucent alcohol-marker washes
+        maxc = np.max(rgb, axis=-1)
+        minc = np.min(rgb, axis=-1)
+        sat = np.where(maxc > 1e-4, (maxc - minc) / np.maximum(maxc, 1e-4), 0.0)
+        marker_w = np.clip((sat - 0.18) * 1.35, 0.0, 0.65)[..., None]
+        paper = np.array([0.97, 0.95, 0.90], dtype=np.float32)
+        ink = np.array([0.11, 0.09, 0.12], dtype=np.float32)
+        washed = paper * (1.0 - marker_w) + np.clip(rgb * 1.08 + 0.05, 0.0, 1.0) * marker_w
+        sketched = washed * (1.0 - ink_mask) + ink * ink_mask
+        rgb[opaque] = np.clip(sketched[opaque], 0.0, 1.0)
+
+    elif fx == "posterize_dither":
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        # Subtle 2x nearest-neighbor pixelation block snap when intensity is high
+        work = rgb
+        if intens >= 0.75 and h_px >= 4 and w_px >= 4:
+            small = rgb[0::2, 0::2]
+            work = np.repeat(np.repeat(small, 2, axis=0), 2, axis=1)[:h_px, :w_px]
+        bayer4 = (
+            np.array(
+                [
+                    [0, 8, 2, 10],
+                    [12, 4, 14, 6],
+                    [3, 11, 1, 9],
+                    [15, 7, 13, 5],
+                ],
+                dtype=np.float32,
+            )
+            / 16.0
+        )
+        yy = np.arange(h_px, dtype=np.int32)[:, None] % 4
+        xx = np.arange(w_px, dtype=np.int32)[None, :] % 4
+        bias = (bayer4[yy, xx] - 0.5)[..., None] * 0.16
+        levels = 4.0  # 5 values per channel (0, 0.25, 0.5, 0.75, 1.0)
+        quant = np.clip(np.round((work + bias) * levels) / levels, 0.0, 1.0)
+        rgb[opaque] = quant[opaque]
+
+    elif fx == "datamosh_glitch":
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        seed = int(ph * 12.0) % 12
+        rng = np.random.default_rng(4217 + seed * 131)
+        strip_h = 14
+        out_rgb = rgb.copy()
+        out_alpha = alpha.copy()
+        for y0 in range(0, h_px, strip_h):
+            y1 = min(h_px, y0 + strip_h)
+            roll_pick = float(rng.random())
+            if roll_pick < 0.34:
+                shift = int(rng.integers(-14, 15))
+                if shift != 0:
+                    out_rgb[y0:y1] = np.roll(rgb[y0:y1], shift, axis=1)
+                    out_alpha[y0:y1] = np.roll(alpha[y0:y1], shift, axis=1)
+            elif roll_pick < 0.44:
+                # Corrupted P-frame smear stretching one row across the macroblock strip
+                src_row = y0 + int(rng.integers(0, max(1, y1 - y0)))
+                out_rgb[y0:y1] = rgb[src_row : src_row + 1]
+        # Directional RGB chroma bleed simulating cheap frame-gen smear
+        out_rgb[..., 0] = np.roll(out_rgb[..., 0], 4 if (seed % 2 == 0) else -4, axis=1)
+        out_rgb[..., 2] = np.roll(out_rgb[..., 2], -3 if (seed % 2 == 0) else 3, axis=1)
+        alpha = out_alpha
+        opaque = alpha > 0
+        rgb[opaque] = np.clip(out_rgb[opaque], 0.0, 1.0)
 
     if abs(intens - 1.0) > 1e-3:
         mix_w = max(0.0, min(1.0, intens))
@@ -1620,6 +1699,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self._current_pack_dir = None
             self.accessory_id = ""
             self.placeholder_badge = ""
+            self.context_variant = ""
             from .sprite_engines import create_sprite_engine
 
             self._sprite_engine = create_sprite_engine(getattr(sm, "motion_style", "smooth"))
@@ -1740,6 +1820,13 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 self.sprite_fx = fx
                 self.sprite_fx_speed = spd
                 self.sprite_fx_intensity = intens
+                self._fx_pb_cache.clear()
+                self.queue_draw()
+
+        def set_context_variant(self, variant_id=""):
+            clean = str(variant_id or "").strip().lower()
+            if clean != getattr(self, "context_variant", ""):
+                self.context_variant = clean
                 self._fx_pb_cache.clear()
                 self.queue_draw()
 
@@ -2045,6 +2132,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             cr.restore()
 
         def reload_pack(self, new_pack):
+            self.context_variant = ""
             self._load_pixbufs(new_pack)
             self.queue_draw()
 
@@ -3198,6 +3286,16 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                         if cel_pb is not None:
                             pb = cel_pb
                             key = f"{key}_{cel_idx}"
+            ctx_var = str(getattr(self, "context_variant", "") or "").strip().lower()
+            if ctx_var and key in ("idle", "talk", "happy", "thinking"):
+                pdir_v = getattr(self, "_current_pack_dir", None)
+                if pdir_v is not None:
+                    var_cand = Path(pdir_v) / f"variant_{ctx_var}.png"
+                    if var_cand.is_file():
+                        var_pb = self._get_cached_pixbuf(var_cand, max(pb.get_width(), pb.get_height()))
+                        if var_pb is not None:
+                            pb = var_pb
+                            key = f"variant_{ctx_var}"
             pb = self._get_fx_pixbuf(key if key in self.pixbufs else key, pb)
 
             pose = (

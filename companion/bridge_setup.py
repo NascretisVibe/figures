@@ -393,7 +393,7 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "summary": "Installs ~/.local/bin/figures-ide_git-bridge & figures-mcp-server so GitHub Copilot / IDEs share live git telemetry and bidirectional MCP peer handoffs.",
         "manual_steps": [
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install ide_git,figures_mcp).",
-            "Ask Octo-pilot for the mcpServers JSON snippet to connect GitHub Copilot or Antigravity.",
+            "Ask Pearl Mona for the mcpServers JSON snippet to connect GitHub Copilot or Antigravity.",
         ],
     },
     "obsidian": {

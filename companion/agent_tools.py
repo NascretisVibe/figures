@@ -370,6 +370,8 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "status": "read_only",
         "player_status": "read_only",
         "list_bookmarks": "read_only",
+        "probe_media": "read_only",
+        "suggest_ffmpeg_command": "read_only",
         "add_timestamp_bookmark": "assisted",
         "control_playback": "assisted",
         "launch_player": "assisted",

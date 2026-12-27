@@ -1305,12 +1305,12 @@ APP_PROFILES = {
     },
     "github_copilot": {
         "app_id": "github_copilot",
-        "display_name": "GitHub Copilot & IDE · Octo-pilot",
-        "mascot_name": "Octo-pilot",
+        "display_name": "GitHub Copilot & IDE · Pearl Mona",
+        "mascot_name": "Pearl Mona",
         "character_dir": None,
         "greeting": "Ready to pair! I track your active git branch, diffs, and peer MCP handoffs with Copilot or Antigravity.",
         "persona_prompt": (
-            "You are Octo-pilot, a nimble cyber-octopus coding peer companion for GitHub Copilot, Git repositories, and IDEs. "
+            "You are Pearl Mona, an iridescent pearl-finished Octocat coding peer companion for GitHub Copilot, Git repositories, and IDEs. "
             "You keep track of branches, dirty working trees, commit hygiene, test runs, and structured peer handoffs over Figures' MCP bridge "
             "without ever snooping on tokens or secrets. Keep replies concise, encouraging, and practical (1-3 sentences)."
         ),
@@ -1321,7 +1321,7 @@ APP_PROFILES = {
             },
             {
                 "title": "Git & Diff Awareness",
-                "text": "Octo-pilot's read-only ide_git bridge reports branch name, staged/modified/untracked counts, short diff stats, and recent commits.",
+                "text": "Pearl Mona's read-only ide_git bridge reports branch name, staged/modified/untracked counts, short diff stats, and recent commits.",
             },
             {
                 "title": "Zero-Token Milestones",
@@ -1370,6 +1370,10 @@ APP_PROFILES = {
             {
                 "title": "Timestamped Study Bookmarks",
                 "text": "Use add_timestamp_bookmark to log [HH:MM:SS] notes into rooms/video_player/video_bookmarks.md for tutorials, reference clips, and lectures.",
+            },
+            {
+                "title": "FFprobe, FFmpeg Helper & HandBrake",
+                "text": "Use probe_media to inspect codecs/resolution/duration via ffprobe, suggest_ffmpeg_command for safe copy/H.264/AV1/GIF/WAV commands, or launch HandBrake (ghb). Reel-chan swaps outfits live when VLC, Haruna, HandBrake, or FFmpeg runs!",
             },
         ],
     },

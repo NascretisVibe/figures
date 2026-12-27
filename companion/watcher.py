@@ -29,7 +29,7 @@ APP_PROCESS_PATTERNS = {
     "kdenlive": ("kdenlive",),
     "github_copilot": ("github-copilot", "copilot"),
     "obsidian": ("obsidian",),
-    "video_player": ("mpv", "haruna", "vlc"),
+    "video_player": ("mpv", "haruna", "vlc", "ghb", "handbrake", "ffmpeg"),
     "libresprite": ("libresprite", "aseprite"),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),

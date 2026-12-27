@@ -6352,6 +6352,11 @@ def run_companion_app(
 
         _apply_bridge_override_payload(app_id, effective_payload)
 
+        if app_id == "video_player" and app_id == state["app_id"] and hasattr(canvas, "set_context_variant"):
+            raw_v = str(effective_payload.get("active_tool") or effective_payload.get("player") or "").strip().lower()
+            chosen_v = next((k for k in ("handbrake", "vlc", "haruna", "ffmpeg") if k in raw_v), "")
+            canvas.set_context_variant(chosen_v)
+
         _refresh_snapshot_controls()
         if app_id == "firefox":
             if effective_payload.get("visual_mode") and effective_payload.get("snapshot_b64"):
@@ -10690,6 +10695,15 @@ def run_companion_app(
             cur_app = state["app_id"]
             if room_stage.enabled and bool(decor.get("circadian_arc_enabled", True)):
                 room_stage.set_system_load(probe_system_load_norm())
+            if cur_app == "video_player" and hasattr(canvas, "set_context_variant"):
+                try:
+                    from bridges.video_player.figures_video_bridge import detect_active_video_tool
+
+                    act_vt = detect_active_video_tool()
+                    chosen_vt = act_vt if act_vt in ("handbrake", "vlc", "haruna", "ffmpeg") else ""
+                    canvas.set_context_variant(chosen_vt)
+                except Exception:
+                    pass
             idle_now = max(0.0, now_m - float(state.get("last_activity_ts", now_m)))
             f_metrics = probe_system_fatigue_metrics() if cur_app == "cachyos" else None
             slp = evaluate_sleep_condition(

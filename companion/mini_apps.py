@@ -229,7 +229,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         ],
     },
     "github_copilot": {
-        "title": "Octo-pilot · Copilot & Git Peer Desk",
+        "title": "Pearl Mona · Copilot & Git Peer Desk",
         "description": "Live git status, diff summaries, and bidirectional MCP handoffs with GitHub Copilot / IDEs.",
         "default_engine": "",
         "quick_actions": [
@@ -262,9 +262,9 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "vid_launch", "label": "▶ Launch mpv IPC", "kind": "launch_app", "payload": {"app_id": "video_player"}},
             {"id": "vid_status", "label": "Now Playing", "kind": "prompt", "payload": {"text": "Check what is currently playing in mpv, Haruna, or VLC and show my recent bookmarks."}},
             {"id": "vid_bm", "label": "Bookmark Time", "kind": "prompt", "payload": {"text": "Save a timestamp bookmark at the current playback position."}},
+            {"id": "vid_probe", "label": "Inspect Media", "kind": "prompt", "payload": {"text": "Use probe_media or suggest_ffmpeg_command to help me inspect or transcode a video clip."}},
+            {"id": "vid_hb", "label": "Launch HandBrake", "kind": "prompt", "payload": {"text": "Launch HandBrake using launch_player with player='handbrake'."}},
             {"id": "vid_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
-            {"id": "vid_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
-            {"id": "vid_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
     "libresprite": {

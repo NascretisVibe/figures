@@ -189,7 +189,7 @@ KDENLIVE_TRACK: List[Dict[str, Any]] = [
 ]
 
 COPILOT_TRACK: List[Dict[str, Any]] = [
-    {"id": "cp_1_status", "tier": 1, "title": "Inspect Repo Status & Branch", "goal": "Ask Octo-pilot to inspect your current git branch, dirty count, and HEAD commit.", "hint": "Keep feature work on tidy branches and review git status before staging."},
+    {"id": "cp_1_status", "tier": 1, "title": "Inspect Repo Status & Branch", "goal": "Ask Pearl Mona to inspect your current git branch, dirty count, and HEAD commit.", "hint": "Keep feature work on tidy branches and review git status before staging."},
     {"id": "cp_2_mcp", "tier": 1, "title": "Wire Figures Peer MCP Server", "goal": "Generate the mcpServers JSON snippet for bridges/figures_mcp/figures_mcp_server.py and verify figures_get_status.", "hint": "Works across GitHub Copilot, Antigravity, and VS Code over stdio JSON-RPC."},
     {"id": "cp_3_goal", "tier": 2, "title": "Set a 3-Line Continuity Goal", "goal": "Save a crisp 3-line current_goal.txt so your IDE peer and Figures companions stay aligned across sessions.", "hint": "Use Room Hub or figures_set_room_goal via MCP."},
     {"id": "cp_4_diff", "tier": 2, "title": "Review Diff Before Committing", "goal": "Run diff_summary to audit changed files and keep each commit focused on one logical step.", "hint": "Small atomic commits make rollbacks effortless."},
