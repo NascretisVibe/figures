@@ -63,6 +63,7 @@ MOTION_STYLES = {
     "still": "No Motion (Classic Still Frame)",
     "flipbook_cel": "Flipbook Cel Loop (Multi-Frame)",
     "comic_squash": "Comic Anticipation & Follow-Through",
+    "verlet_ribbon": "Verlet Ribbon / Scarf Physics",
 }
 
 VALID_JOINT_PINS = ("none", "brass_brad", "clockwork_gear", "paper_tab")
@@ -3359,6 +3360,9 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
                 cr.paint()
             cr.restore()
+
+            if eng is not None and callable(getattr(eng, "draw_overlay", None)):
+                eng.draw_overlay(cr, self.sm, anchor_x, anchor_y, pw, ph)
 
             self._draw_accessory_overlay(cr, anchor_x, anchor_y, pw, ph)
             self._draw_stage_front(cr, anchor_x, anchor_y, pw, ph)

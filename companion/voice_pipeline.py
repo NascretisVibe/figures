@@ -459,21 +459,64 @@ _IPA_SAMUEL_FORMANTS: Dict[str, Tuple[float, float, float, float, float, float, 
     "ɡ": (310.0, 1380.0, 2350.0, 0.58, 0.30, 0.08, 0.68),
     "p": (290.0, 980.0, 2200.0, 0.10, 0.58, 0.0, 0.62),
     "b": (290.0, 980.0, 2200.0, 0.58, 0.28, 0.08, 0.65),
+    # Common espeak-ng IPA aliases
+    "ɹ": (420.0, 1300.0, 1680.0, 0.90, 0.06, 0.10, 0.78),
+    "ɾ": (360.0, 1650.0, 2550.0, 0.72, 0.16, 0.06, 0.48),
+    "ʔ": (320.0, 1300.0, 2400.0, 0.05, 0.15, 0.0, 0.35),
+    "ɑ": (730.0, 1090.0, 2440.0, 1.0, 0.02, 0.08, 1.05),
+    "ɔ": (500.0, 810.0, 2420.0, 1.0, 0.02, 0.08, 1.05),
+    "ɜ": (490.0, 1350.0, 1690.0, 1.0, 0.04, 0.08, 1.05),
+    "i": (275.0, 2270.0, 2980.0, 1.0, 0.02, 0.05, 1.05),
+    "u": (305.0, 875.0, 2240.0, 1.0, 0.02, 0.06, 1.05),
+    "e": (490.0, 1960.0, 2540.0, 1.0, 0.02, 0.06, 1.00),
+    "o": (460.0, 825.0, 2340.0, 1.0, 0.02, 0.08, 1.02),
+    "a": (710.0, 1220.0, 2450.0, 1.0, 0.02, 0.08, 1.02),
+    "g": (310.0, 1380.0, 2350.0, 0.58, 0.30, 0.08, 0.68),
 }
+
+_IPA_DIPHTHONG_GLIDES: Dict[str, Tuple[str, str]] = {
+    "eɪ": ("e", "ɪ"),
+    "aɪ": ("ɑː", "ɪ"),
+    "aʊ": ("ɑː", "ʊ"),
+    "ɔɪ": ("ɔː", "ɪ"),
+    "oʊ": ("o", "ʊ"),
+    "ɪə": ("ɪ", "ə"),
+    "ɛə": ("ɛ", "ə"),
+    "ʊə": ("ʊ", "ə"),
+}
+
+_IPA_PLOSIVES = frozenset({"p", "t", "k", "b", "d", "ɡ", "g", "tʃ", "dʒ"})
 
 
 def ipa_to_samuel_frames(
     text: str,
     nasal: float = 0.18,
-    use_espeak: bool = False,
+    use_espeak: Optional[bool] = None,
 ) -> List[Tuple[float, float, float, float, float, float, float]]:
-    """Convert text via IPA into (F1, F2, F3, voiced, noise, nasal, dur_scale) frames for Samuel."""
+    """Convert text via IPA into (F1, F2, F3, voiced, noise, nasal, dur_scale) frames for Samuel.
+
+    Expands diphthongs into two-step onset->target formant glides and plosives into
+    crisp closure + release burst pairs. When ``use_espeak`` is None, automatically
+    uses ``espeak-ng`` if available on PATH (pass ``False`` for deterministic offline rules).
+    """
+    eff_espeak = bool(shutil.which("espeak-ng")) if use_espeak is None else bool(use_espeak)
     frames: List[Tuple[float, float, float, float, float, float, float]] = []
-    for tok in text_to_phoneme_tokens(text, use_espeak=use_espeak):
+    for tok in text_to_phoneme_tokens(text, use_espeak=eff_espeak):
         sym = str(tok.get("ipa") or "")
         if tok.get("kind") == "pause":
             dur = 1.4 if sym in _PUNCT_PAUSE else 0.75
             frames.append((420.0, 1200.0, 2400.0, 0.0, 0.0, 0.0, dur))
+        elif sym in _IPA_DIPHTHONG_GLIDES:
+            a_sym, b_sym = _IPA_DIPHTHONG_GLIDES[sym]
+            fa = _IPA_SAMUEL_FORMANTS.get(a_sym, _IPA_SAMUEL_FORMANTS[sym])
+            fb = _IPA_SAMUEL_FORMANTS.get(b_sym, _IPA_SAMUEL_FORMANTS[sym])
+            frames.append((fa[0], fa[1], fa[2], fa[3], fa[4], fa[5], 0.72))
+            frames.append((fb[0], fb[1], fb[2], fb[3], fb[4], fb[5], 0.62))
+        elif sym in _IPA_PLOSIVES:
+            fp = _IPA_SAMUEL_FORMANTS[sym]
+            # Short oral closure followed by crisp release burst
+            frames.append((fp[0], fp[1], fp[2], fp[3] * 0.25, 0.04, fp[5] * 0.5, 0.32))
+            frames.append((fp[0], fp[1], fp[2], fp[3] * 0.55, max(0.45, fp[4]), fp[5], 0.48))
         elif sym in _IPA_SAMUEL_FORMANTS:
             frames.append(_IPA_SAMUEL_FORMANTS[sym])
         else:

@@ -67,6 +67,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_libtas_and_blender_bridges.py",
         "tests/test_svg_canvas_and_kdenlive.py",
         "tests/test_peer_mcp_obsidian_video_bridges.py",
+        "tests/test_libresprite_and_mcp_wiring.py",
         "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
@@ -96,6 +97,7 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "github_copilot": ("bridges/ide_git", "bridges/figures_mcp"),
     "obsidian": ("bridges/obsidian",),
     "video_player": ("bridges/video_player",),
+    "libresprite": ("bridges/libresprite",),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",

@@ -228,6 +228,7 @@ class TestPngTuberEngine(unittest.TestCase):
                 "still",
                 "flipbook_cel",
                 "comic_squash",
+                "verlet_ribbon",
             },
         )
 

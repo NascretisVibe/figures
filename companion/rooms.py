@@ -177,6 +177,13 @@ ROOM_DECOR_OVERRIDES = {
         "room_wallpaper": "retro_lab",
         "allow_agent_tools": True,
     },
+    "libresprite": {
+        "voice_mode": "fm_chiptune",
+        "motion_style": "flipbook_cel",
+        "room_wallpaper": "pixel_arcade",
+        "furniture": ["pixel_tablet", "palette_tray", "arcade_cabinet", "desk_lamp"],
+        "allow_agent_tools": True,
+    },
 }
 
 

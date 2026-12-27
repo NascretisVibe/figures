@@ -79,6 +79,7 @@ class TestCompanionProfilesAndRag(unittest.TestCase):
                 "github_copilot",
                 "obsidian",
                 "video_player",
+                "libresprite",
             ],
         )
         kami_dir = get_profile("pepako_puppet")["character_dir"]

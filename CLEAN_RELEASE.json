@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-27T01:36:29.248079+00:00",
+  "generated_at": "2026-12-27T20:33:53.956586+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -29,6 +29,7 @@
     "kiki_custom",
     "konqi_custom",
     "kori_custom",
+    "libresprite_custom",
     "libtas_custom",
     "nano_banana_helper",
     "neon_agent",
@@ -44,6 +45,6 @@
     "wilber_custom",
     "wilber_pngtuber"
   ],
-  "pack_server_url": "https://nnc.eeppy.me/figures-packs",
-  "pack_index_url": "https://nnc.eeppy.me/figures-packs/index.json"
+  "pack_server_url": "",
+  "pack_index_url": ""
 }

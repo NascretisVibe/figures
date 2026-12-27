@@ -1376,6 +1376,8 @@ class SoundEngine:
                 out_path,
                 pitch=pitch_mult,
                 speed=speed_mult,
+                tract_scale=float(opts.get("tract_scale", 1.0)),
+                vibrato=float(opts.get("vibrato", 0.25)),
                 use_ipa=use_ipa,
             )
             wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]

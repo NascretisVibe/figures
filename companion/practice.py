@@ -176,6 +176,7 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("github_copilot", "Copilot & Git Peer Workflow (6 drills)"),
     ("obsidian", "Obsidian Vault Craft (6 drills)"),
     ("video_player", "Video Study & Bookmarks (5 drills)"),
+    ("libresprite", "Pixel Art & Flipbook Lab (5 drills)"),
 )
 
 KDENLIVE_TRACK: List[Dict[str, Any]] = [
@@ -213,6 +214,14 @@ VIDEO_STUDY_TRACK: List[Dict[str, Any]] = [
     {"id": "vid_5_review", "tier": 3, "title": "Review & Export Study Bookmarks", "goal": "List your saved bookmarks with Reel-chan and pull key timestamps into Obsidian or your project notes.", "hint": "Pair Reel-chan with Onyx in a Corridor for automatic study notes!"},
 ]
 
+LIBRESPRITE_TRACK: List[Dict[str, Any]] = [
+    {"id": "px_1_canvas", "tier": 1, "title": "Start a 32x32 Sprite & Tight Palette", "goal": "Create a 32x32 canvas in LibreSprite using 16 or fewer colors and save a .ase/.aseprite file.", "hint": "Keep outlines tinted dark navy or plum instead of pure #000000."},
+    {"id": "px_2_inspect", "tier": 1, "title": "Inspect Sprite & Pixel Hygiene", "goal": "Ask Pixie to run inspect_sprite and check_pixel_quality on your sprite for palette count and border padding.", "hint": "Leave 1px transparent padding so spritesheets never bleed."},
+    {"id": "px_3_hueshift", "tier": 2, "title": "Hue-Shift Your Shadow & Highlight Ramps", "goal": "Push shadow hues slightly cooler (violet/blue) and highlights warmer (gold/cream) instead of plain black/white.", "hint": "Avoid pillow shading — pick one clear key light direction!"},
+    {"id": "px_4_loop", "tier": 2, "title": "Animate a 4-Frame Idle or Walk Tag", "goal": "Create a 4-frame animation tagged 'idle' in LibreSprite and preview it with Figures' flipbook_cel motion engine.", "hint": "Try adding a 1-frame squash or smear for snappy energy!"},
+    {"id": "px_5_sheet", "tier": 3, "title": "Export a Packed Spritesheet", "goal": "Use export_spritesheet to generate a clean PNG sheet + JSON metadata ready for Godot or Scratch.", "hint": "Pixie runs `libresprite -b --sheet` non-destructively."},
+]
+
 LIBTAS_TRACK: List[Dict[str, Any]] = [
     {"id": "tas_1_launch", "tier": 1, "title": "Configure Determinism & Launch", "goal": "Verify a native Linux target launches cleanly under LibTAS with fixed framerate.", "hint": "Keep Wine/Proton off for your first deterministic run."},
     {"id": "tas_2_advance", "tier": 1, "title": "Record & Frame Advance", "goal": "Record 60 frames using pause + single-frame advance (V) and save a state.", "hint": "Use F1 to save and Shift+F1 (or load key) to revert."},
@@ -248,6 +257,7 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "github_copilot": COPILOT_TRACK,
     "obsidian": OBSIDIAN_TRACK,
     "video_player": VIDEO_STUDY_TRACK,
+    "libresprite": LIBRESPRITE_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)

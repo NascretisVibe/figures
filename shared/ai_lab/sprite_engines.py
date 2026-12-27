@@ -61,6 +61,17 @@ class SpriteEngineBase:
     def modify_pose(self, pose: Dict[str, Any], state_machine: Any) -> Dict[str, Any]:
         return pose
 
+    def draw_overlay(
+        self,
+        cr: Any,
+        state_machine: Any,
+        anchor_x: float,
+        anchor_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        return None
+
     def draw_procedural(
         self,
         cr: Any,
@@ -2588,6 +2599,261 @@ class Mesh3DEngine(SpriteEngineBase):
         )
 
 
+class VerletRibbonEngine(SpriteEngineBase):
+    """6-node Verlet point-mass scarf, ribbon, cape, or cord attached to the character collar."""
+
+    engine_id = "verlet_ribbon"
+    label = "Verlet Ribbon / Scarf Physics"
+    uses_rig = False
+    renders_procedural = False
+    paper_shadow = False
+
+    _N_NODES = 6
+    _COLOR_PRESETS = {
+        "crimson": ((0.88, 0.24, 0.30), (0.99, 0.68, 0.56), (0.28, 0.08, 0.12)),
+        "cyan": ((0.18, 0.72, 0.88), (0.72, 0.96, 1.0), (0.08, 0.20, 0.32)),
+        "gold": ((0.94, 0.68, 0.18), (1.0, 0.93, 0.60), (0.34, 0.20, 0.06)),
+        "violet": ((0.62, 0.34, 0.88), (0.88, 0.74, 1.0), (0.20, 0.10, 0.32)),
+        "auto": ((0.16, 0.74, 0.86), (0.98, 0.36, 0.64), (0.12, 0.16, 0.26)),
+    }
+
+    def __init__(self) -> None:
+        self.stiffness: float = 0.78
+        self.wind: float = 0.22
+        self.length: float = 1.0
+        self.ribbon_style: str = "pixel_scarf"
+        self.color_preset: str = "auto"
+        self._seg_len: float = 14.0
+        self._elapsed: float = 0.0
+        self._ext_ax: float = 0.0
+        self._ext_ay: float = 0.0
+        self._lean_vel: float = 0.0
+        self._lean: float = 0.0
+        self._nodes: List[List[float]] = []
+        self._prev_nodes: List[List[float]] = []
+        self.reset()
+
+    def reset(self) -> None:
+        self._elapsed = 0.0
+        self._ext_ax = 0.0
+        self._ext_ay = 0.0
+        self._lean_vel = 0.0
+        self._lean = 0.0
+        seg = self._seg_len * self.length
+        self._nodes = [[float(i) * seg * 0.82, float(i) * seg * 0.56] for i in range(self._N_NODES)]
+        self._prev_nodes = [[p[0], p[1]] for p in self._nodes]
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "stiffness" in params and params["stiffness"] is not None:
+            try:
+                self.stiffness = _clamp(float(params["stiffness"]), 0.3, 1.0)
+            except (TypeError, ValueError):
+                pass
+        if "wind" in params and params["wind"] is not None:
+            try:
+                self.wind = _clamp(float(params["wind"]), -1.0, 1.0)
+            except (TypeError, ValueError):
+                pass
+        if "length" in params and params["length"] is not None:
+            try:
+                self.length = _clamp(float(params["length"]), 0.6, 1.6)
+            except (TypeError, ValueError):
+                pass
+        if "ribbon_style" in params and params["ribbon_style"]:
+            st = str(params["ribbon_style"]).strip().lower()
+            if st in ("pixel_scarf", "flowing_ribbon", "cable_cord", "magic_cape"):
+                self.ribbon_style = st
+        if "color_preset" in params and params["color_preset"]:
+            cp = str(params["color_preset"]).strip().lower()
+            if cp in self._COLOR_PRESETS:
+                self.color_preset = cp
+
+    def inject_motion(self, dx: float, dy: float, dt: float = 0.033) -> None:
+        scale = _clamp(0.45 / max(0.016, float(dt or 0.033)) * 0.033, 0.25, 1.6)
+        self._ext_ax += _clamp(-float(dx) * 8.0 * scale, -260.0, 260.0)
+        self._ext_ay += _clamp(-float(dy) * 5.0 * scale, -180.0, 180.0)
+        self._lean_vel += _clamp(float(dx) * 0.025, -0.45, 0.45)
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        for i in range(1, self._N_NODES):
+            w = float(i) / float(self._N_NODES - 1)
+            self._prev_nodes[i][0] -= _clamp(float(fx) * 0.04 * w, -14.0, 14.0)
+            self._prev_nodes[i][1] -= _clamp(float(fy) * 0.04 * w, -14.0, 14.0)
+        self._lean_vel += _clamp(float(fx) * 0.0018, -0.4, 0.4)
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        dt = _clamp(float(dt or 0.0), 0.001, 0.08)
+        self._elapsed += dt
+        speaking = bool(getattr(state_machine, "speaking", False))
+        mood = str(getattr(state_machine, "mood", "idle") or "idle").lower()
+
+        # Gentle secondary lean spring on companion body
+        spring_acc = -32.0 * self._lean - 7.5 * self._lean_vel
+        self._lean_vel += spring_acc * dt
+        self._lean = _clamp(self._lean + self._lean_vel * dt, -0.14, 0.14)
+
+        breeze = self.wind * 210.0 + math.sin(self._elapsed * 2.4) * (45.0 + 95.0 * abs(self.wind))
+        flutter_boost = 1.9 if speaking else (1.45 if mood in ("happy", "alert") else (0.35 if mood in ("sleepy", "asleep") else 1.0))
+        gravity = 290.0 if self.ribbon_style != "cable_cord" else 420.0
+        damping = 0.90 + 0.06 * self.stiffness
+
+        self._nodes[0][0] = 0.0
+        self._nodes[0][1] = 0.0
+        self._prev_nodes[0][0] = 0.0
+        self._prev_nodes[0][1] = 0.0
+
+        dt2 = dt * dt
+        for i in range(1, self._N_NODES):
+            nx, ny = self._nodes[i]
+            px, py = self._prev_nodes[i]
+            vx = (nx - px) * damping
+            vy = (ny - py) * damping
+            phase = self._elapsed * (6.2 if speaking else 3.1) - i * 0.72
+            ax = breeze + self._ext_ax + math.sin(phase) * 145.0 * flutter_boost * (i / float(self._N_NODES))
+            ay = gravity + self._ext_ay + math.cos(phase * 1.3) * 48.0 * flutter_boost
+            self._prev_nodes[i] = [nx, ny]
+            self._nodes[i] = [nx + vx + ax * dt2, ny + vy + ay * dt2]
+
+        self._ext_ax *= math.exp(-10.0 * dt)
+        self._ext_ay *= math.exp(-10.0 * dt)
+
+        seg_target = self._seg_len * self.length
+        relax = 0.62 + 0.36 * self.stiffness
+        for _ in range(4):
+            self._nodes[0][0] = 0.0
+            self._nodes[0][1] = 0.0
+            for i in range(self._N_NODES - 1):
+                x0, y0 = self._nodes[i]
+                x1, y1 = self._nodes[i + 1]
+                dx = x1 - x0
+                dy = y1 - y0
+                dist = math.hypot(dx, dy)
+                if dist < 1e-4:
+                    dx, dy, dist = seg_target, 0.0, seg_target
+                diff = (dist - seg_target) / dist * relax
+                if i == 0:
+                    self._nodes[i + 1][0] -= dx * diff
+                    self._nodes[i + 1][1] -= dy * diff
+                else:
+                    self._nodes[i][0] += dx * diff * 0.45
+                    self._nodes[i][1] += dy * diff * 0.45
+                    self._nodes[i + 1][0] -= dx * diff * 0.55
+                    self._nodes[i + 1][1] -= dy * diff * 0.55
+
+    def modify_pose(self, pose: Dict[str, Any], state_machine: Any) -> Dict[str, Any]:
+        out = dict(pose)
+        out["tilt_rad"] = float(out.get("tilt_rad", 0.0)) + self._lean * 0.55
+        return out
+
+    def draw_overlay(
+        self,
+        cr: Any,
+        state_machine: Any,
+        anchor_x: float,
+        anchor_y: float,
+        width: float,
+        height: float,
+    ) -> None:
+        if len(self._nodes) < 2:
+            return
+        scale_u = _clamp(min(float(width), float(height)) / 220.0, 0.45, 2.2)
+        ox = float(anchor_x) + float(width) * (0.09 if self.wind >= 0.0 else -0.09)
+        oy = float(anchor_y) - float(height) * 0.34
+        pts = [(ox + x * scale_u, oy + y * scale_u) for x, y in self._nodes]
+        base_rgb, accent_rgb, outline_rgb = self._COLOR_PRESETS.get(self.color_preset, self._COLOR_PRESETS["auto"])
+
+        cr.save()
+        cr.set_line_cap(1)  # CAIRO_LINE_CAP_ROUND
+        cr.set_line_join(1)  # CAIRO_LINE_JOIN_ROUND
+
+        def _trace_chain() -> None:
+            cr.move_to(pts[0][0], pts[0][1])
+            for i in range(1, len(pts) - 1):
+                mx = (pts[i][0] + pts[i + 1][0]) * 0.5
+                my = (pts[i][1] + pts[i + 1][1]) * 0.5
+                cr.curve_to(pts[i][0], pts[i][1], pts[i][0], pts[i][1], mx, my)
+            cr.line_to(pts[-1][0], pts[-1][1])
+
+        if self.ribbon_style == "pixel_scarf":
+            for i in range(len(pts) - 1):
+                x0, y0 = pts[i]
+                x1, y1 = pts[i + 1]
+                col = base_rgb if (i % 2 == 0) else accent_rgb
+                w_seg = (11.5 + i * 0.6) * scale_u
+                cr.set_line_width(w_seg + 3.2 * scale_u)
+                cr.set_source_rgba(outline_rgb[0], outline_rgb[1], outline_rgb[2], 0.92)
+                cr.move_to(x0, y0)
+                cr.line_to(x1, y1)
+                cr.stroke()
+                cr.set_line_width(w_seg)
+                cr.set_source_rgba(col[0], col[1], col[2], 0.96)
+                cr.move_to(x0, y0)
+                cr.line_to(x1, y1)
+                cr.stroke()
+            # Pixel tassel notches at tail tip
+            tx, ty = pts[-1]
+            for dtx in (-4.0, 0.0, 4.0):
+                cr.set_source_rgba(1.0, 0.86, 0.28, 0.96)
+                cr.rectangle(tx + dtx * scale_u - 1.8 * scale_u, ty - 1.0 * scale_u, 3.6 * scale_u, 6.2 * scale_u)
+                cr.fill()
+        elif self.ribbon_style == "cable_cord":
+            _trace_chain()
+            cr.set_line_width(6.2 * scale_u)
+            cr.set_source_rgba(outline_rgb[0], outline_rgb[1], outline_rgb[2], 0.95)
+            cr.stroke_preserve()
+            cr.set_line_width(3.4 * scale_u)
+            cr.set_source_rgba(0.26, 0.30, 0.38, 0.98)
+            cr.stroke()
+            tx, ty = pts[-1]
+            cr.set_source_rgba(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.98)
+            cr.arc(tx, ty, 3.8 * scale_u, 0, math.tau)
+            cr.fill()
+        elif self.ribbon_style == "magic_cape":
+            left_pts = []
+            right_pts = []
+            for i, (px, py) in enumerate(pts):
+                hw = (7.0 + i * 3.8) * scale_u
+                left_pts.append((px - hw * 0.45, py + hw * 0.15))
+                right_pts.append((px + hw, py - hw * 0.05))
+            cr.move_to(left_pts[0][0], left_pts[0][1])
+            for p in left_pts[1:]:
+                cr.line_to(p[0], p[1])
+            for p in reversed(right_pts):
+                cr.line_to(p[0], p[1])
+            cr.close_path()
+            cr.set_source_rgba(base_rgb[0], base_rgb[1], base_rgb[2], 0.88)
+            cr.fill_preserve()
+            cr.set_line_width(2.6 * scale_u)
+            cr.set_source_rgba(outline_rgb[0], outline_rgb[1], outline_rgb[2], 0.92)
+            cr.stroke()
+            _trace_chain()
+            cr.set_line_width(2.2 * scale_u)
+            cr.set_source_rgba(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.80)
+            cr.stroke()
+        else:  # flowing_ribbon
+            _trace_chain()
+            cr.set_line_width(11.0 * scale_u)
+            cr.set_source_rgba(outline_rgb[0], outline_rgb[1], outline_rgb[2], 0.92)
+            cr.stroke_preserve()
+            cr.set_line_width(7.8 * scale_u)
+            cr.set_source_rgba(base_rgb[0], base_rgb[1], base_rgb[2], 0.95)
+            cr.stroke_preserve()
+            cr.set_line_width(2.6 * scale_u)
+            cr.set_source_rgba(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.92)
+            cr.stroke()
+
+        # Small pinned collar knot clasp
+        cr.arc(ox, oy, 4.6 * scale_u, 0, math.tau)
+        cr.set_source_rgba(outline_rgb[0], outline_rgb[1], outline_rgb[2], 0.94)
+        cr.fill_preserve()
+        cr.set_line_width(1.6 * scale_u)
+        cr.set_source_rgba(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.98)
+        cr.stroke()
+        cr.restore()
+
+
 SPRITE_ENGINE_REGISTRY: Dict[str, Type[SpriteEngineBase]] = {}
 
 
@@ -2614,6 +2880,7 @@ for _cls in (
     NoMotionEngine,
     FlipbookCelEngine,
     ComicSquashEngine,
+    VerletRibbonEngine,
 ):
     register_sprite_engine(_cls)
 

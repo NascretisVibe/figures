@@ -267,6 +267,19 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "vid_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
+    "libresprite": {
+        "title": "Pixie · Pixel Art Studio (LibreSprite / Aseprite)",
+        "description": "Inspect .ase/.aseprite layers & frame tags, audit palette hygiene, and export spritesheets.",
+        "default_engine": "flipbook_cel",
+        "quick_actions": [
+            {"id": "px_launch", "label": "▶ Launch LibreSprite", "kind": "launch_app", "payload": {"app_id": "libresprite"}},
+            {"id": "px_recent", "label": "Recent Sprites", "kind": "prompt", "payload": {"text": "List my recent sprites and inspect the newest one for palette count and frames."}},
+            {"id": "px_check", "label": "Pixel Hygiene", "kind": "prompt", "payload": {"text": "Run check_pixel_quality on my latest sprite and suggest one hue-shift or cluster tip."}},
+            {"id": "px_sheet", "label": "Export Sheet", "kind": "prompt", "payload": {"text": "Export a horizontal spritesheet PNG + JSON metadata for my latest .ase/.aseprite file."}},
+            {"id": "px_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "px_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+        ],
+    },
 }
 
 

@@ -581,6 +581,42 @@ def _register_builtins() -> None:
         ],
         "3-frame cartoon anticipation dip before hops/mood changes with bouncy follow-through.",
     )
+    register_engine_settings(
+        "motion",
+        "verlet_ribbon",
+        "Verlet Ribbon / Scarf Physics",
+        [
+            {"key": "stiffness", "label": "Cloth Stiffness", "kind": "float", "default": 0.78, "min": 0.3, "max": 1.0, "step": 0.02},
+            {"key": "wind", "label": "Ambient Breeze", "kind": "float", "default": 0.22, "min": -1.0, "max": 1.0, "step": 0.05},
+            {"key": "length", "label": "Tail Length", "kind": "float", "default": 1.0, "min": 0.6, "max": 1.6, "step": 0.05},
+            {
+                "key": "ribbon_style",
+                "label": "Ribbon Style",
+                "kind": "choice",
+                "default": "pixel_scarf",
+                "choices": [
+                    ("pixel_scarf", "Pixel Scarf"),
+                    ("flowing_ribbon", "Flowing Ribbon"),
+                    ("cable_cord", "Headphone / Controller Cord"),
+                    ("magic_cape", "Mini Cape"),
+                ],
+            },
+            {
+                "key": "color_preset",
+                "label": "Color Accent",
+                "kind": "choice",
+                "default": "auto",
+                "choices": [
+                    ("auto", "Auto (Cyan & Magenta)"),
+                    ("crimson", "Crimson"),
+                    ("cyan", "Cyan"),
+                    ("gold", "Gold"),
+                    ("violet", "Violet"),
+                ],
+            },
+        ],
+        "6-node Verlet point-mass scarf, ribbon, mini-cape, or cord responding to drag, pokes, and speech.",
+    )
 
 
 _register_builtins()

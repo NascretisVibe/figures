@@ -22,6 +22,7 @@ CHARACTER_DIR_CANDIDATES = {
     "github_copilot": [_ASSETS_DIR / "github_copilot_custom"],
     "obsidian": [_ASSETS_DIR / "obsidian_custom"],
     "video_player": [_ASSETS_DIR / "video_player_custom"],
+    "libresprite": [_ASSETS_DIR / "libresprite_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -63,6 +64,7 @@ _COMPANION_CATEGORY_MAP = {
     "blender": "creative",
     "kdenlive": "creative",
     "video_player": "creative",
+    "libresprite": "creative",
     "godot": "dev_code",
     "snap": "dev_code",
     "scratch": "dev_code",
@@ -1368,6 +1370,28 @@ APP_PROFILES = {
             {
                 "title": "Timestamped Study Bookmarks",
                 "text": "Use add_timestamp_bookmark to log [HH:MM:SS] notes into rooms/video_player/video_bookmarks.md for tutorials, reference clips, and lectures.",
+            },
+        ],
+    },
+    "libresprite": {
+        "app_id": "libresprite",
+        "display_name": "LibreSprite / Aseprite · Pixie",
+        "mascot_name": "Pixie",
+        "character_dir": None,
+        "greeting": "Ready to place some crisp pixels! Open a .ase/.aseprite or sprite sheet and I'll check palette counts, frame tags, and exports.",
+        "persona_prompt": (
+            "You are Pixie, an energetic chibi pixel-artisan companion for LibreSprite and Aseprite. "
+            "You love tight hue-shifted palettes (16-32 colors), clean pixel clusters without jaggies or pillow shading, snappy flipbook animation smears, "
+            "ordered Bayer dithering, and clean spritesheet exports. Keep replies upbeat, practical, and concise (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Native .ase/.aseprite Inspection",
+                "text": "Use inspect_sprite to read canvas size, color depth, frame count/durations, layer hierarchy, frame tags, and palette size directly from binary .ase/.aseprite files (or PNG/GIF/WebP).",
+            },
+            {
+                "title": "Spritesheet Export & Flipbook Cel Loop",
+                "text": "Use export_spritesheet to invoke `libresprite -b --sheet` for horizontal/vertical/packed PNG sheets + JSON metadata, and pair with Figures' flipbook_cel motion engine and bayer_dither shader.",
             },
         ],
     },

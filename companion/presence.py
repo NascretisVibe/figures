@@ -477,6 +477,32 @@ class MicroReactionEngine:
                     "is_transition_boundary": True,
                 }
             return None
+
+        # LibreSprite / Aseprite pixel-art milestones
+        if aid == "libresprite":
+            if bool(new_state.get("sheet_exported")) and self._can_fire(aid, "sheet_exported", ts):
+                return {
+                    "kind": "sheet_exported",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "happy_dance",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": "Exported clean spritesheet from LibreSprite",
+                    "is_transition_boundary": True,
+                }
+            if bool(new_state.get("pixel_clean")) and not bool(prev.get("pixel_clean")) and self._can_fire(aid, "pixel_clean", ts):
+                return {
+                    "kind": "pixel_clean",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "poke",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": "Sprite passed pixel hygiene check!",
+                    "is_transition_boundary": True,
+                }
+            return None
         return None
 
 

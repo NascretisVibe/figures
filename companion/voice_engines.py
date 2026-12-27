@@ -2223,10 +2223,12 @@ def render_samuel_sentence_wav(
     pitch: float = 1.0,
     speed: float = 1.0,
     nasal: float = 0.18,
+    tract_scale: float = 1.0,
+    vibrato: float = 0.25,
     sample_rate: int = SAMPLE_RATE,
     use_ipa: bool = False,
 ) -> Dict[str, Any]:
-    """Render quirky Pink Trombone-inspired formant-trajectory speech (Samuel style)."""
+    """Render articulatory Pink Trombone-style FOF formant-wave-function speech (Samuel style)."""
     clean = " ".join((text or "").split())
     if not clean:
         clean = "hello"
@@ -2258,6 +2260,8 @@ def render_samuel_sentence_wav(
     is_q = clean.endswith("?")
     pitch_f = max(0.5, min(2.2, float(pitch or 1.0)))
     speed_f = max(0.5, min(2.5, float(speed or 1.0)))
+    t_scale = max(0.6, min(1.5, float(tract_scale if tract_scale is not None else 1.0)))
+    vib_amt = max(0.0, min(1.0, float(vibrato if vibrato is not None else 0.25)))
     hop = max(64, int(round(sample_rate * 0.012)))
     seg_dur = max(0.036, min(0.095, 0.064 / speed_f))
 
@@ -2267,9 +2271,9 @@ def render_samuel_sentence_wav(
     if use_ipa:
         from .voice_pipeline import ipa_to_samuel_frames
 
-        for f1v, f2v, f3v, vv, nv, nsv, dw in ipa_to_samuel_frames(clean, nasal=nasal)[:96]:
+        for f1v, f2v, f3v, vv, nv, nsv, dw in ipa_to_samuel_frames(clean, nasal=nasal, use_espeak=None)[:120]:
             pts.append((f1v, f2v, f3v, vv, nv, nsv))
-            dur_weights.append(max(0.45, float(dw)))
+            dur_weights.append(max(0.28, float(dw)))
     if not pts:
         for ch in chars:
             if ch in " ,.?!":
@@ -2287,33 +2291,50 @@ def render_samuel_sentence_wav(
     kn = (cum_w - dur_weights[0] * 0.5) / max(1e-4, float(cum_w[-1]))
     arr_pts = np.asarray(pts, dtype=np.float32)
 
-    f1 = np.interp(t_norm, kn, arr_pts[:, 0])
-    f2 = np.interp(t_norm, kn, arr_pts[:, 1])
-    f3 = np.interp(t_norm, kn, arr_pts[:, 2])
+    f1 = np.clip(np.interp(t_norm, kn, arr_pts[:, 0]) * t_scale, 180.0, 1100.0)
+    f2 = np.clip(np.interp(t_norm, kn, arr_pts[:, 1]) * t_scale, 550.0, 3400.0)
+    f3 = np.clip(np.interp(t_norm, kn, arr_pts[:, 2]) * t_scale, 1300.0, 4400.0)
     voiced = np.interp(t_norm, kn, arr_pts[:, 3])
     noisy = np.interp(t_norm, kn, arr_pts[:, 4])
-    nas_m = np.clip(np.interp(t_norm, kn, arr_pts[:, 5]) + float(nasal) * 0.15, 0.0, 0.85)
+    nas_m = np.clip(np.interp(t_norm, kn, arr_pts[:, 5]) + float(nasal) * 0.14, 0.0, 0.85)
 
-    # Pitch contour with natural declination + playful wobble + question rise
-    base_f0 = 155.0 * pitch_f * (1.0 - 0.16 * t_norm + (0.28 * np.maximum(0.0, t_norm - 0.65) / 0.35 if is_q else 0.0))
-    base_f0 *= 1.0 + 0.03 * np.sin(2.0 * np.pi * 5.2 * t_all)
-    phase = np.cumsum(base_f0 / float(sample_rate)) % 1.0
-    # Soft Rosenberg-style glottal pulse
-    glottal = np.where(phase < 0.42, np.sin(np.pi * phase / 0.42), -0.35 * np.sin(np.pi * (phase - 0.42) / 0.58))
+    # Smooth cosine-ish envelope damping so transitions glide cleanly
+    env_win = max(5, int(round(sample_rate * 0.008)))
+    env_k = np.hanning(env_win).astype(np.float32)
+    env_k /= max(1e-6, float(env_k.sum()))
+    voiced = np.convolve(voiced, env_k, mode="same").astype(np.float32)
+    noisy = np.convolve(noisy, env_k, mode="same").astype(np.float32)
+
+    # Pitch contour with natural declination + vibrato + question rise
+    base_f0 = 152.0 * pitch_f * (1.0 - 0.15 * t_norm + (0.28 * np.maximum(0.0, t_norm - 0.65) / 0.35 if is_q else 0.0))
+    base_f0 *= 1.0 + (0.045 * vib_amt) * np.sin(2.0 * np.pi * 5.4 * t_all)
+    base_f0 = np.clip(base_f0, 65.0, 520.0)
+
+    # Glottal-synchronous pitch-period age (seconds since last glottal pulse reset)
+    f0_cum = np.cumsum(base_f0 / float(sample_rate))
+    glottal_phase = f0_cum % 1.0
+    glottal_age_s = glottal_phase / np.maximum(40.0, base_f0)
+
+    # FOF (Formant-Wave-Function) damped resonant wavelets at F1/F2/F3 + nasal pole
+    attack = 1.0 - np.exp(-glottal_age_s / 0.0012)
+    w1 = np.exp(-np.pi * 80.0 * glottal_age_s) * np.sin(2.0 * np.pi * f1 * glottal_age_s) * attack
+    w2 = np.exp(-np.pi * 110.0 * glottal_age_s) * np.sin(2.0 * np.pi * f2 * glottal_age_s) * attack
+    w3 = np.exp(-np.pi * 170.0 * glottal_age_s) * np.sin(2.0 * np.pi * f3 * glottal_age_s) * attack
+    wn = np.exp(-np.pi * 90.0 * glottal_age_s) * np.sin(2.0 * np.pi * (260.0 * t_scale) * glottal_age_s) * attack
+
+    fof_voiced = voiced * (0.56 * w1 + 0.30 * w2 + 0.14 * w3 + 0.24 * nas_m * wn)
+
+    # Bandpass-shaped fricative & plosive burst turbulence centered near F2/F3
     rng = np.random.default_rng(42)
-    fric = rng.normal(0.0, 0.5, size=total_samples).astype(np.float32)
-
-    # Resonant parallel formant wave synthesis modulated smoothly by vocal tract trajectory
-    f1_ph = np.cumsum(f1 / float(sample_rate))
+    raw_noise = rng.normal(0.0, 0.48, size=total_samples).astype(np.float32)
     f2_ph = np.cumsum(f2 / float(sample_rate))
     f3_ph = np.cumsum(f3 / float(sample_rate))
-    nas_ph = np.cumsum(260.0 / float(sample_rate))
-    tract = (
-        0.52 * np.sin(2.0 * np.pi * f1_ph)
-        + 0.30 * np.sin(2.0 * np.pi * f2_ph)
-        + 0.16 * np.sin(2.0 * np.pi * f3_ph)
-    )
-    out = voiced * glottal * (0.45 + 0.55 * tract) + nas_m * voiced * 0.25 * np.sin(2.0 * np.pi * nas_ph) + noisy * fric * (0.35 + 0.35 * np.sin(2.0 * np.pi * f2_ph))
+    # Simple one-pole smoothing followed by resonant modulation around F2/F3
+    lp_noise = np.convolve(raw_noise, np.array([0.25, 0.5, 0.25], dtype=np.float32), mode="same")
+    hp_noise = raw_noise - lp_noise
+    fric_band = lp_noise * (0.65 * np.sin(2.0 * np.pi * f2_ph)) + hp_noise * (0.55 * np.cos(2.0 * np.pi * f3_ph))
+    out = fof_voiced + noisy * fric_band * 0.92
+
     fade = min(total_samples // 6, int(sample_rate * 0.015))
     if fade > 4:
         out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)

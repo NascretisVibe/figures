@@ -27,11 +27,12 @@ from ai_lab.pngtuber import (  # noqa: E402
 from ai_lab.sprite_engines import (  # noqa: E402
     ComicSquashEngine,
     FlipbookCelEngine,
+    VerletRibbonEngine,
     create_sprite_engine,
 )
 from companion.agent_tools import execute_agent_tool  # noqa: E402
 from companion.audio import SENTENCE_VOICE_MODES, SoundEngine  # noqa: E402
-from companion.decor import default_wallpaper_for_app, resolve_prop_for_tool  # noqa: E402
+from companion.decor import FURNITURE_CATALOG, default_wallpaper_for_app, resolve_prop_for_tool  # noqa: E402
 from companion.engine_settings import get_engine_settings_schema, resolve_engine_params  # noqa: E402
 from companion.mini_apps import load_mini_app_manifest  # noqa: E402
 from companion.practice import get_track_challenges  # noqa: E402
@@ -252,9 +253,10 @@ class TestWave1To3Core(unittest.TestCase):
     def test_new_companions_core_registration_and_base_mode_invariant(self):
         self.assertEqual(list_profile_ids(include_external=False, base_only=True), ["pepako_puppet"])
         for aid, expected_cat, expected_wp, expected_prop in (
-            ("github_copilot", "dev_code", "cyber_terminal", "crt_monitor"),
-            ("obsidian", "os_web", "starlight_loft", "bookshelf_rag"),
-            ("video_player", "creative", "retro_lab", "photo_camera"),
+            ("github_copilot", "dev_code", "cyber_terminal", "git_terminal_desk"),
+            ("obsidian", "os_web", "starlight_loft", "obsidian_crystal_shelf"),
+            ("video_player", "creative", "retro_lab", "film_reel_rack"),
+            ("libresprite", "creative", "pixel_arcade", "pixel_tablet"),
         ):
             prof = get_profile(aid)
             self.assertEqual(prof["app_id"], aid)
@@ -265,6 +267,76 @@ class TestWave1To3Core(unittest.TestCase):
             man = load_mini_app_manifest(aid)
             self.assertIsNotNone(man)
             self.assertGreaterEqual(len(man["quick_actions"]), 4)
+
+        fids = {f["id"] for f in FURNITURE_CATALOG}
+        for fid in (
+            "git_terminal_desk",
+            "obsidian_crystal_shelf",
+            "film_reel_rack",
+            "pixel_tablet",
+            "octocat_plush",
+            "kdenlive_clapper",
+            "arcade_cabinet",
+            "bonsai_tree",
+            "vinyl_turntable",
+        ):
+            self.assertIn(fid, fids)
+
+    def test_verlet_ribbon_and_fof_pink_trombone_ipa(self):
+        import cairo
+        from companion.voice_engines import render_samuel_sentence_wav
+        from companion.voice_pipeline import ipa_to_samuel_frames
+
+        self.assertIn("verlet_ribbon", MOTION_STYLES)
+        vr = create_sprite_engine("verlet_ribbon")
+        self.assertIsInstance(vr, VerletRibbonEngine)
+        vr.configure({"stiffness": 0.85, "wind": 0.5, "length": 1.2, "ribbon_style": "pixel_scarf", "color_preset": "cyan"})
+        sm = PngTuberStateMachine(rng=random.Random(9))
+        sm.speaking = True
+        before_tail = list(vr._nodes[-1])
+        vr.poke(120.0, -40.0)
+        for _ in range(8):
+            vr.step(0.033, sm)
+        self.assertNotEqual(vr._nodes[-1], before_tail)
+
+        # Verify Cairo overlay renders cleanly onto an ARGB32 image surface
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 240, 240)
+        ctx = cairo.Context(surf)
+        vr.draw_overlay(ctx, sm, 120.0, 220.0, 200.0, 200.0)
+        self.assertTrue(np.any(np.frombuffer(surf.get_data(), dtype=np.uint8) > 0))
+
+        schema = get_engine_settings_schema("motion", "verlet_ribbon")
+        self.assertIsNotNone(schema)
+
+        # Diphthong glides + plosive closure/burst in deterministic offline mode
+        frames = ipa_to_samuel_frames("play tight", use_espeak=False)
+        self.assertGreaterEqual(len(frames), 8)
+        durs = [f[6] for f in frames]
+        self.assertIn(0.32, durs)  # plosive closure frame
+        self.assertIn(0.48, durs)  # plosive release burst frame
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "samuel_fof.wav"
+            res = render_samuel_sentence_wav(
+                "Hello bright pixel world?",
+                out_wav,
+                pitch=1.1,
+                speed=1.0,
+                tract_scale=0.92,
+                vibrato=0.35,
+                use_ipa=True,
+            )
+            self.assertEqual(res["engine"], "samuel_ipa")
+            self.assertGreater(res["duration_s"], 0.25)
+            self.assertTrue(out_wav.is_file())
+            with wave.open(str(out_wav), "rb") as wf:
+                data = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
+            self.assertGreater(int(np.max(np.abs(data))), 1000)
+
+        mre = MicroReactionEngine(cooldown_s=10.0)
+        rx_px = mre.evaluate("libresprite", {}, {"sheet_exported": True}, now=100.0)
+        self.assertIsNotNone(rx_px)
+        self.assertEqual(rx_px["kind"], "sheet_exported")
 
 
 if __name__ == "__main__":

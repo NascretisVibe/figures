@@ -30,6 +30,7 @@ APP_PROCESS_PATTERNS = {
     "github_copilot": ("github-copilot", "copilot"),
     "obsidian": ("obsidian",),
     "video_player": ("mpv", "haruna", "vlc"),
+    "libresprite": ("libresprite", "aseprite"),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -49,6 +50,7 @@ APP_LINK_PRIORITY = (
     "github_copilot",
     "obsidian",
     "video_player",
+    "libresprite",
     "firefox",
     "antigravity_tan",
 )

@@ -374,6 +374,14 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "control_playback": "assisted",
         "launch_player": "assisted",
     },
+    "libresprite": {
+        "status": "read_only",
+        "list_recent_sprites": "read_only",
+        "inspect_sprite": "read_only",
+        "check_pixel_quality": "read_only",
+        "export_spritesheet": "assisted",
+        "launch_libresprite": "assisted",
+    },
 }
 
 
@@ -1954,6 +1962,15 @@ def execute_agent_tool(
                         "video_player", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
                     )
                 return execute_video_action(act, params=params, rooms_dir=rooms_dir)
+
+            if clean_app == "libresprite":
+                try:
+                    from bridges.libresprite.figures_libresprite_bridge import execute_libresprite_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "libresprite", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_libresprite_action(act, params=params, allowed_roots=allowed_roots)
 
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)

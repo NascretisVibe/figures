@@ -112,6 +112,7 @@ class TestSpriteEngines(unittest.TestCase):
             "still",
             "flipbook_cel",
             "comic_squash",
+            "verlet_ribbon",
         }
         self.assertEqual(set(SPRITE_ENGINE_REGISTRY.keys()), expected)
         self.assertEqual(set(list_sprite_engines().keys()), expected)

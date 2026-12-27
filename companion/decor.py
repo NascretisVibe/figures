@@ -51,6 +51,16 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "vector_nib", "label": "Vector Pen Nib Stand", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("inkscape", "svg", "vector")},
     {"id": "photo_camera", "label": "Photo Camera (Cutout/Studio)", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("screenshot", "peek", "photo")},
     {"id": "godette_plush", "label": "Godette 3D Plushie (Spinning)", "slot": "right", "layer": "back", "category": "bridge", "unlock_xp": 0, "tool_bindings": ()},
+    # Companion Signature Props (Sheet 7)
+    {"id": "git_terminal_desk", "label": "Git Terminal Desk", "slot": "left", "layer": "back", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("github_copilot", "ide_git", "git")},
+    {"id": "obsidian_crystal_shelf", "label": "Obsidian Crystal Shelf", "slot": "left", "layer": "back", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("obsidian", "vault", "wikilink")},
+    {"id": "film_reel_rack", "label": "Cinema Film Reel Rack", "slot": "right", "layer": "back", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("video_player", "mpv", "haruna", "vlc")},
+    {"id": "pixel_tablet", "label": "Pixel-Art Drawing Tablet", "slot": "left", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("libresprite", "aseprite", "pixel", "spritesheet")},
+    {"id": "octocat_plush", "label": "Aviator Octopus Plush", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 15, "tool_bindings": ()},
+    {"id": "kdenlive_clapper", "label": "Director's Clapperboard", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("kdenlive", "mlt", "timeline")},
+    {"id": "arcade_cabinet", "label": "Mini Retro Arcade Cabinet", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 25, "tool_bindings": ()},
+    {"id": "bonsai_tree", "label": "Potted Studio Bonsai Tree", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 10, "tool_bindings": ()},
+    {"id": "vinyl_turntable", "label": "Lo-Fi Vinyl Turntable", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 20, "tool_bindings": ("lofi_tape", "vinyl")},
 ]
 
 WALLPAPER_CATALOG: List[Dict[str, Any]] = [
@@ -82,7 +92,7 @@ def default_wallpaper_for_app(app_id: Optional[str]) -> str:
         return "retro_lab"
     if key in ("firefox", "pepako_puppet", "audacity", "lmms"):
         return "cozy_cafe"
-    if key in ("libtas", "godot", "scratch", "snap", "turbowarp"):
+    if key in ("libtas", "godot", "scratch", "snap", "turbowarp", "libresprite"):
         return "pixel_arcade"
     return "studio_loft"
 
@@ -124,12 +134,18 @@ def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
         return "tas_stopwatch"
     if "blender" in low_t or ".blend" in low_t:
         return "blender_monkey"
-    if "kdenlive" in low_t or "video_player" in low_t or "mpv" in low_t or "haruna" in low_t or "vlc" in low_t or "bookmark" in low_t:
-        return "photo_camera"
+    if "libresprite" in low_t or "aseprite" in low_t or "pixel" in low_t or "spritesheet" in low_t or low_a == "libresprite":
+        return "pixel_tablet"
+    if "kdenlive" in low_t or "mlt" in low_t or low_a == "kdenlive":
+        return "kdenlive_clapper"
+    if "video_player" in low_t or "mpv" in low_t or "haruna" in low_t or "vlc" in low_t or "bookmark" in low_t or low_a == "video_player":
+        return "film_reel_rack"
     if "obsidian" in low_t or "vault" in low_t or "wikilink" in low_t or low_a == "obsidian":
-        return "bookshelf_rag"
-    if "github_copilot" in low_t or "ide_git" in low_t or "mcp" in low_t or low_a == "github_copilot":
-        return "crt_monitor"
+        return "obsidian_crystal_shelf"
+    if "github_copilot" in low_t or "ide_git" in low_t or "mcp" in low_t or "git" in low_t or low_a == "github_copilot":
+        return "git_terminal_desk"
+    if "lofi_tape" in low_t or "vinyl" in low_t:
+        return "vinyl_turntable"
     if "godot" in low_t or "tscn" in low_t or "gdscript" in low_t:
         return "godot_gear"
     if "scratch" in low_t or "snap" in low_t or "turbowarp" in low_t or "sb3" in low_t:

@@ -424,6 +424,20 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Launch mpv with --input-ipc-server=/tmp/figures-mpv.sock (or open Haruna/VLC) and ask Reel-chan to bookmark timestamps.",
         ],
     },
+    "libresprite": {
+        "target": "libresprite",
+        "title": "LibreSprite / Aseprite Pixel Art Bridge (Pixie)",
+        "kind": "auto_install",
+        "bridge_subdir": "libresprite",
+        "manifest_rel": "figures_libresprite_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-libresprite-bridge to inspect .ase/.aseprite files, check pixel hygiene, and export spritesheets via LibreSprite CLI.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install libresprite).",
+            "Open a sprite in LibreSprite/Aseprite and ask Pixie to inspect layers, tags, or export a packed sheet.",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -589,6 +603,9 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
     if gkey == "video_player":
         found = [p for p in ("mpv", "haruna", "vlc") if shutil.which(p)]
         return f"Players ready ({', '.join(found)}) + mpv IPC / MPRIS2" if found else "No mpv/haruna/vlc found on PATH (bookmarks still work)"
+    if gkey == "libresprite":
+        found = [p for p in ("libresprite", "aseprite") if shutil.which(p)]
+        return f"Pixel editor ready ({', '.join(found)}) + native .ase parser" if found else "No libresprite/aseprite on PATH (.ase/.png inspection still works)"
     return ""
 
 
@@ -601,7 +618,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -711,6 +728,7 @@ def list_all_bridge_setups(
             "github_copilot",
             "obsidian",
             "video_player",
+            "libresprite",
             "kde_konqi",
             "cachyos",
             "antigravity_tan",
@@ -728,6 +746,49 @@ def list_all_bridge_setups(
         )
         for aid in targets
     ]
+
+
+def _ensure_krita_plugin_enabled(home: Path) -> None:
+    """Non-destructively set [python] enable_figures_krita_bridge=true in kritarc."""
+    kritarc = home / ".config" / "kritarc"
+    key_line = "enable_figures_krita_bridge=true"
+    if not kritarc.exists():
+        kritarc.parent.mkdir(parents=True, exist_ok=True)
+        kritarc.write_text(f"[python]\n{key_line}\n", encoding="utf-8")
+        return
+    raw = kritarc.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    out: List[str] = []
+    in_python = False
+    saw_python = False
+    wrote_key = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_python and not wrote_key:
+                out.append(key_line)
+                wrote_key = True
+            in_python = stripped.lower() == "[python]"
+            if in_python:
+                saw_python = True
+            out.append(line)
+            continue
+        if in_python and stripped.lower().startswith("enable_figures_krita_bridge="):
+            out.append(key_line)
+            wrote_key = True
+            continue
+        out.append(line)
+    if in_python and not wrote_key:
+        out.append(key_line)
+        wrote_key = True
+    if not saw_python:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[python]")
+        out.append(key_line)
+    new_text = "\n".join(out) + "\n"
+    if new_text != raw:
+        kritarc.write_text(new_text, encoding="utf-8")
 
 
 def _write_cli_wrapper(bin_path: Path, script_path: Path) -> None:
@@ -784,7 +845,8 @@ def run_auto_bridge_install(
             if pkg_dst.exists():
                 shutil.rmtree(pkg_dst)
             shutil.copytree(src / "figures_krita_bridge", pkg_dst)
-            return True, f"Installed Krita bridge to {dst}."
+            _ensure_krita_plugin_enabled(base_home)
+            return True, f"Installed Krita bridge to {dst} (enabled in kritarc)."
         if gkey == "inkscape":
             dst = base_home / ".config" / "inkscape" / "extensions"
             dst.mkdir(parents=True, exist_ok=True)
@@ -793,7 +855,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
             script_name = "figures_video_bridge.py" if gkey == "video_player" else f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -838,7 +900,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
@@ -1073,6 +1135,7 @@ def resolve_app_launch_spec(
         "blender": ("blender", "org.blender.Blender"),
         "kdenlive": ("kdenlive", "org.kde.kdenlive"),
         "obsidian": ("obsidian", "md.obsidian.Obsidian"),
+        "libresprite": ("libresprite", "com.github.libresprite.LibreSprite"),
     }
     if clean == "video_player":
         mpv_bin = shutil.which("mpv")
