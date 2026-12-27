@@ -60,6 +60,10 @@ WALLPAPER_CATALOG: List[Dict[str, Any]] = [
     {"id": "cyber_terminal", "label": "Cyber Terminal Den", "unlock_xp": 0, "wall_rgb": (0.12, 0.16, 0.24), "floor_rgb": (0.08, 0.10, 0.16), "trim_rgb": (0.22, 0.30, 0.42), "accent_rgb": (0.24, 0.88, 1.0)},
     {"id": "cozy_cafe", "label": "Study Cafe Corner", "unlock_xp": 20, "wall_rgb": (0.93, 0.88, 0.80), "floor_rgb": (0.58, 0.42, 0.28), "trim_rgb": (0.76, 0.62, 0.46), "accent_rgb": (0.98, 0.62, 0.36)},
     {"id": "pixel_arcade", "label": "Retro 16-Bit Arcade", "unlock_xp": 35, "wall_rgb": (0.20, 0.17, 0.32), "floor_rgb": (0.14, 0.12, 0.24), "trim_rgb": (0.36, 0.30, 0.54), "accent_rgb": (1.0, 0.48, 0.78)},
+    {"id": "sakura_attic", "label": "Sakura Studio Attic", "unlock_xp": 15, "wall_rgb": (0.98, 0.91, 0.92), "floor_rgb": (0.78, 0.62, 0.48), "trim_rgb": (0.88, 0.74, 0.72), "accent_rgb": (0.95, 0.55, 0.68)},
+    {"id": "forest_cabin", "label": "Cedar Cabin Study", "unlock_xp": 25, "wall_rgb": (0.64, 0.46, 0.31), "floor_rgb": (0.45, 0.31, 0.20), "trim_rgb": (0.36, 0.24, 0.15), "accent_rgb": (0.52, 0.78, 0.46)},
+    {"id": "retro_lab", "label": "Amber Retro Lab", "unlock_xp": 40, "wall_rgb": (0.91, 0.87, 0.78), "floor_rgb": (0.22, 0.22, 0.24), "trim_rgb": (0.78, 0.54, 0.22), "accent_rgb": (1.0, 0.72, 0.18)},
+    {"id": "starlight_loft", "label": "Starlight Astronomy Loft", "unlock_xp": 60, "wall_rgb": (0.11, 0.13, 0.26), "floor_rgb": (0.22, 0.16, 0.13), "trim_rgb": (0.30, 0.26, 0.46), "accent_rgb": (0.98, 0.86, 0.44)},
 ]
 
 _WALLPAPER_MAP = {w["id"]: w for w in WALLPAPER_CATALOG}

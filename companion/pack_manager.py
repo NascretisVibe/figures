@@ -575,12 +575,13 @@ def export_private_pack_server(
             )
             created_zips.append(zpath)
 
-    # Bundle shared Room Mode furniture props & wallpapers if present
+    # Bundle shared Room Mode furniture props, charms & wallpapers if present
     decor_root = _REPO_ROOT / "assets" / "decor"
     furn_dir = decor_root / "furniture"
+    charms_dir = decor_root / "charms"
     wp_dir = decor_root / "wallpapers"
     decor_files: List[tuple[Path, str]] = []
-    for sub_dir, sub_name in ((furn_dir, "furniture"), (wp_dir, "wallpapers")):
+    for sub_dir, sub_name in ((furn_dir, "furniture"), (charms_dir, "charms"), (wp_dir, "wallpapers")):
         if sub_dir.is_dir():
             for fp in sorted(sub_dir.iterdir()):
                 if fp.is_file() and not fp.name.startswith(".") and fp.suffix.lower() in (".png", ".glb", ".obj", ".svg"):
