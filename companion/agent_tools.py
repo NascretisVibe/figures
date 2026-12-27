@@ -353,8 +353,25 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "diff_summary": "read_only",
         "list_workspace_repos": "read_only",
         "mcp_config_snippet": "read_only",
+        "gh_repo_info": "read_only",
+        "gh_list_repos": "read_only",
+        "gh_list_issues": "read_only",
+        "gh_list_prs": "read_only",
+        "gh_pr_diff": "read_only",
+        "gh_workflow_runs": "read_only",
+        "gh_notifications": "read_only",
+        "list_projects": "read_only",
+        "resolve_project": "read_only",
+        "list_peer_tasks": "read_only",
         "send_peer_handoff": "assisted",
         "launch_copilot": "assisted",
+        "gh_create_issue": "assisted",
+        "gh_comment_issue": "assisted",
+        "register_project": "assisted",
+        "delegate_peer_task": "assisted",
+        "claim_peer_task": "assisted",
+        "complete_peer_task": "assisted",
+        "wake_antigravity": "assisted",
     },
     "obsidian": {
         "status": "read_only",
@@ -991,6 +1008,29 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
         except ImportError:
             pass
     b_decl = _build_app_bridge_tool_declaration(clean_app)
+    read_tools.append(
+        {
+            "name": "order_furniture",
+            "description": (
+                "Queue a custom furniture/prop Mail-Order for this companion's 2D room "
+                "(fulfilled in batches via Antigravity NB3 or optional Gemini Express API)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "item_name": {"type": "STRING", "description": "Short prop name (e.g. 'Starry Desk Mug')."},
+                    "description": {"type": "STRING", "description": "Visual details for the prop."},
+                    "style_preset": {
+                        "type": "STRING",
+                        "description": "One of: sticker_cutout, pen_ink, pixel_dither, cel_flat, blueprint, woodcut_cozy, diorama_clay.",
+                    },
+                    "layer": {"type": "STRING", "description": "'back' (cozy decor) or 'fore' (draggable prop)."},
+                    "slot": {"type": "STRING", "description": "'left' or 'right'."},
+                },
+                "required": ["item_name"],
+            },
+        }
+    )
     if b_decl is not None:
         read_tools.append(b_decl)
     return read_tools + write_tools
@@ -2156,6 +2196,20 @@ def execute_agent_tool(
                     port=int(cfg_now.get("companion_port") or 18421),
                 )
             return {"ok": False, "error": f"Unknown firefox_kit_tool action: {act!r}"}
+
+        if tname == "order_furniture":
+            from .furniture_orders import place_furniture_order
+
+            return place_furniture_order(
+                app_id=clean_app,
+                item_name=str(a.get("item_name") or ""),
+                description=str(a.get("description") or ""),
+                style_preset=str(a.get("style_preset") or "sticker_cutout"),
+                layer=str(a.get("layer") or "back"),
+                slot=str(a.get("slot") or "right"),
+                requested_by=clean_app,
+                rooms_dir=rooms_dir,
+            )
 
         if tname == "zoom_vision_region":
             from .vision_opt import get_default_vision_session

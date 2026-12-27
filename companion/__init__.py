@@ -22,9 +22,12 @@ from .brain import ask_companion, format_app_state
 from .decor import (
     CHARM_CATALOG,
     FURNITURE_CATALOG,
+    FURNITURE_STYLE_CATALOG,
     MINI_AGENT_CATALOG,
     RoomDecorStage,
+    list_custom_furniture,
     resolve_decor_asset_path,
+    resolve_furniture_style,
 )
 from .fonts import (
     DEFAULT_COMPANION_FONTS,
@@ -205,11 +208,14 @@ __all__ = [
     "DEFAULT_EXTERNAL_AUDIO_ROOT",
     "resolve_external_audio_root",
     "FURNITURE_CATALOG",
+    "FURNITURE_STYLE_CATALOG",
     "GIBBERLINK_PROTOCOLS",
     "HeuristicEngine",
     "MINI_AGENT_CATALOG",
     "MascotRoamer",
     "RoomDecorStage",
+    "list_custom_furniture",
+    "resolve_furniture_style",
     "SPRITE_ENGINE_REGISTRY",
     "ClockworkMechanicalEngine",
     "PaperDollCutoutEngine",

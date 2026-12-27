@@ -20,11 +20,14 @@ from .decor import (
     DEFAULT_ASSETS_DIR,
     DEFAULT_ROOMS_DIR,
     FURNITURE_CATALOG,
+    FURNITURE_STYLE_CATALOG,
     WALLPAPER_CATALOG,
     default_wallpaper_for_app,
     get_unlocked_room_items,
+    list_custom_furniture,
     resolve_decor_asset_path,
     resolve_decor_mesh_path,
+    resolve_furniture_style,
     resolve_prop_for_tool,
     resolve_wallpaper_path,
     style_hint_for_app,
@@ -33,6 +36,7 @@ from .profiles import get_companion_siblings, get_profile, resolve_character_sty
 
 _FURN_MAP: Dict[str, Dict[str, Any]] = {f["id"]: f for f in FURNITURE_CATALOG}
 _WP_MAP: Dict[str, Dict[str, Any]] = {w["id"]: w for w in WALLPAPER_CATALOG}
+_FURN_STYLE_IDS = frozenset(s["id"] for s in FURNITURE_STYLE_CATALOG)
 
 _BACK_SLOTS_X: Tuple[float, ...] = (0.14, 0.86, 0.28, 0.72, 0.08, 0.92, 0.38, 0.62)
 _GRAVITY_PX_S2 = 920.0
@@ -152,6 +156,7 @@ class InteractiveRoomStage:
 
         self.enabled: bool = False
         self.wallpaper_id: str = "auto"
+        self.furniture_style: str = "auto"
         self.playful_interrupt: bool = False
         self.guest_visits_enabled: bool = True
         self.bond_xp: int = 0
@@ -185,6 +190,12 @@ class InteractiveRoomStage:
         """Update normalized system load (0.0..1.0) for ambient window/backdrop tint."""
         self.system_load = max(0.0, min(1.0, float(load_norm or 0.0)))
 
+    def _furn_lookup(self) -> Dict[str, Dict[str, Any]]:
+        merged = dict(_FURN_MAP)
+        for item in list_custom_furniture(self.app_id, rooms_dir=self.rooms_dir):
+            merged[item["id"]] = item
+        return merged
+
     def sync_from_decor(self, decor: Optional[Dict[str, Any]], app_id: Optional[str] = None) -> None:
         if app_id is not None:
             new_app = (app_id or "gimp").strip().lower()
@@ -194,23 +205,26 @@ class InteractiveRoomStage:
                 self.gaze_target_norm = None
             self.app_id = new_app
         d = decor if isinstance(decor, dict) else {}
+        furn_map = self._furn_lookup()
         self.enabled = bool(d.get("room_mode_enabled", False))
         wp = str(d.get("room_wallpaper") or "auto").strip().lower()
         self.wallpaper_id = wp if wp in _WP_MAP else "auto"
+        fs = str(d.get("room_furniture_style") or "auto").strip().lower()
+        self.furniture_style = fs if fs in _FURN_STYLE_IDS else "auto"
         self.playful_interrupt = bool(d.get("room_playful_interrupt", False))
         self.guest_visits_enabled = bool(d.get("room_guest_visits_enabled", True))
         self.bond_xp = max(0, int(d.get("room_bond_xp", 0) or 0))
         raw_back = d.get("room_back_decor")
         if isinstance(raw_back, list):
-            self.back_decor_ids = [fid for fid in raw_back if fid in _FURN_MAP]
+            self.back_decor_ids = [fid for fid in raw_back if fid in furn_map]
         raw_fore = d.get("room_fore_props")
         if isinstance(raw_fore, list):
-            self.pinned_fore_prop_ids = [fid for fid in raw_fore if fid in _FURN_MAP]
+            self.pinned_fore_prop_ids = [fid for fid in raw_fore if fid in furn_map]
         raw_pos = d.get("room_back_positions")
         if isinstance(raw_pos, dict):
             cleaned_pos: Dict[str, List[float]] = {}
             for k, v in raw_pos.items():
-                if k in _FURN_MAP and isinstance(v, (list, tuple)) and len(v) == 2:
+                if k in furn_map and isinstance(v, (list, tuple)) and len(v) == 2:
                     try:
                         cleaned_pos[k] = [max(0.06, min(0.94, float(v[0]))), max(0.12, min(0.96, float(v[1])))]
                     except (TypeError, ValueError):
@@ -226,6 +240,7 @@ class InteractiveRoomStage:
         return {
             "room_mode_enabled": bool(self.enabled),
             "room_wallpaper": self.wallpaper_id,
+            "room_furniture_style": self.furniture_style,
             "room_playful_interrupt": bool(self.playful_interrupt),
             "room_bond_xp": int(self.bond_xp),
             "room_guest_visits_enabled": bool(self.guest_visits_enabled),
@@ -246,7 +261,7 @@ class InteractiveRoomStage:
         return max(40.0, self.stage_h - 10.0)
 
     def _home_pos_for(self, prop_id: str) -> Tuple[float, float]:
-        info = _FURN_MAP.get(prop_id) or {}
+        info = self._furn_lookup().get(prop_id) or {}
         slot = info.get("slot", "right")
         offset = self.mascot_w * 0.44
         base_x = self.anchor_x - offset if slot == "left" else self.anchor_x + offset
@@ -343,9 +358,13 @@ class InteractiveRoomStage:
 
         # Shift-drag repositions back-wall decor items (saved in room_back_positions)
         if shift_held and self.back_decor_ids:
+            furn_map = self._furn_lookup()
             unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
             for idx, fid in enumerate(self.back_decor_ids):
-                if fid not in _FURN_MAP or fid not in unlocked:
+                info = furn_map.get(fid)
+                if not info:
+                    continue
+                if info.get("category") != "custom" and fid not in unlocked:
                     continue
                 bx, by, bsz = self._back_item_pos(fid, idx)
                 cy = by - bsz * 0.42
@@ -643,11 +662,16 @@ class InteractiveRoomStage:
         circ = circadian_phase_for_hour(hour=hour)
         floor_y = self._floor_y()
         style_hint = style_hint_for_app(self.app_id)
+        resolved_fstyle = resolve_furniture_style(self.furniture_style, self.app_id)
+        furn_map = self._furn_lookup()
 
         unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
         back_furniture: List[Dict[str, Any]] = []
         for idx, fid in enumerate(self.back_decor_ids):
-            if fid not in _FURN_MAP or fid not in unlocked:
+            info = furn_map.get(fid)
+            if not info:
+                continue
+            if info.get("category") != "custom" and fid not in unlocked:
                 continue
             bx, by, bsz = self._back_item_pos(fid, idx)
             back_furniture.append(
@@ -657,6 +681,7 @@ class InteractiveRoomStage:
                     "y": by,
                     "size": bsz,
                     "style_hint": style_hint,
+                    "furniture_style": resolved_fstyle,
                     "asset_path": resolve_decor_asset_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "mesh_path": resolve_decor_mesh_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "spin_angle": self.elapsed_s * 1.1,
@@ -695,6 +720,7 @@ class InteractiveRoomStage:
                     "snatched": bool(body.get("snatched")),
                     "glow_alpha": glow,
                     "style_hint": style_hint,
+                    "furniture_style": resolved_fstyle,
                     "asset_path": resolve_decor_asset_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "mesh_path": resolve_decor_mesh_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "spin_angle": self.elapsed_s * 1.25,

@@ -100,6 +100,7 @@ from .ui import (  # noqa: E402
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_kami_hub_dialog,
+    open_peer_hub_dialog,
     open_room_hub_dialog,
 )
 from .extensions import (  # noqa: E402
@@ -3288,6 +3289,7 @@ def run_companion_app(
             "open_studio": _open_companion_studio_dialog,
             "open_forge_packs": _open_forge_packs_dialog,
             "open_kami_hub": _open_kami_hub_dialog,
+            "open_peer_hub": _open_peer_hub_dialog,
             "open_room_hub": _open_room_hub_dialog,
             "open_decor": _open_decor_dialog,
             "open_practice": _open_practice_dialog,
@@ -3329,6 +3331,9 @@ def run_companion_app(
 
     def _open_kami_hub_dialog():
         open_kami_hub_dialog(_make_ui_ctx())
+
+    def _open_peer_hub_dialog():
+        open_peer_hub_dialog(_make_ui_ctx())
 
     def _open_room_hub_dialog():
         open_room_hub_dialog(_make_ui_ctx())
@@ -6051,6 +6056,22 @@ def run_companion_app(
             msg = f"Dropped {layer_name}. {lesson_note}".strip()
             _append_chat("Wilber Demo", msg)
             _speak_in_bubble(lesson_note or f"Added {layer_name}!", mood="happy")
+            return
+        if payload.get("event") == "furniture_delivered":
+            d_app = str(payload.get("app") or state["app_id"]).strip().lower()
+            item_name = str(payload.get("item_name") or payload.get("item_id") or "custom prop")
+            if d_app == state["app_id"]:
+                d_now = load_room_decor(d_app)
+                decor_stage.sync_from_decor(d_now, app_id=d_app)
+                room_stage.sync_from_decor(d_now, app_id=d_app)
+                if hasattr(canvas, "clear_furniture_style_cache"):
+                    canvas.clear_furniture_style_cache()
+                if canvas.refresh_canvas_size():
+                    state["last_mascot_h"] = None
+                    mascot_win.resize(1, 1)
+                canvas.queue_draw()
+                _speak_in_bubble(f"Package delivered! Unboxed {item_name}!", mood="happy")
+            status_lbl.set_text(f"Mail-Order delivered for {d_app}: {item_name}")
             return
         if payload.get("event") == "peer_handoff":
             peer_from = str(payload.get("from") or "peer").strip()[:40]

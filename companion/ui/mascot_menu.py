@@ -75,6 +75,14 @@ def build_mascot_context_menu(ctx: dict):
         m_cachy = Gtk.MenuItem(label="CachyOS System Tools")
         m_cachy.set_submenu(c_sub)
         menu.append(m_cachy)
+    elif state["app_id"] == "github_copilot":
+        gh_sub = Gtk.Menu()
+        m_gh_hub = Gtk.MenuItem(label="Peer Handoff & GitHub Hub...")
+        m_gh_hub.connect("activate", lambda _i: ctx["open_peer_hub"]())
+        gh_sub.append(m_gh_hub)
+        m_gh = Gtk.MenuItem(label="GitHub & Peer Tools")
+        m_gh.set_submenu(gh_sub)
+        menu.append(m_gh)
     elif state["app_id"].startswith("kde_") and ctx["has_kameleon_tools"]:
         kde_sub = Gtk.Menu()
         for klabel, kcb in ctx["kde_menu_items"]:
@@ -396,6 +404,8 @@ def build_mascot_context_menu(ctx: dict):
     m_kami.connect("activate", lambda _i: ctx["open_kami_hub"]())
     m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
     m_hub.connect("activate", lambda _i: ctx["open_room_hub"]())
+    m_peer_hub = Gtk.MenuItem(label="Peer Handoff & GitHub Hub...")
+    m_peer_hub.connect("activate", lambda _i: ctx["open_peer_hub"]())
     m_room_mode = Gtk.CheckMenuItem(label="Interactive 2D Room Mode")
     m_room_mode.set_active(bool(room_stage.enabled))
 
@@ -411,7 +421,7 @@ def build_mascot_context_menu(ctx: dict):
     m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
     m_decor.connect("activate", lambda _i: ctx["open_decor"]())
     _pmode_menu = get_practice_mode(state["app_id"])
-    ws_items = [m_studio, m_kami, m_hub, m_room_mode, m_decor]
+    ws_items = [m_studio, m_kami, m_peer_hub, m_hub, m_room_mode, m_decor]
     if _pmode_menu != "hidden":
         m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
         m_practice.connect("activate", lambda _i: ctx["open_practice"]())

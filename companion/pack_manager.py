@@ -68,6 +68,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_svg_canvas_and_kdenlive.py",
         "tests/test_peer_mcp_obsidian_video_bridges.py",
         "tests/test_libresprite_and_mcp_wiring.py",
+        "tests/test_github_and_peer_mcp_v2.py",
         "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }

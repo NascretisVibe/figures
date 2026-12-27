@@ -233,6 +233,112 @@ def style_hint_for_app(app_id: Optional[str]) -> str:
         return "vector"
     return "cyber_neon"
 
+
+FURNITURE_STYLE_CATALOG: List[Dict[str, str]] = [
+    {"id": "auto", "label": "Auto (Match Companion)"},
+    {"id": "clean", "label": "Clean Original PNG"},
+    {"id": "sticker_cutout", "label": "Die-Cut Sticker Border"},
+    {"id": "pen_ink", "label": "Pen & Ink Sketch"},
+    {"id": "pixel_dither", "label": "Pixel Art (Bayer Dither)"},
+    {"id": "cel_flat", "label": "Cel-Shaded Cartoon"},
+    {"id": "blueprint", "label": "Technical Blueprint"},
+    {"id": "woodcut_cozy", "label": "Cozy Print / Woodcut"},
+]
+_FURN_STYLE_IDS = frozenset(s["id"] for s in FURNITURE_STYLE_CATALOG)
+
+
+def resolve_furniture_style(style_id: Optional[str], app_id: Optional[str] = None) -> str:
+    """Resolve ``'auto'`` or unknown furniture style ID to a concrete live filter name."""
+    clean = str(style_id or "auto").strip().lower()
+    if clean != "auto" and clean in _FURN_STYLE_IDS:
+        return clean
+    key = (app_id or "gimp").strip().lower()
+    if key == "obsidian":
+        return "pen_ink"
+    if key in ("libresprite", "libtas"):
+        return "pixel_dither"
+    if key in ("gimp", "pepako_puppet"):
+        return "sticker_cutout"
+    if key in ("krita", "godot", "scratch", "snap", "turbowarp"):
+        return "cel_flat"
+    if key in ("blender", "cachyos", "github_copilot", "inkscape") or key.startswith("antigravity_"):
+        return "blueprint"
+    if key in ("firefox", "audacity", "lmms", "video_player", "kdenlive"):
+        return "woodcut_cozy"
+    return "sticker_cutout"
+
+
+def list_custom_furniture(
+    app_id: Optional[str] = None,
+    rooms_dir: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Discover custom/delivered furniture from ``rooms/<app_id>/decor/furniture/``."""
+    import json
+
+    clean_app = (app_id or "").strip().lower()
+    if not clean_app:
+        return []
+    r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    furn_dir = r_dir / clean_app / "decor" / "furniture"
+    if not furn_dir.is_dir():
+        return []
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    cat_file = furn_dir / "_custom_catalog.json"
+    if cat_file.is_file():
+        try:
+            loaded = json.loads(cat_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                for entry in loaded:
+                    if not isinstance(entry, dict):
+                        continue
+                    fid = str(entry.get("id") or "").strip().lower()
+                    if not fid:
+                        continue
+                    by_id[fid] = {
+                        "id": fid,
+                        "label": str(entry.get("label") or fid.replace("_", " ").title()),
+                        "slot": "left" if str(entry.get("slot") or "right") == "left" else "right",
+                        "layer": "fore" if str(entry.get("layer") or "back") == "fore" else "back",
+                        "category": "custom",
+                        "unlock_xp": 0,
+                        "style_preset": str(entry.get("style_preset") or "sticker_cutout"),
+                        "tool_bindings": tuple(entry.get("tool_bindings") or ()),
+                    }
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    for png in sorted(furn_dir.glob("*.png")):
+        fid = png.stem.strip().lower()
+        if not fid or fid.startswith("_") or fid.startswith("."):
+            continue
+        if fid not in by_id and fid not in _FURNITURE_MAP:
+            by_id[fid] = {
+                "id": fid,
+                "label": fid.removeprefix("custom_").replace("_", " ").title(),
+                "slot": "right",
+                "layer": "back",
+                "category": "custom",
+                "unlock_xp": 0,
+                "style_preset": "sticker_cutout",
+                "tool_bindings": (),
+            }
+    return list(by_id.values())
+
+
+def get_effective_furniture_catalog(
+    app_id: Optional[str] = None,
+    rooms_dir: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Return built-in FURNITURE_CATALOG merged with room-specific custom furniture."""
+    out = list(FURNITURE_CATALOG)
+    seen = {f["id"] for f in out}
+    for item in list_custom_furniture(app_id=app_id, rooms_dir=rooms_dir):
+        if item["id"] not in seen:
+            seen.add(item["id"])
+            out.append(item)
+    return out
+
 MINI_AGENT_CATALOG: List[Dict[str, Any]] = [
     {"id": "helium_agent", "label": "Helium-tan", "pack": "helium_agent", "badge_rgb": (1.0, 0.82, 0.35)},
     {"id": "neon_agent", "label": "Neon-tan", "pack": "neon_agent", "badge_rgb": (0.30, 0.80, 0.98)},
@@ -356,6 +462,7 @@ class RoomDecorStage:
         self.pinned_furniture: List[str] = []
         self.pinned_agents: List[str] = []
         self.auto_hook_agents: bool = True
+        self.furniture_style: str = "auto"
 
         self.temp_charms: Dict[str, float] = {}
         self.temp_agents: Dict[str, Dict[str, Any]] = {}
@@ -363,14 +470,23 @@ class RoomDecorStage:
         self.nano_banana_target_agent: Optional[str] = None
         self.elapsed_s: float = 0.0
 
+    def _effective_furn_map(self) -> Dict[str, Dict[str, Any]]:
+        m = dict(_FURNITURE_MAP)
+        for item in list_custom_furniture(self.app_id, rooms_dir=self.rooms_dir):
+            m[item["id"]] = item
+        return m
+
     def sync_from_decor(self, decor: Optional[Dict[str, Any]], app_id: Optional[str] = None) -> None:
         if app_id is not None:
             self.app_id = (app_id or "gimp").strip().lower()
         d = decor if isinstance(decor, dict) else {}
+        furn_map = self._effective_furn_map()
         self.pinned_charms = [cid for cid in (d.get("charms") or []) if cid in _CHARM_MAP]
-        self.pinned_furniture = [fid for fid in (d.get("furniture") or []) if fid in _FURNITURE_MAP]
+        self.pinned_furniture = [fid for fid in (d.get("furniture") or []) if fid in furn_map]
         self.pinned_agents = [aid for aid in (d.get("orbiting_helpers") or []) if aid in _AGENT_MAP]
         self.auto_hook_agents = bool(d.get("auto_hook_agents", True))
+        raw_style = str(d.get("room_furniture_style") or "auto").strip().lower()
+        self.furniture_style = raw_style if raw_style in _FURN_STYLE_IDS else "auto"
         for aid in self.pinned_agents:
             self._ensure_agent_phys(aid)
 
@@ -597,11 +713,15 @@ class RoomDecorStage:
             front.sort(key=lambda e: e["z"])
 
         furn_style = style_hint_for_app(self.app_id)
+        resolved_fstyle = resolve_furniture_style(self.furniture_style, self.app_id)
+        furn_map = self._effective_furn_map()
         furniture: List[Dict[str, Any]] = []
         left_idx = 0
         right_idx = 0
         for fid in self.pinned_furniture:
-            info = _FURNITURE_MAP[fid]
+            info = furn_map.get(fid)
+            if not info:
+                continue
             if info["slot"] == "left":
                 fx = anchor_x - mascot_w * 0.47 - left_idx * 26.0
                 left_idx += 1
@@ -615,6 +735,7 @@ class RoomDecorStage:
                     "y": anchor_y - 4.0,
                     "size": 40.0,
                     "style_hint": furn_style,
+                    "furniture_style": resolved_fstyle,
                     "asset_path": resolve_decor_asset_path(
                         "furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir
                     ),

@@ -6,7 +6,21 @@ import subprocess
 import threading
 
 from ai_lab.pngtuber import MOTION_STYLES, SPRITE_FX_CATALOG, STAGE_FRAMES
-from companion.decor import CHARM_CATALOG, FURNITURE_CATALOG, MINI_AGENT_CATALOG, WALLPAPER_CATALOG
+from companion.decor import (
+    CHARM_CATALOG,
+    FURNITURE_CATALOG,
+    FURNITURE_STYLE_CATALOG,
+    MINI_AGENT_CATALOG,
+    WALLPAPER_CATALOG,
+    list_custom_furniture,
+)
+from companion.furniture_orders import (
+    ORDER_STYLE_PRESETS,
+    cancel_furniture_order,
+    list_furniture_orders,
+    place_furniture_order,
+    try_express_gemini_delivery,
+)
 from companion.engine_settings import resolve_engine_params
 from companion.orchestrator import (
     apply_approved_request,
@@ -377,6 +391,8 @@ def open_room_hub_dialog(ctx: dict) -> None:
 
 def open_decor_dialog(ctx: dict) -> None:
     Gtk = ctx["Gtk"]
+    GLib = ctx["GLib"]
+    cfg = ctx["cfg"]
     state = ctx["state"]
     chat_win = ctx["chat_win"]
     mascot_win = ctx["mascot_win"]
@@ -416,6 +432,12 @@ def open_decor_dialog(ctx: dict) -> None:
         wp_combo.append(wp_it["id"], wp_it["label"] if need <= room_stage.bond_xp else f"{wp_it['label']} (Bond {need} XP)")
     wp_combo.set_active_id(room_stage.wallpaper_id if room_stage.wallpaper_id in unlocked_now["wallpapers"] else "auto")
     r_top.pack_start(wp_combo, True, True, 0)
+    r_top.pack_start(Gtk.Label(label="Style:"), False, False, 0)
+    fstyle_combo = Gtk.ComboBoxText()
+    for fs_it in FURNITURE_STYLE_CATALOG:
+        fstyle_combo.append(fs_it["id"], fs_it["label"])
+    fstyle_combo.set_active_id(getattr(room_stage, "furniture_style", "auto") or "auto")
+    r_top.pack_start(fstyle_combo, False, False, 0)
     bond_lbl = Gtk.Label(xalign=1.0)
     bond_info = room_stage.compute_room_plan(320, 260, 160, 240, 160, 160)["bond"]
     bond_lbl.set_markup(f"<b>Bond Lv.{bond_info['level']}</b> ({bond_info['xp']} XP)")
@@ -485,14 +507,145 @@ def open_decor_dialog(ctx: dict) -> None:
     tool_items = [f for f in FURNITURE_CATALOG if f.get("category") == "tool"]
     cozy_items = [f for f in FURNITURE_CATALOG if f.get("category") == "cozy"]
     bridge_items = [f for f in FURNITURE_CATALOG if f.get("category") == "bridge"]
+    custom_items = list_custom_furniture(state["app_id"])
+    custom_back_checks, custom_fore_checks = {}, {}
 
     cols.pack_start(_make_col("Charms (2.5D)", CHARM_CATALOG, decor_stage.pinned_charms, charm_checks), True, True, 0)
     cols.pack_start(_make_col("Room Tool Props", tool_items, room_stage.pinned_fore_prop_ids, fore_checks), True, True, 0)
     cols.pack_start(_make_col("Cozy Back Decor", cozy_items, room_stage.back_decor_ids, back_checks, check_xp=True), True, True, 0)
     cols.pack_start(_make_col("Bridge Gadgets", bridge_items, decor_stage.pinned_furniture, furn_checks), True, True, 0)
+    if custom_items:
+        cvbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        clbl = Gtk.Label(xalign=0.0)
+        clbl.set_markup("<b>Custom / Delivered</b>")
+        cvbox.pack_start(clbl, False, False, 2)
+        for cit in custom_items:
+            cid = cit["id"]
+            is_fore = cit.get("layer") == "fore"
+            cb = Gtk.CheckButton(label=f"{cit['label']} ({'prop' if is_fore else 'back'})")
+            cb.set_active(cid in (room_stage.pinned_fore_prop_ids if is_fore else room_stage.back_decor_ids))
+            if is_fore:
+                custom_fore_checks[cid] = cb
+            else:
+                custom_back_checks[cid] = cb
+            cvbox.pack_start(cb, False, False, 0)
+        cols.pack_start(cvbox, True, True, 0)
     cols.pack_start(_make_col("Mini-Agents", MINI_AGENT_CATALOG, decor_stage.pinned_agents, agent_checks), True, True, 0)
     scroll_cols.add(cols)
     area.pack_start(scroll_cols, True, True, 0)
+
+    # Mail-Order Furniture Desk (NB3 batch MCP queue + optional single-shot Gemini Express API)
+    mo_exp = Gtk.Expander(label="Mail-Order Furniture Desk (NB3 Batch Queue & Express API)")
+    mo_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    mo_box.set_border_width(6)
+    mo_form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    mo_name = Gtk.Entry()
+    mo_name.set_placeholder_text("Item name (e.g. Retro Lamp)")
+    mo_desc = Gtk.Entry()
+    mo_desc.set_placeholder_text("Short description")
+    mo_style = Gtk.ComboBoxText()
+    for st_k, st_v in ORDER_STYLE_PRESETS.items():
+        mo_style.append(st_k, st_v["label"])
+    mo_style.set_active_id("sticker_cutout")
+    mo_layer = Gtk.ComboBoxText()
+    mo_layer.append("back", "Back Decor")
+    mo_layer.append("fore", "Fore Prop")
+    mo_layer.set_active_id("back")
+    mo_order_btn = Gtk.Button(label="Order (NB3 MCP Queue)")
+    mo_express_btn = Gtk.Button(label="Express (Gemini API)")
+    mo_form.pack_start(mo_name, True, True, 0)
+    mo_form.pack_start(mo_desc, True, True, 0)
+    mo_form.pack_start(mo_style, False, False, 0)
+    mo_form.pack_start(mo_layer, False, False, 0)
+    mo_box.pack_start(mo_form, False, False, 0)
+    mo_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    mo_btns.pack_start(mo_order_btn, False, False, 0)
+    mo_btns.pack_start(mo_express_btn, False, False, 0)
+    mo_box.pack_start(mo_btns, False, False, 0)
+
+    mo_scroll = Gtk.ScrolledWindow()
+    mo_scroll.set_min_content_height(78)
+    mo_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    mo_scroll.add(mo_list)
+    mo_box.pack_start(mo_scroll, True, True, 0)
+    mo_exp.add(mo_box)
+    area.pack_start(mo_exp, False, False, 0)
+
+    def _run_express(oid: str):
+        status_lbl.set_text(f"Requesting Express Gemini delivery for {oid}…")
+
+        def _worker():
+            res = try_express_gemini_delivery(oid, config=cfg)
+
+            def _done():
+                if res.get("ok"):
+                    d_now = load_room_decor(state["app_id"])
+                    room_stage.sync_from_decor(d_now, app_id=state["app_id"])
+                    decor_stage.sync_from_decor(d_now, app_id=state["app_id"])
+                    if hasattr(canvas, "clear_furniture_style_cache"):
+                        canvas.clear_furniture_style_cache()
+                    canvas.queue_draw()
+                    status_lbl.set_text(f"Delivered custom prop: {res['order']['item_name']}!")
+                else:
+                    status_lbl.set_text(f"Express ({res.get('status')}): {res.get('error')}")
+                _rebuild_orders()
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _rebuild_orders():
+        for ch in list(mo_list.get_children()):
+            mo_list.remove(ch)
+        orders = list_furniture_orders(app_id=state["app_id"])
+        if not orders:
+            mo_list.pack_start(Gtk.Label(label="(No furniture orders for this room yet.)", xalign=0.0), False, False, 0)
+        for o in orders[:12]:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            lbl = Gtk.Label(
+                label=f"[{o.get('status', 'ordered')}] {o.get('item_name')} ({o.get('style_preset')}, {o.get('layer')})",
+                xalign=0.0,
+            )
+            lbl.set_ellipsize(2)
+            row.pack_start(lbl, True, True, 0)
+            if o.get("status") in ("ordered", "quota_paused"):
+                rt_b = Gtk.Button(label="Retry Express")
+                rt_b.connect("clicked", lambda _b, oid=o["id"]: _run_express(oid))
+                row.pack_end(rt_b, False, False, 0)
+                cn_b = Gtk.Button(label="Cancel")
+                cn_b.connect("clicked", lambda _b, oid=o["id"]: (cancel_furniture_order(oid), _rebuild_orders()))
+                row.pack_end(cn_b, False, False, 0)
+            mo_list.pack_start(row, False, False, 0)
+        mo_list.show_all()
+
+    def _place_from_form(express: bool):
+        nm = mo_name.get_text().strip()
+        if not nm:
+            status_lbl.set_text("Enter an item name to place a furniture order.")
+            return
+        res = place_furniture_order(
+            app_id=state["app_id"],
+            item_name=nm,
+            description=mo_desc.get_text().strip(),
+            style_preset=mo_style.get_active_id() or "sticker_cutout",
+            layer=mo_layer.get_active_id() or "back",
+        )
+        if not res.get("ok"):
+            status_lbl.set_text(f"Order failed: {res.get('error')}")
+            return
+        mo_name.set_text("")
+        mo_desc.set_text("")
+        _rebuild_orders()
+        oid = res["order"]["id"]
+        if express:
+            _run_express(oid)
+        else:
+            status_lbl.set_text(f"Queued Mail-Order {oid} for NB3 batch delivery!")
+
+    mo_order_btn.connect("clicked", lambda _b: _place_from_form(False))
+    mo_express_btn.connect("clicked", lambda _b: _place_from_form(True))
+    _rebuild_orders()
 
     auto_cb = Gtk.CheckButton(label="Auto-spawn bouncy Mini-Agents on live Antigravity hooks")
     auto_cb.set_active(decor_stage.auto_hook_agents)
@@ -529,16 +682,25 @@ def open_decor_dialog(ctx: dict) -> None:
         sel_wp = wp_combo.get_active_id() or "auto"
         if sel_wp in unlocked_now["wallpapers"]:
             room_stage.wallpaper_id = sel_wp
+        sel_fs = fstyle_combo.get_active_id() or "auto"
+        room_stage.furniture_style = sel_fs
+        decor_stage.furniture_style = sel_fs
         room_stage.playful_interrupt = pi_cb.get_active()
         room_stage.guest_visits_enabled = gv_cb.get_active()
-        room_stage.back_decor_ids = [fid for fid, cb in back_checks.items() if cb.get_active()]
-        room_stage.pinned_fore_prop_ids = [fid for fid, cb in fore_checks.items() if cb.get_active()]
+        room_stage.back_decor_ids = [
+            fid for fid, cb in {**back_checks, **custom_back_checks}.items() if cb.get_active()
+        ]
+        room_stage.pinned_fore_prop_ids = [
+            fid for fid, cb in {**fore_checks, **custom_fore_checks}.items() if cb.get_active()
+        ]
         for fid in room_stage.pinned_fore_prop_ids:
             room_stage._ensure_prop_body(fid, temporary=False)
         for fid in list(room_stage.props.keys()):
             if fid not in room_stage.pinned_fore_prop_ids and not room_stage.props[fid].get("temporary"):
                 del room_stage.props[fid]
         ctx["save_voice_decor"]()
+        if hasattr(canvas, "clear_furniture_style_cache"):
+            canvas.clear_furniture_style_cache()
         if canvas.refresh_canvas_size():
             state["last_mascot_h"] = None
             mascot_win.resize(1, 1)
@@ -549,11 +711,14 @@ def open_decor_dialog(ctx: dict) -> None:
         + list(furn_checks.values())
         + list(back_checks.values())
         + list(fore_checks.values())
+        + list(custom_back_checks.values())
+        + list(custom_fore_checks.values())
         + list(agent_checks.values())
         + [auto_cb, room_en_cb, pi_cb, gv_cb]
     ):
         cb.connect("toggled", _apply_decor_changes)
     wp_combo.connect("changed", _apply_decor_changes)
+    fstyle_combo.connect("changed", _apply_decor_changes)
     stage_combo.connect("changed", lambda _c: ctx["set_stage_frame"](stage_combo.get_active_id() or "none"))
     motion_combo.connect("changed", lambda _c: ctx["set_motion_style"](motion_combo.get_active_id() or "smooth"))
 

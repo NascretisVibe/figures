@@ -86,6 +86,151 @@ VALID_RIG_MOTIONS = (
 )
 
 
+def apply_furniture_style_pil(rgba_im: Image.Image, style_id: str) -> Image.Image:
+    """Apply a live art-direction filter to a room furniture RGBA image (pure Pillow/NumPy)."""
+    import numpy as np
+
+    im = rgba_im.convert("RGBA")
+    st = str(style_id or "clean").strip().lower()
+    if st in ("", "clean", "none", "auto"):
+        return im
+
+    arr = np.array(im, dtype=np.float32)
+    h, w, _ = arr.shape
+    rgb = arr[:, :, :3]
+    alpha = arr[:, :, 3]
+    opaque = alpha > 24.0
+
+    def _sobel_edge(gray: "np.ndarray") -> "np.ndarray":
+        gx = np.zeros_like(gray)
+        gy = np.zeros_like(gray)
+        gx[:, 1:-1] = gray[:, 2:] - gray[:, :-2]
+        gy[1:-1, :] = gray[2:, :] - gray[:-2, :]
+        return np.hypot(gx, gy)
+
+    if st == "sticker_cutout":
+        pad = 4
+        pw, ph = w + pad * 2, h + pad * 2
+        padded = np.zeros((ph, pw, 4), dtype=np.uint8)
+        padded[pad : pad + h, pad : pad + w] = np.clip(arr, 0, 255).astype(np.uint8)
+        base_mask = padded[:, :, 3] > 24
+        dil = base_mask.copy()
+        for dy in range(-3, 4):
+            for dx in range(-3, 4):
+                if dx * dx + dy * dy <= 10:
+                    shifted = np.zeros_like(base_mask)
+                    sy0 = max(0, dy)
+                    sy1 = ph + min(0, dy)
+                    sx0 = max(0, dx)
+                    sx1 = pw + min(0, dx)
+                    ty0 = max(0, -dy)
+                    ty1 = ph + min(0, -dy)
+                    tx0 = max(0, -dx)
+                    tx1 = pw + min(0, -dx)
+                    shifted[sy0:sy1, sx0:sx1] = base_mask[ty0:ty1, tx0:tx1]
+                    dil |= shifted
+        out = np.zeros((ph, pw, 4), dtype=np.uint8)
+        # Subtle warm drop shadow offset down-right
+        shadow = np.zeros_like(dil)
+        shadow[2:, 2:] = dil[:-2, :-2]
+        out[shadow] = (20, 20, 28, 72)
+        # Warm-white die-cut sticker rim
+        out[dil] = (250, 249, 244, 246)
+        # Composite original prop on top
+        src_a = padded[:, :, 3:4].astype(np.float32) / 255.0
+        dst_a = out[:, :, 3:4].astype(np.float32) / 255.0
+        out_a = src_a + dst_a * (1.0 - src_a)
+        safe_a = np.where(out_a > 1e-4, out_a, 1.0)
+        out_rgb = (padded[:, :, :3].astype(np.float32) * src_a + out[:, :, :3].astype(np.float32) * dst_a * (1.0 - src_a)) / safe_a
+        out[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+        out[:, :, 3] = np.clip(out_a[:, :, 0] * 255.0, 0, 255).astype(np.uint8)
+        return Image.fromarray(out, mode="RGBA")
+
+    if st == "pen_ink":
+        gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+        edge = np.clip(_sobel_edge(gray) / 55.0, 0.0, 1.0)
+        # Warm cream wash with muted marker accents
+        muted = 0.42 * rgb + 0.58 * gray[:, :, None]
+        paper = np.array([248.0, 242.0, 226.0], dtype=np.float32)
+        washed = 0.58 * muted + 0.42 * paper[None, None, :]
+        ink = np.array([34.0, 30.0, 36.0], dtype=np.float32)
+        out_rgb = washed * (1.0 - edge[:, :, None] * 0.85) + ink[None, None, :] * (edge[:, :, None] * 0.85)
+        res = np.dstack([np.clip(out_rgb, 0, 255), np.clip(alpha, 0, 255)]).astype(np.uint8)
+        return Image.fromarray(res, mode="RGBA")
+
+    if st == "pixel_dither":
+        target_h = max(16, min(44, h))
+        target_w = max(16, int(round(w * (target_h / float(max(h, 1))))))
+        small = im.resize((target_w, target_h), Image.Resampling.BILINEAR)
+        sarr = np.array(small, dtype=np.float32)
+        bayer = (
+            np.array(
+                [
+                    [0, 8, 2, 10],
+                    [12, 4, 14, 6],
+                    [3, 11, 1, 9],
+                    [15, 7, 13, 5],
+                ],
+                dtype=np.float32,
+            )
+            / 16.0
+            - 0.5
+        )
+        tile_y = (target_h + 3) // 4
+        tile_x = (target_w + 3) // 4
+        bmat = np.tile(bayer, (tile_y, tile_x))[:target_h, :target_w, None]
+        levels = 5.0
+        q_rgb = np.clip(np.round((sarr[:, :, :3] / 255.0 + bmat * 0.14) * levels) / levels, 0.0, 1.0) * 255.0
+        q_a = np.where(sarr[:, :, 3] > 96.0, 255.0, 0.0)
+        pix_im = Image.fromarray(np.dstack([q_rgb, q_a]).astype(np.uint8), mode="RGBA")
+        return pix_im.resize((w, h), Image.Resampling.NEAREST)
+
+    if st == "cel_flat":
+        gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+        edge = np.clip(_sobel_edge(gray) / 62.0, 0.0, 1.0)
+        flat = np.round(rgb / 64.0) * 64.0
+        ink_rgb = np.array([28.0, 24.0, 34.0], dtype=np.float32)
+        out_rgb = np.where((edge > 0.42)[:, :, None], ink_rgb[None, None, :], flat)
+        # Crisp dark silhouette rim inside alpha edge
+        inner_edge = np.zeros_like(opaque)
+        inner_edge[1:-1, 1:-1] = opaque[1:-1, 1:-1] & (
+            ~opaque[:-2, 1:-1] | ~opaque[2:, 1:-1] | ~opaque[1:-1, :-2] | ~opaque[1:-1, 2:]
+        )
+        out_rgb = np.where(inner_edge[:, :, None], ink_rgb[None, None, :], out_rgb)
+        res = np.dstack([np.clip(out_rgb, 0, 255), np.clip(alpha, 0, 255)]).astype(np.uint8)
+        return Image.fromarray(res, mode="RGBA")
+
+    if st == "blueprint":
+        gray = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]) / 255.0
+        edge = np.clip(_sobel_edge(gray * 255.0) / 48.0, 0.0, 1.0)
+        navy = np.array([18.0, 52.0, 108.0], dtype=np.float32)
+        cyan = np.array([118.0, 214.0, 255.0], dtype=np.float32)
+        white = np.array([238.0, 250.0, 255.0], dtype=np.float32)
+        base = navy[None, None, :] * (1.0 - gray[:, :, None] * 0.45) + cyan[None, None, :] * (gray[:, :, None] * 0.45)
+        out_rgb = base * (1.0 - edge[:, :, None] * 0.9) + white[None, None, :] * (edge[:, :, None] * 0.9)
+        res = np.dstack([np.clip(out_rgb, 0, 255), np.clip(alpha, 0, 255)]).astype(np.uint8)
+        return Image.fromarray(res, mode="RGBA")
+
+    if st == "woodcut_cozy":
+        gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+        warm = np.stack(
+            [
+                rgb[:, :, 0] * 0.88 + gray * 0.12 + 16.0,
+                rgb[:, :, 1] * 0.82 + gray * 0.18 + 6.0,
+                rgb[:, :, 2] * 0.72 + gray * 0.22 - 8.0,
+            ],
+            axis=2,
+        )
+        # Soft deterministic linen/paper grain
+        yy, xx = np.indices((h, w))
+        grain = (((xx * 13 + yy * 29) % 17) - 8.0) * 1.15
+        out_rgb = (warm - 128.0) * 0.90 + 128.0 + grain[:, :, None]
+        res = np.dstack([np.clip(out_rgb, 0, 255), np.clip(alpha, 0, 255)]).astype(np.uint8)
+        return Image.fromarray(res, mode="RGBA")
+
+    return im
+
+
 def _synthesize_drowsy_pil(base_img):
     """Create a gentle twilight-tinted, drooping-eyelid drowsy RGBA fallback for packs lacking sleepy.png."""
     im = base_img.convert("RGBA")
@@ -1702,6 +1847,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self.sprite_fx_speed = 1.0
             self.stage_frame = "none"
             self._decor_pb_cache = {}
+            self._styled_furn_cache = {}
             self._mesh3d_cache = {}
             self._rig_pb_cache = {}
             self._auto_rig = None
@@ -1922,6 +2068,46 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             changed = cur_mode != self._last_has_decor
             self._last_has_decor = cur_mode
             return changed
+
+        def clear_furniture_style_cache(self):
+            self._decor_pb_cache.clear()
+            self._styled_furn_cache.clear()
+
+        def _get_cached_styled_pixbuf(self, path, size_px, style_id="clean"):
+            if not path:
+                return None
+            st = str(style_id or "clean").strip().lower()
+            if st in ("", "clean", "none", "auto"):
+                return self._get_cached_pixbuf(path, size_px)
+            sz = max(12, int(round(size_px)))
+            try:
+                mtime_ns = Path(path).stat().st_mtime_ns
+            except OSError:
+                mtime_ns = 0
+            key = (str(path), sz, st, mtime_ns)
+            if key in self._styled_furn_cache:
+                return self._styled_furn_cache[key]
+            try:
+                with Image.open(str(path)) as raw:
+                    im = raw.convert("RGBA")
+                    im.thumbnail((sz, sz), Image.Resampling.LANCZOS)
+                    styled = apply_furniture_style_pil(im, st)
+                raw_bytes = styled.tobytes()
+                pb = GdkPixbuf.Pixbuf.new_from_bytes(
+                    GLib.Bytes.new(raw_bytes),
+                    GdkPixbuf.Colorspace.RGB,
+                    True,
+                    8,
+                    styled.width,
+                    styled.height,
+                    styled.width * 4,
+                )
+            except Exception:
+                pb = self._get_cached_pixbuf(path, size_px)
+            if len(self._styled_furn_cache) > 96:
+                self._styled_furn_cache.clear()
+            self._styled_furn_cache[key] = pb
+            return pb
 
         def _get_cached_pixbuf(self, path, size_px):
             if not path:
@@ -2285,10 +2471,11 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                     pitch=0.22,
                 )
                 return
-            pb = self._get_cached_pixbuf(item.get("asset_path"), sz)
+            fstyle = str(item.get("furniture_style") or "clean").strip().lower()
+            pb = self._get_cached_styled_pixbuf(item.get("asset_path"), sz, fstyle)
             if pb is not None:
                 cr.save()
-                if style_hint == "sticker_cutout":
+                if style_hint == "sticker_cutout" and fstyle in ("", "clean", "none"):
                     self._draw_rounded_rect(
                         cr, fx - pb.get_width() / 2.0 - 3, fy - pb.get_height() - 3,
                         pb.get_width() + 6, pb.get_height() + 6, 7,

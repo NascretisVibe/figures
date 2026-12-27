@@ -116,6 +116,7 @@ DEFAULT_DECOR = {
     "room_back_decor": ["desk_plant", "desk_lamp"],
     "room_fore_props": [],
     "room_back_positions": {},
+    "room_furniture_style": "auto",
 }
 
 ROOM_DECOR_OVERRIDES = {
