@@ -502,6 +502,126 @@ def _fx_none(synth_output: Any, _ctx: Dict[str, Any]) -> Any:
     return synth_output
 
 
+def apply_lofi_tape_fx_pcm(
+    samples: Any,
+    sample_rate: int = 22050,
+    warmth: float = 0.55,
+    flutter: float = 0.35,
+    crackle: float = 0.20,
+) -> Any:
+    """Apply warm lo-fi vinyl/tape wow-flutter, low-pass warmth, soft saturation, and dust crackle."""
+    import math
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32)
+    if arr.size < 8:
+        return arr.copy()
+
+    sr = max(8000, int(sample_rate or 22050))
+    w_amt = max(0.0, min(1.0, float(warmth if warmth is not None else 0.55)))
+    f_amt = max(0.0, min(1.0, float(flutter if flutter is not None else 0.35)))
+    c_amt = max(0.0, min(1.0, float(crackle if crackle is not None else 0.20)))
+
+    def _process_1d(ch: np.ndarray) -> np.ndarray:
+        n = int(ch.size)
+        idx = np.arange(n, dtype=np.float32)
+        # 1. Slow sinusoidal wow (0.65 Hz) + faster flutter (5.8 Hz) time-warping
+        if f_amt > 1e-4:
+            t_s = idx / float(sr)
+            max_shift = max(1.0, sr * 0.0018 * f_amt)
+            warp = max_shift * (0.65 * np.sin(math.tau * 0.65 * t_s) + 0.35 * np.sin(math.tau * 5.8 * t_s))
+            read_pos = np.clip(idx + warp, 0.0, float(n - 1))
+            ch = np.interp(read_pos, idx, ch).astype(np.float32)
+
+        # 2. Gentle warm low-pass rolloff via FFT shelving
+        if w_amt > 1e-4:
+            freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+            cutoff = 4200.0 - 2400.0 * w_amt  # 4.2 kHz down to 1.8 kHz
+            lp = 1.0 / np.sqrt(1.0 + (freqs / max(400.0, cutoff)) ** 4)
+            # Subtle warm low-mid bump around 260 Hz
+            bump = 1.0 + (0.22 * w_amt) * np.exp(-0.5 * ((freqs - 260.0) / 140.0) ** 2)
+            ch = np.fft.irfft(np.fft.rfft(ch) * lp * bump, n=n).astype(np.float32)
+
+        # 3. Soft tape saturation
+        drive = 1.0 + 0.85 * w_amt
+        ch = (np.tanh(ch * drive) / math.tanh(drive)).astype(np.float32)
+
+        # 4. Subtle deterministic vinyl floor + sparse dust pops
+        if c_amt > 1e-4:
+            rng = np.random.default_rng(7717 + n)
+            hiss = rng.normal(0.0, 0.0045 * c_amt, size=n).astype(np.float32)
+            pop_prob = 0.00055 * c_amt
+            pops = (rng.random(n) < pop_prob).astype(np.float32) * rng.uniform(-0.14, 0.14, size=n).astype(np.float32)
+            ch = ch + hiss + pops
+
+        peak = float(np.max(np.abs(ch))) if ch.size else 0.0
+        if peak > 0.96:
+            ch = ch * (0.94 / peak)
+        return np.clip(ch, -0.98, 0.98).astype(np.float32)
+
+    if arr.ndim == 2:
+        cols = [_process_1d(arr[:, c]) for c in range(arr.shape[1])]
+        return np.stack(cols, axis=1)
+    return _process_1d(arr)
+
+
+def apply_lofi_tape_fx_wav(
+    wav_path: Any,
+    out_path: Optional[Any] = None,
+    warmth: float = 0.55,
+    flutter: float = 0.35,
+    crackle: float = 0.20,
+) -> Any:
+    """Process a 16-bit PCM WAV file through the lo-fi vinyl/tape FX layer and return output Path."""
+    from pathlib import Path
+    import wave
+    import numpy as np
+
+    src = Path(wav_path)
+    dst = Path(out_path) if out_path is not None else src.with_name(f"{src.stem}_lofi.wav")
+    with wave.open(str(src), "rb") as wf:
+        n_ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+    if sw != 2 or not raw:
+        if dst != src:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+        return dst
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if n_ch > 1:
+        usable = (pcm.size // n_ch) * n_ch
+        pcm = pcm[:usable].reshape(-1, n_ch)
+    proc = apply_lofi_tape_fx_pcm(pcm, sample_rate=sr, warmth=warmth, flutter=flutter, crackle=crackle)
+    interleaved = (np.clip(proc, -0.98, 0.98).reshape(-1) * 32767.0).astype(np.int16)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(dst), "wb") as wf:
+        wf.setnchannels(n_ch)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(interleaved.tobytes())
+    return dst
+
+
+def _fx_lofi_tape(synth_output: Any, ctx: Dict[str, Any]) -> Any:
+    from pathlib import Path
+
+    warmth = float(ctx.get("warmth", 0.55) if ctx.get("warmth") is not None else 0.55)
+    flutter = float(ctx.get("flutter", 0.35) if ctx.get("flutter") is not None else 0.35)
+    crackle = float(ctx.get("crackle", 0.20) if ctx.get("crackle") is not None else 0.20)
+    if isinstance(synth_output, dict):
+        out = dict(synth_output)
+        wp = out.get("wav_path")
+        if wp and Path(wp).is_file():
+            out["wav_path"] = apply_lofi_tape_fx_wav(wp, warmth=warmth, flutter=flutter, crackle=crackle)
+        out["lofi_tape"] = True
+        return out
+    if isinstance(synth_output, (str, Path)) and Path(synth_output).is_file():
+        return apply_lofi_tape_fx_wav(synth_output, warmth=warmth, flutter=flutter, crackle=crackle)
+    return synth_output
+
+
 PHONEME_LAYERS: Dict[str, Callable[[str, Dict[str, Any]], Dict[str, Any]]] = {
     "none": _phoneme_none,
     "ipa_basic": _phoneme_ipa_basic,
@@ -511,6 +631,7 @@ SYNTH_LAYERS: Dict[str, Callable[[Dict[str, Any], Dict[str, Any]], Any]] = {
 }
 FX_LAYERS: Dict[str, Callable[[Any, Dict[str, Any]], Any]] = {
     "none": _fx_none,
+    "lofi_tape": _fx_lofi_tape,
 }
 
 

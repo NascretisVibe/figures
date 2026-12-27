@@ -27,6 +27,9 @@ APP_PROCESS_PATTERNS = {
     "libtas": ("libtas",),
     "blender": ("blender",),
     "kdenlive": ("kdenlive",),
+    "github_copilot": ("github-copilot", "copilot"),
+    "obsidian": ("obsidian",),
+    "video_player": ("mpv", "haruna", "vlc"),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -43,6 +46,9 @@ APP_LINK_PRIORITY = (
     "libtas",
     "blender",
     "kdenlive",
+    "github_copilot",
+    "obsidian",
+    "video_player",
     "firefox",
     "antigravity_tan",
 )

@@ -87,9 +87,12 @@ from .presence import (  # noqa: E402
     compute_circadian_profile,
     detect_system_resume,
     evaluate_sleep_condition,
+    is_in_comfort_cooldown,
     probe_system_fatigue_metrics,
+    probe_system_load_norm,
     split_two_beat_reply,
 )
+from .vision_opt import get_default_vision_session  # noqa: E402
 from .extensions import (  # noqa: E402
     CORE_API_VERSION,
     approve_extension_for_core,
@@ -262,12 +265,14 @@ from .rooms import (  # noqa: E402
     list_rooms,
     load_emergent_persona,
     load_room_decor,
+    load_room_goal,
     load_room_memory,
     load_room_privacy,
     load_shared_memory,
     reset_emergent_persona,
     save_emergent_persona,
     save_room_decor,
+    save_room_goal,
     save_room_memory,
     save_room_privacy,
     save_shared_memory,
@@ -514,6 +519,8 @@ def run_companion_app(
         "active_menu": None,
         "sentence_audio_active": False,
         "voice_mode": initial_voice_mode,
+        "voice_fx_layer": str(initial_decor.get("voice_fx_layer") or "none"),
+        "last_reply_ts": 0.0,
         "compact_warned_convs": set(),
         "last_mascot_h": None,
         "suppress_anchor": False,
@@ -1495,6 +1502,10 @@ def run_companion_app(
     thread_emb_check.set_active(bool(cfg.get("companion_use_thread_embeddings", False)))
     thread_emb_check.set_tooltip_text("Cache semantic vectors for cross-thread search and recall")
 
+    vision_opt_check = Gtk.CheckButton(label="Vision Optimizer (diff-crop & 640px skim)")
+    vision_opt_check.set_active(bool(cfg.get("companion_vision_optimizer", True)))
+    vision_opt_check.set_tooltip_text("Send compact 640px skims or tight changed-tile crops (uncheck for raw full-res screenshots)")
+
     sgrid.attach(Gtk.Label(label="Provider:", xalign=1.0), 0, 10, 1, 1)
     sgrid.attach(provider_row, 1, 10, 1, 1)
     sgrid.attach(orch_box, 2, 10, 1, 1)
@@ -1514,6 +1525,7 @@ def run_companion_app(
     sgrid.attach(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 16, 1, 1)
     sgrid.attach(steps_box, 1, 16, 1, 1)
     sgrid.attach(thread_emb_check, 2, 16, 1, 1)
+    sgrid.attach(vision_opt_check, 1, 17, 2, 1)
 
     state["active_key_provider"] = init_prov
 
@@ -1674,6 +1686,7 @@ def run_companion_app(
         ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], g_beh_grid, 1),
         ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], g_beh_grid, 2),
         ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_combo, 1, 2)], g_beh_grid, 3),
+        ([(vision_opt_check, 1, 2)], g_beh_grid, 4),
     ):
         for _w, _col, _span in _row_widgets:
             _detach(_w)
@@ -2415,6 +2428,7 @@ def run_companion_app(
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
             "voice_ipa_enabled": bool(ipa_check.get_active()),
+            "voice_fx_layer": str(state.get("voice_fx_layer") or "none"),
             "music_genre": str(state.get("music_genre") or "auto"),
             "voice_params": dict(state.get("voice_params") or {}),
         }
@@ -2436,6 +2450,8 @@ def run_companion_app(
             "dandy",
             "music_snippets",
             "oscilloscope_synth",
+            "fm_chiptune",
+            "klatt_vocoder",
             "wavetable",
             "microchop",
             "synth",
@@ -2690,6 +2706,7 @@ def run_companion_app(
         decor["proactive_enabled"] = bool(proactive_check.get_active())
         decor["narrator_interval_s"] = int(narrator_spin.get_value())
         decor["voice_ipa_enabled"] = bool(ipa_check.get_active())
+        decor["voice_fx_layer"] = str(state.get("voice_fx_layer") or "none")
         decor["fresh_maturity_mode"] = bool(fresh_maturity_check.get_active())
         decor["xeyes_gaze_enabled"] = bool(xeyes_gaze_check.get_active())
         decor["xeyes_context_digest"] = bool(xeyes_ctx_check.get_active())
@@ -2885,6 +2902,7 @@ def run_companion_app(
             proactive_check.set_active(bool(decor.get("proactive_enabled", False)))
             narrator_spin.set_value(int(decor.get("narrator_interval_s", 0) or 0))
             ipa_check.set_active(bool(decor.get("voice_ipa_enabled", False)))
+            state["voice_fx_layer"] = str(decor.get("voice_fx_layer") or "none")
             fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
             xeyes_gaze_check.set_active(bool(decor.get("xeyes_gaze_enabled", False)))
             xeyes_ctx_check.set_active(bool(decor.get("xeyes_context_digest", False)))
@@ -3392,6 +3410,31 @@ def run_companion_app(
         top_row.pack_end(import_btn, False, False, 0)
         box.pack_start(top_row, False, False, 0)
 
+        goal_frame = Gtk.Frame(label="Current Goal (3-line project continuity note)")
+        goal_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        goal_box.set_border_width(6)
+        goal_tv = Gtk.TextView()
+        goal_tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        goal_tv.set_size_request(-1, 56)
+        goal_buf = goal_tv.get_buffer()
+        goal_buf.set_text(load_room_goal(cur_app))
+        goal_sc = Gtk.ScrolledWindow()
+        goal_sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        goal_sc.add(goal_tv)
+        goal_save_btn = Gtk.Button(label="Save Goal")
+
+        def _on_save_goal(_b):
+            s_i, e_i = goal_buf.get_bounds()
+            save_room_goal(cur_app, goal_buf.get_text(s_i, e_i, True))
+            goal_buf.set_text(load_room_goal(cur_app))
+            status_lbl.set_text(f"Saved current_goal.txt for {cur_app}.")
+
+        goal_save_btn.connect("clicked", _on_save_goal)
+        goal_box.pack_start(goal_sc, True, True, 0)
+        goal_box.pack_end(goal_save_btn, False, False, 0)
+        goal_frame.add(goal_box)
+        box.pack_start(goal_frame, False, False, 0)
+
         cur_decor = load_room_decor(cur_app)
         intrusive_cb = Gtk.CheckButton(
             label="Allow Intrusive Interactions for active room (walkouts, roam zoomies, loud soundboard)"
@@ -3760,6 +3803,7 @@ def run_companion_app(
         cfg["companion_max_tool_steps"] = int(max_steps_spin.get_value())
         cfg["companion_auto_continue_turns"] = int(auto_cont_spin.get_value())
         cfg["companion_use_thread_embeddings"] = thread_emb_check.get_active()
+        cfg["companion_vision_optimizer"] = bool(vision_opt_check.get_active())
         cfg["companion_storage_room_dir"] = storage_dir_entry.get_text().strip()
         cfg["companion_full_access_mode"] = bool(full_access_check.get_active())
         cfg["companion_orchestrator_model"] = orch_model_entry.get_text().strip() or "gemini-4-neon"
@@ -3836,6 +3880,7 @@ def run_companion_app(
                     max_steps_spin.set_value(max(4, min(120, int(cfg.get("companion_max_tool_steps", 32) or 32))))
                     auto_cont_spin.set_value(max(0, min(3, int(cfg.get("companion_auto_continue_turns", 1)))))
                     thread_emb_check.set_active(bool(cfg.get("companion_use_thread_embeddings", False)))
+                    vision_opt_check.set_active(bool(cfg.get("companion_vision_optimizer", True)))
                     base_url_entry.set_text(cfg.get("openai_compat_base_url") or "http://127.0.0.1:11434/v1")
                     api_key_entry.set_text((cfg.get("api_keys") or {}).get(pv) or "")
                     _refresh_key_lbl(pv)
@@ -3922,6 +3967,20 @@ def run_companion_app(
             if override_snap_b64 is not None
             else (state["snapshots"].get(cur_app) if use_snapshot else None)
         )
+        vision_note = ""
+        if snap_b64:
+            try:
+                use_vopt = bool(cur_cfg.get("companion_vision_optimizer", True))
+                vopt_res = get_default_vision_session().optimize_snapshot(
+                    cur_app,
+                    snap_b64,
+                    force_full=(not use_vopt),
+                )
+                if vopt_res.get("ok") and vopt_res.get("snapshot_b64"):
+                    snap_b64 = vopt_res["snapshot_b64"]
+                    vision_note = str(vopt_res.get("summary_note") or "")
+            except Exception:
+                pass
         media_list = list(media_attachments or [])
         has_media = bool(snap_b64 or media_list)
         recent_actions = action_history.recent(12)
@@ -4002,6 +4061,11 @@ def run_companion_app(
             try:
                 state["last_activity_ts"] = time.monotonic()
                 obs_parts = []
+                cur_goal_txt = load_room_goal(cur_app)
+                if cur_goal_txt:
+                    obs_parts.append(f"## Current Project Goal\n{cur_goal_txt}")
+                if vision_note:
+                    obs_parts.append(vision_note)
                 obs_ctx = silent_obs.format_context_snippet(cur_app)
                 if obs_ctx:
                     obs_parts.append(obs_ctx)
@@ -4087,6 +4151,7 @@ def run_companion_app(
                     sm.set_mood(res.get("mood") or "idle")
                     canvas.poke_puppet(fx=12.0, fy=-40.0)
                 else:
+                    state["last_reply_ts"] = time.monotonic()
                     _append_chat(tag, res["text"])
                     state["history"].append({"role": prof["mascot_name"], "text": res["text"]})
                     append_chat_turn(cur_app, prof["mascot_name"], res["text"], thread_id=cur_thread)
@@ -6222,6 +6287,25 @@ def run_companion_app(
             _append_chat("Wilber Demo", msg)
             _speak_in_bubble(lesson_note or f"Added {layer_name}!", mood="happy")
             return
+        if payload.get("event") == "peer_handoff":
+            peer_from = str(payload.get("from") or "peer").strip()[:40]
+            peer_msg = str(payload.get("message") or "").strip()[:600]
+            peer_mood = str(payload.get("mood") or "happy").strip().lower()
+            if peer_mood not in ("idle", "happy", "thinking", "alert", "sleepy"):
+                peer_mood = "happy"
+            if peer_msg:
+                silent_obs.add(app_id, f"Peer note from {peer_from}: {peer_msg[:140]}", kind="peer_handoff")
+                _append_chat(f"Peer ({peer_from})", peer_msg)
+                if app_id != state["app_id"] and app_id in list_profile_ids():
+                    _switch_app(app_id, sync_combo=True)
+                sm.set_mood(peer_mood)
+                canvas.poke_puppet(fx=20.0, fy=-85.0)
+                status_lbl.set_text(f"Peer handoff from {peer_from} -> {app_id}.")
+                if bool(payload.get("trigger_reply", False)):
+                    _run_llm_turn(f"[Peer handoff from {peer_from}] {peer_msg}", escalate=False, use_snapshot=False)
+                else:
+                    _speak_in_bubble(peer_msg[:140], mood=peer_mood)
+            return
         prev_state = state["app_states"].get(app_id)
         effective_payload = dict(payload)
         if app_id == "firefox":
@@ -6304,8 +6388,13 @@ def run_companion_app(
             alerts = heuristics.evaluate_state(payload)
             if alerts:
                 first = alerts[0]
-                _append_chat(f"{get_profile(app_id)['mascot_name']} Watch", first["hint"])
-                _speak_in_bubble(first["hint"], mood=first["mood"])
+                if is_in_comfort_cooldown(app_id, float(state.get("last_reply_ts", 0.0) or 0.0)):
+                    silent_obs.add(app_id, first["hint"])
+                    sm.set_mood(first["mood"])
+                    canvas.poke_puppet(fx=14.0, fy=-45.0)
+                else:
+                    _append_chat(f"{get_profile(app_id)['mascot_name']} Watch", first["hint"])
+                    _speak_in_bubble(first["hint"], mood=first["mood"])
 
     # --- Start IPC Server ---
     ipc_server = CompanionIPCServer(
@@ -9072,10 +9161,18 @@ def run_companion_app(
         s_ipa_check.set_active(bool(ipa_check.get_active()))
         s_ipa_check.set_tooltip_text("Run speech text through the composable rule-based IPA/phoneme front-end layer")
 
+        vfx_combo = _compact_combo(Gtk.ComboBoxText())
+        vfx_combo.append("none", "None (Clean)")
+        vfx_combo.append("lofi_tape", "Lo-Fi Vinyl / Tape Flutter")
+        vfx_combo.set_active_id(str(state.get("voice_fx_layer") or "none"))
+        vfx_combo.set_tooltip_text("Composable post-FX layer applied to rendered speech WAVs")
+
         top_mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         top_mode_row.pack_start(Gtk.Label(label="Voice Mode:", xalign=1.0), False, False, 0)
         vm_combo.set_hexpand(True)
         top_mode_row.pack_start(vm_combo, True, True, 0)
+        top_mode_row.pack_start(Gtk.Label(label="Voice FX:", xalign=1.0), False, False, 0)
+        top_mode_row.pack_start(vfx_combo, False, False, 0)
         box.pack_start(top_mode_row, False, False, 0)
 
         cadence_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
@@ -9517,6 +9614,7 @@ def run_companion_app(
             chosen_vm = cur_vm_chk
             state["voice_mode"] = chosen_vm
             state["voice_params"] = {k: dict(v) for k, v in vparams_draft.items()}
+            state["voice_fx_layer"] = str(vfx_combo.get_active_id() or "none")
             ipa_check.set_active(bool(s_ipa_check.get_active()))
             ms_p = state["voice_params"].get("music_snippets")
             if isinstance(ms_p, dict) and ms_p.get("music_genre"):
@@ -10590,6 +10688,8 @@ def run_companion_app(
         try:
             decor = load_room_decor(state["app_id"])
             cur_app = state["app_id"]
+            if room_stage.enabled and bool(decor.get("circadian_arc_enabled", True)):
+                room_stage.set_system_load(probe_system_load_norm())
             idle_now = max(0.0, now_m - float(state.get("last_activity_ts", now_m)))
             f_metrics = probe_system_fatigue_metrics() if cur_app == "cachyos" else None
             slp = evaluate_sleep_condition(

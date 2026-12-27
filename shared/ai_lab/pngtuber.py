@@ -18,6 +18,9 @@ SPRITE_FX_CATALOG = {
     "hologram": "Hologram Flicker",
     "glitch_rgb": "RGB Chromatic Glitch",
     "vapor_duotone": "Vaporwave Duotone",
+    "bayer_dither": "Ordered Bayer Dither (DMG / 1-Bit)",
+    "halftone_dots": "Comic Halftone Dots",
+    "crt_phosphor": "CRT Aperture Grille + Bloom",
 }
 
 STAGE_FRAMES = {
@@ -58,6 +61,8 @@ MOTION_STYLES = {
     "oscilloscope_crt": "Oscilloscope CRT (Live Waveform)",
     "mesh_3d": "3D Mesh Renderer (.glb / .obj)",
     "still": "No Motion (Classic Still Frame)",
+    "flipbook_cel": "Flipbook Cel Loop (Multi-Frame)",
+    "comic_squash": "Comic Anticipation & Follow-Through",
 }
 
 VALID_JOINT_PINS = ("none", "brass_brad", "clockwork_gear", "paper_tab")
@@ -212,6 +217,74 @@ def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0, intensity=1.0):
         c1 = np.array([0.98, 0.32 + 0.30 * math.cos(ph * math.tau), 0.76], dtype=np.float32)
         duo = c0 * (1.0 - lum[..., None]) + c1 * lum[..., None]
         rgb[opaque] = np.clip(duo[opaque], 0.0, 1.0)
+
+    elif fx == "bayer_dither":
+        lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        bayer4 = (
+            np.array(
+                [
+                    [0, 8, 2, 10],
+                    [12, 4, 14, 6],
+                    [3, 11, 1, 9],
+                    [15, 7, 13, 5],
+                ],
+                dtype=np.float32,
+            )
+            / 16.0
+        )
+        yy = np.arange(h_px, dtype=np.int32)[:, None] % 4
+        xx = np.arange(w_px, dtype=np.int32)[None, :] % 4
+        thresh = bayer4[yy, xx]
+        shimmer = 0.03 * math.sin(ph * math.tau)
+        # Map to 4-shade DMG olive/emerald palette
+        q = np.clip(np.floor((lum + shimmer + (thresh - 0.5) * 0.28) * 3.999), 0, 3).astype(np.int32)
+        dmg_palette = np.array(
+            [
+                [0.06, 0.22, 0.06],
+                [0.19, 0.38, 0.19],
+                [0.55, 0.67, 0.06],
+                [0.61, 0.74, 0.06],
+            ],
+            dtype=np.float32,
+        )
+        dithered = dmg_palette[q]
+        rgb[opaque] = dithered[opaque]
+
+    elif fx == "halftone_dots":
+        lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        period = 6.0
+        yy = (np.arange(h_px, dtype=np.float32)[:, None] + ph * period * 0.5) % period - (period * 0.5)
+        xx = (np.arange(w_px, dtype=np.float32)[None, :] + ((np.arange(h_px, dtype=np.int32)[:, None] // 6) % 2) * (period * 0.5)) % period - (period * 0.5)
+        dist = np.sqrt(xx * xx + yy * yy) / (period * 0.62)
+        darkness = np.clip(1.0 - lum, 0.0, 1.0)
+        dot_mask = (dist < (darkness * 0.92)).astype(np.float32)[..., None]
+        paper = np.clip(rgb * 0.35 + np.array([0.96, 0.92, 0.84], dtype=np.float32) * 0.65, 0.0, 1.0)
+        ink = np.clip(rgb * 0.28 + np.array([0.07, 0.07, 0.11], dtype=np.float32) * 0.72, 0.0, 1.0)
+        halftoned = paper * (1.0 - dot_mask) + ink * dot_mask
+        rgb[opaque] = halftoned[opaque]
+
+    elif fx == "crt_phosphor":
+        h_px, w_px = rgba.shape[0], rgba.shape[1]
+        xx = np.arange(w_px, dtype=np.int32)[None, :] % 3
+        grille = np.ones((1, w_px, 3), dtype=np.float32) * 0.66
+        grille[0, xx[0] == 0, 0] = 1.24
+        grille[0, xx[0] == 1, 1] = 1.24
+        grille[0, xx[0] == 2, 2] = 1.24
+        rows = np.arange(h_px, dtype=np.int32)[:, None]
+        scan = np.where((rows % 2) == 0, 1.0, 0.76).astype(np.float32)[..., None]
+        # Fast soft bloom from horizontal/vertical neighbors
+        bright = np.maximum(rgb - 0.35, 0.0)
+        bloom = (
+            np.roll(bright, 1, axis=1)
+            + np.roll(bright, -1, axis=1)
+            + np.roll(bright, 1, axis=0)
+            + np.roll(bright, -1, axis=0)
+        ) * 0.25
+        pulse = 0.95 + 0.05 * math.sin(ph * math.tau)
+        out_rgb = np.clip((rgb * grille * scan + bloom * 0.42) * pulse, 0.0, 1.0)
+        rgb[opaque] = out_rgb[opaque]
 
     if abs(intens - 1.0) > 1e-3:
         mix_w = max(0.0, min(1.0, intens))
@@ -3113,7 +3186,18 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             pb = self.pixbufs.get(key) or self.pixbufs.get("idle")
             if pb is None:
                 return False
-            pb = self._get_fx_pixbuf(key if key in self.pixbufs else "idle", pb)
+            eng_pre = getattr(self, "_sprite_engine", None)
+            if eng_pre is not None and getattr(eng_pre, "engine_id", "") == "flipbook_cel":
+                cel_idx = int(eng_pre.get_cel_frame_index()) if callable(getattr(eng_pre, "get_cel_frame_index", None)) else 0
+                pdir = getattr(self, "_current_pack_dir", None)
+                if pdir is not None:
+                    cel_cand = Path(pdir) / f"{key}_{cel_idx}.png"
+                    if cel_cand.is_file():
+                        cel_pb = self._get_cached_pixbuf(cel_cand, max(pb.get_width(), pb.get_height()))
+                        if cel_pb is not None:
+                            pb = cel_pb
+                            key = f"{key}_{cel_idx}"
+            pb = self._get_fx_pixbuf(key if key in self.pixbufs else key, pb)
 
             pose = (
                 self.sm.get_render_pose()
@@ -3127,6 +3211,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                     "head_shear": 0.0,
                 }
             )
+            if eng_pre is not None and callable(getattr(eng_pre, "modify_pose", None)):
+                pose = eng_pre.modify_pose(dict(pose), self.sm)
             pw = pb.get_width()
             ph = pb.get_height()
             hover_y = self.sm.hover_offset_y() if hasattr(self.sm, "hover_offset_y") else 0.0

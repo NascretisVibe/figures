@@ -35,8 +35,10 @@ from .voice_engines import (
     discover_utau_banks,
     render_animalese_js_sentence_wav,
     render_bytebeat_sentence_wav,
+    render_fm_chiptune_sentence_wav,
     render_gemini_tts_sentence_wav,
     render_gibberlink_sentence_wav,
+    render_klatt_vocoder_sentence_wav,
     render_oscilloscope_vocal_wav,
     render_samuel_sentence_wav,
     render_tracker_sentence_wav,
@@ -59,6 +61,8 @@ SENTENCE_VOICE_MODES = (
     "dandy",
     "music_snippets",
     "oscilloscope_synth",
+    "fm_chiptune",
+    "klatt_vocoder",
     "wavetable",
     "microchop",
     "synth",
@@ -1136,7 +1140,7 @@ class SoundEngine:
                 return hit
             return self._wav_for(clean, variant=var), "synth"
 
-        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod"):
+        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod", "fm_chiptune", "klatt_vocoder"):
             out_path = self.cache_dir / f"char_{mode}_{clean}_{ord(ch) % 8}.wav"
             if not out_path.is_file():
                 try:
@@ -1152,6 +1156,10 @@ class SoundEngine:
                         render_bytebeat_sentence_wav(ch, out_path)
                     elif mode == "tracker_mod":
                         render_tracker_sentence_wav(ch, out_path)
+                    elif mode == "fm_chiptune":
+                        render_fm_chiptune_sentence_wav(ch + "a", out_path)
+                    elif mode == "klatt_vocoder":
+                        render_klatt_vocoder_sentence_wav(ch + "a", out_path)
                 except Exception:
                     pass
             if out_path.is_file():
@@ -1335,7 +1343,16 @@ class SoundEngine:
                 pitch_mult=pitch_mult,
                 speed_mult=speed_mult,
             )
-            return ok, dur_s, wav_path, ("animalese_ipa" if use_ipa else "animalese")
+            lbl_a = "animalese_ipa" if use_ipa else "animalese"
+            vfx = str(opts.get("voice_fx_layer") or "none").strip().lower()
+            if vfx == "lofi_tape" and wav_path is not None and Path(wav_path).is_file():
+                from .voice_pipeline import apply_lofi_tape_fx_wav
+
+                wav_path = apply_lofi_tape_fx_wav(wav_path, out_path=Path(wav_path).with_name(f"{Path(wav_path).stem}_lofi.wav"))
+                lbl_a = f"{lbl_a}+lofi"
+                if self.enabled and self._player:
+                    ok = self._spawn_file(wav_path, steal_voice=True)
+            return ok, dur_s, wav_path, lbl_a
 
         out_path = self.cache_dir / f"utterance_{mode}_{clean}.wav"
         dur_s = 0.0
@@ -1613,11 +1630,55 @@ class SoundEngine:
             if res is not None:
                 wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
 
+        elif mode == "fm_chiptune":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            f_cfg = vparams.get("fm_chiptune") if isinstance(vparams.get("fm_chiptune"), dict) else {}
+            res = render_fm_chiptune_sentence_wav(
+                text,
+                out_path,
+                pitch=pitch_mult,
+                speed=speed_mult,
+                mood=mood,
+                mod_ratio=float(f_cfg.get("mod_ratio", 2.0) or 2.0),
+                mod_index=float(f_cfg.get("mod_index", 2.4) if f_cfg.get("mod_index") is not None else 2.4),
+                use_ipa=use_ipa,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
+
+        elif mode == "klatt_vocoder":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            k_cfg = vparams.get("klatt_vocoder") if isinstance(vparams.get("klatt_vocoder"), dict) else {}
+            res = render_klatt_vocoder_sentence_wav(
+                text,
+                out_path,
+                pitch=pitch_mult,
+                speed=speed_mult,
+                mood=mood,
+                robot_mix=float(k_cfg.get("robot_mix", 0.75) if k_cfg.get("robot_mix") is not None else 0.75),
+                carrier_hz=float(k_cfg.get("carrier_hz", 135.0) or 135.0),
+                use_ipa=True if use_ipa else True,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
+
         else:
             return False, 0.0, None, mode
 
         if wav_path is None or dur_s <= 0.0:
             return False, 0.0, None, label
+        vfx_layer = str(opts.get("voice_fx_layer") or "none").strip().lower()
+        if vfx_layer == "lofi_tape" and Path(wav_path).is_file():
+            try:
+                from .voice_pipeline import apply_lofi_tape_fx_wav
+
+                wav_path = apply_lofi_tape_fx_wav(
+                    wav_path,
+                    out_path=Path(wav_path).with_name(f"{Path(wav_path).stem}_lofi.wav"),
+                )
+                label = f"{label}+lofi"
+            except Exception:
+                pass
         if not self.enabled or not self._player:
             return False, dur_s, wav_path, label
         ok = self._spawn_file(wav_path, steal_voice=True)

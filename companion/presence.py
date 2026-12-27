@@ -77,6 +77,56 @@ def detect_system_resume(
     return (gap >= float(jump_threshold_s), max(0.0, gap))
 
 
+def probe_system_load_norm(proc_root: str | Path = "/proc") -> float:
+    """Fast (<1ms), zero-subprocess normalized system load score in [0.0, 1.0] from /proc."""
+    import os
+
+    root = Path(proc_root)
+    cpu_norm = 0.0
+    try:
+        raw_la = (root / "loadavg").read_text(encoding="utf-8", errors="replace").split()
+        if raw_la:
+            la1 = float(raw_la[0])
+            ncpu = max(1, int(os.cpu_count() or 1))
+            cpu_norm = max(0.0, min(1.0, la1 / float(ncpu)))
+    except (OSError, ValueError):
+        pass
+
+    mem_norm = 0.0
+    try:
+        vals: Dict[str, int] = {}
+        for ln in (root / "meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = ln.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                try:
+                    vals[parts[0][:-1]] = int(parts[1])
+                except ValueError:
+                    continue
+        total_kb = vals.get("MemTotal", 0)
+        avail_kb = vals.get("MemAvailable", vals.get("MemFree", 0))
+        if total_kb > 0:
+            used_frac = max(0.0, min(1.0, (total_kb - avail_kb) / float(total_kb)))
+            # Only start ramping thermal/load warmth once RAM passes 50% used
+            mem_norm = max(0.0, min(1.0, (used_frac - 0.50) / 0.45))
+    except OSError:
+        pass
+
+    return round(max(0.0, min(1.0, max(cpu_norm, mem_norm))), 3)
+
+
+def is_in_comfort_cooldown(
+    app_id: str,
+    last_reply_ts: float,
+    now: Optional[float] = None,
+    cooldown_s: float = 45.0,
+) -> bool:
+    """Return True if the companion replied recently and should prefer silent cues over chatter."""
+    if not last_reply_ts or float(last_reply_ts) <= 0.0:
+        return False
+    cur = time.monotonic() if now is None else float(now)
+    return (cur - float(last_reply_ts)) < max(1.0, float(cooldown_s))
+
+
 def probe_system_fatigue_metrics() -> Dict[str, Any]:
     """Fast, zero-subprocess read-only probe of uptime, RAM headroom, CPU thermal zones, and / disk %."""
     uptime_hours: Optional[float] = None
@@ -334,6 +384,99 @@ class MicroReactionEngine:
                         "silent_note": f"Noticed warning/pressure in {aid}",
                         "is_transition_boundary": False,
                     }
+
+        # Git / Copilot peer milestones
+        if aid == "github_copilot":
+            new_sha = str(new_state.get("last_commit_sha") or "").strip()
+            prev_sha = str(prev.get("last_commit_sha") or "").strip()
+            if new_sha and prev_sha and new_sha != prev_sha and self._can_fire(aid, "git_commit_landed", ts):
+                return {
+                    "kind": "git_commit_landed",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "happy_dance",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": f"New git commit landed ({new_sha[:8]})",
+                    "is_transition_boundary": True,
+                }
+            prev_dirty = int(prev.get("dirty_count") or 0)
+            new_dirty = int(new_state.get("dirty_count") or 0)
+            if prev_dirty > 0 and new_dirty == 0 and self._can_fire(aid, "git_tree_clean", ts):
+                return {
+                    "kind": "git_tree_clean",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "poke",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": "Working tree is clean (0 dirty files)",
+                    "is_transition_boundary": True,
+                }
+            if str(new_state.get("test_status") or "").lower() == "pass" and str(prev.get("test_status") or "").lower() != "pass":
+                if self._can_fire(aid, "tests_passed", ts):
+                    return {
+                        "kind": "tests_passed",
+                        "mood": "happy",
+                        "particle": "sparkle",
+                        "motion_trigger": "happy_dance",
+                        "play_blip": True,
+                        "silent_only": True,
+                        "silent_note": "Test suite passed cleanly!",
+                        "is_transition_boundary": True,
+                    }
+            return None
+
+        # Kdenlive missing-media recovery
+        if aid == "kdenlive":
+            prev_miss = int(prev.get("missing_clips") or 0)
+            new_miss = int(new_state.get("missing_clips") or 0)
+            if prev_miss > 0 and new_miss == 0 and self._can_fire(aid, "kdenlive_media_fixed", ts):
+                return {
+                    "kind": "kdenlive_media_fixed",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "happy_dance",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": "All Kdenlive timeline clips are online (0 missing)",
+                    "is_transition_boundary": True,
+                }
+            return None
+
+        # Obsidian vault note updates
+        if aid == "obsidian":
+            prev_cnt = int(prev.get("note_count") or 0)
+            new_cnt = int(new_state.get("note_count") or 0)
+            if ((prev_cnt > 0 and new_cnt > prev_cnt) or bool(new_state.get("daily_updated"))) and self._can_fire(aid, "obsidian_note_saved", ts):
+                return {
+                    "kind": "obsidian_note_saved",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "poke",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": f"Obsidian vault updated ({new_cnt} notes)",
+                    "is_transition_boundary": True,
+                }
+            return None
+
+        # Video study player bookmarks
+        if aid == "video_player":
+            prev_bm = int(prev.get("bookmark_count") or 0)
+            new_bm = int(new_state.get("bookmark_count") or 0)
+            if new_bm > prev_bm and self._can_fire(aid, "video_bookmark_added", ts):
+                return {
+                    "kind": "video_bookmark_added",
+                    "mood": "happy",
+                    "particle": "sparkle",
+                    "motion_trigger": "poke",
+                    "play_blip": True,
+                    "silent_only": True,
+                    "silent_note": f"Saved video timestamp bookmark (#{new_bm})",
+                    "is_transition_boundary": True,
+                }
+            return None
         return None
 
 

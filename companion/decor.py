@@ -74,8 +74,12 @@ def default_wallpaper_for_app(app_id: Optional[str]) -> str:
     key = (app_id or "gimp").strip().lower()
     if key in ("gimp", "krita", "inkscape"):
         return "studio_loft"
-    if key in ("cachyos", "blender", "antigravity_tan", "kde_konqi", "kde_kori", "kde_katie") or key.startswith("antigravity_"):
+    if key in ("cachyos", "blender", "github_copilot", "antigravity_tan", "kde_konqi", "kde_kori", "kde_katie") or key.startswith("antigravity_"):
         return "cyber_terminal"
+    if key == "obsidian":
+        return "starlight_loft"
+    if key == "video_player":
+        return "retro_lab"
     if key in ("firefox", "pepako_puppet", "audacity", "lmms"):
         return "cozy_cafe"
     if key in ("libtas", "godot", "scratch", "snap", "turbowarp"):
@@ -120,8 +124,12 @@ def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
         return "tas_stopwatch"
     if "blender" in low_t or ".blend" in low_t:
         return "blender_monkey"
-    if "kdenlive" in low_t:
+    if "kdenlive" in low_t or "video_player" in low_t or "mpv" in low_t or "haruna" in low_t or "vlc" in low_t or "bookmark" in low_t:
         return "photo_camera"
+    if "obsidian" in low_t or "vault" in low_t or "wikilink" in low_t or low_a == "obsidian":
+        return "bookshelf_rag"
+    if "github_copilot" in low_t or "ide_git" in low_t or "mcp" in low_t or low_a == "github_copilot":
+        return "crt_monitor"
     if "godot" in low_t or "tscn" in low_t or "gdscript" in low_t:
         return "godot_gear"
     if "scratch" in low_t or "snap" in low_t or "turbowarp" in low_t or "sb3" in low_t:

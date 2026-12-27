@@ -226,6 +226,8 @@ class TestPngTuberEngine(unittest.TestCase):
                 "oscilloscope_crt",
                 "mesh_3d",
                 "still",
+                "flipbook_cel",
+                "comic_squash",
             },
         )
 

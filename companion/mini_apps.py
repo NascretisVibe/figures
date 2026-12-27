@@ -228,6 +228,45 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "kdenlive_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
         ],
     },
+    "github_copilot": {
+        "title": "Octo-pilot · Copilot & Git Peer Desk",
+        "description": "Live git status, diff summaries, and bidirectional MCP handoffs with GitHub Copilot / IDEs.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "cp_launch", "label": "▶ Launch Copilot", "kind": "launch_app", "payload": {"app_id": "github_copilot"}},
+            {"id": "cp_git", "label": "Git Status", "kind": "prompt", "payload": {"text": "Check my current git branch, dirty files, and recent commits."}},
+            {"id": "cp_mcp", "label": "MCP Snippet", "kind": "prompt", "payload": {"text": "Show me the mcpServers config snippet to connect GitHub Copilot to Figures' MCP server."}},
+            {"id": "cp_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "cp_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "cp_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "obsidian": {
+        "title": "Onyx · Obsidian Vault Library",
+        "description": "Audit Markdown vaults, broken [[wikilinks]], orphan notes, YAML frontmatter, and daily notes.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "ob_launch", "label": "▶ Launch Obsidian", "kind": "launch_app", "payload": {"app_id": "obsidian"}},
+            {"id": "ob_stats", "label": "Vault Audit", "kind": "prompt", "payload": {"text": "Check my Obsidian vaults and report note count, orphan notes, and broken wikilinks."}},
+            {"id": "ob_daily", "label": "Daily Note", "kind": "prompt", "payload": {"text": "Check today's Obsidian daily note status."}},
+            {"id": "ob_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "ob_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "ob_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
+    "video_player": {
+        "title": "Reel-chan · Video Study Booth (mpv / Haruna / VLC)",
+        "description": "Control mpv IPC or Haruna/VLC MPRIS playback and capture [HH:MM:SS] study bookmarks.",
+        "default_engine": "",
+        "quick_actions": [
+            {"id": "vid_launch", "label": "▶ Launch mpv IPC", "kind": "launch_app", "payload": {"app_id": "video_player"}},
+            {"id": "vid_status", "label": "Now Playing", "kind": "prompt", "payload": {"text": "Check what is currently playing in mpv, Haruna, or VLC and show my recent bookmarks."}},
+            {"id": "vid_bm", "label": "Bookmark Time", "kind": "prompt", "payload": {"text": "Save a timestamp bookmark at the current playback position."}},
+            {"id": "vid_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
+            {"id": "vid_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
+            {"id": "vid_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
+        ],
+    },
 }
 
 

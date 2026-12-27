@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-27T01:09:35.038608+00:00",
+  "generated_at": "2026-12-27T01:36:29.248079+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -17,6 +17,7 @@
     "claude_tan",
     "decor",
     "firefox_kit",
+    "github_copilot_custom",
     "godot_godette",
     "helium_agent",
     "helium_solo",
@@ -32,11 +33,13 @@
     "nano_banana_helper",
     "neon_agent",
     "neon_orchestrator",
+    "obsidian_custom",
     "opus_orchestrator",
     "scratch_custom",
     "snap_custom",
     "sonnet_agent",
     "sonnet_solo",
+    "video_player_custom",
     "voices",
     "wilber_custom",
     "wilber_pngtuber"

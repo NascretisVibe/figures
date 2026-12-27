@@ -89,6 +89,7 @@ DEFAULT_DECOR = {
     "narrator_interval_s": 0,
     "corridor_partner": "",
     "voice_ipa_enabled": False,
+    "voice_fx_layer": "none",
     "xeyes_gaze_enabled": False,
     "xeyes_context_digest": False,
     "music_genre": "auto",
@@ -159,6 +160,22 @@ ROOM_DECOR_OVERRIDES = {
     },
     "kdenlive": {
         "room_wallpaper": "studio_loft",
+    },
+    "github_copilot": {
+        "voice_mode": "fm_chiptune",
+        "room_wallpaper": "cyber_terminal",
+        "allow_agent_tools": True,
+    },
+    "obsidian": {
+        "voice_mode": "wavetable",
+        "voice_fx_layer": "lofi_tape",
+        "room_wallpaper": "starlight_loft",
+        "allow_agent_tools": True,
+    },
+    "video_player": {
+        "voice_mode": "music_snippets",
+        "room_wallpaper": "retro_lab",
+        "allow_agent_tools": True,
     },
 }
 
@@ -913,3 +930,31 @@ def import_companion_soul(zip_path, rooms_dir=None, target_app_id=None):
                 shutil.copyfileobj(rfh, wfh)
             extracted += 1
     return {"app_id": app_id, "files_extracted": extracted, "room_dir": dest_room}
+
+
+def room_goal_path(app_id, rooms_dir=None):
+    """Return path to the tiny 3-line per-room project continuity note (current_goal.txt)."""
+    return get_room_dir(app_id, rooms_dir=rooms_dir) / "current_goal.txt"
+
+
+def load_room_goal(app_id, rooms_dir=None):
+    """Read the per-room current_goal.txt continuity arc (empty string if unset)."""
+    p = room_goal_path(app_id, rooms_dir=rooms_dir)
+    if not p.is_file():
+        return ""
+    try:
+        raw = p.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()][:3]
+    return "\n".join(lines)[:360]
+
+
+def save_room_goal(app_id, goal_text, rooms_dir=None):
+    """Save a normalized 3-line (<=360 char) current_goal.txt continuity note for ``app_id``."""
+    p = room_goal_path(app_id, rooms_dir=rooms_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = [ln.strip() for ln in str(goal_text or "").splitlines() if ln.strip()][:3]
+    cleaned = "\n".join(lines)[:360]
+    p.write_text((cleaned + "\n") if cleaned else "", encoding="utf-8")
+    return p

@@ -19,6 +19,9 @@ CHARACTER_DIR_CANDIDATES = {
     "libtas": [_ASSETS_DIR / "libtas_custom"],
     "blender": [_ASSETS_DIR / "blender_custom"],
     "kdenlive": [_ASSETS_DIR / "kdenlive_custom"],
+    "github_copilot": [_ASSETS_DIR / "github_copilot_custom"],
+    "obsidian": [_ASSETS_DIR / "obsidian_custom"],
+    "video_player": [_ASSETS_DIR / "video_player_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -59,16 +62,19 @@ _COMPANION_CATEGORY_MAP = {
     "lmms": "creative",
     "blender": "creative",
     "kdenlive": "creative",
+    "video_player": "creative",
     "godot": "dev_code",
     "snap": "dev_code",
     "scratch": "dev_code",
     "turbowarp": "dev_code",
     "libtas": "dev_code",
+    "github_copilot": "dev_code",
     "kde_kori": "kde",
     "kde_konqi": "kde",
     "kde_katie": "kde",
     "cachyos": "os_web",
     "firefox": "os_web",
+    "obsidian": "os_web",
     "antigravity_tan": "antigravity",
     "antigravity": "models",
     "antigravity_helium": "models",
@@ -1292,6 +1298,76 @@ APP_PROFILES = {
             {
                 "title": "Missing Media & Guides Check",
                 "text": "Clap-tan's bridge inspects .kdenlive MLT XML directly without launching Kdenlive to report tracks, clip counts, guides/markers, and missing clip paths.",
+            },
+        ],
+    },
+    "github_copilot": {
+        "app_id": "github_copilot",
+        "display_name": "GitHub Copilot & IDE · Octo-pilot",
+        "mascot_name": "Octo-pilot",
+        "character_dir": None,
+        "greeting": "Ready to pair! I track your active git branch, diffs, and peer MCP handoffs with Copilot or Antigravity.",
+        "persona_prompt": (
+            "You are Octo-pilot, a nimble cyber-octopus coding peer companion for GitHub Copilot, Git repositories, and IDEs. "
+            "You keep track of branches, dirty working trees, commit hygiene, test runs, and structured peer handoffs over Figures' MCP bridge "
+            "without ever snooping on tokens or secrets. Keep replies concise, encouraging, and practical (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Bidirectional Figures Peer MCP Server",
+                "text": "Point GitHub Copilot or Antigravity at bridges/figures_mcp/figures_mcp_server.py (stdio JSON-RPC 2.0) to read room goals, send peer handoff notes, and queue requests to Kami.",
+            },
+            {
+                "title": "Git & Diff Awareness",
+                "text": "Octo-pilot's read-only ide_git bridge reports branch name, staged/modified/untracked counts, short diff stats, and recent commits.",
+            },
+            {
+                "title": "Zero-Token Milestones",
+                "text": "Landing a new commit, clearing a dirty tree, or passing a test run triggers subtle happy micro-reactions without burning LLM tokens.",
+            },
+        ],
+    },
+    "obsidian": {
+        "app_id": "obsidian",
+        "display_name": "Obsidian Vaults · Onyx",
+        "mascot_name": "Onyx",
+        "character_dir": None,
+        "greeting": "Hoo-hello! Let's check your Markdown vaults, untangle orphan notes, or jot something into today's daily note.",
+        "persona_prompt": (
+            "You are Onyx, a calm crystal-owl librarian companion for Obsidian Markdown vaults and personal knowledge management. "
+            "You help keep [[wikilinks]] healthy, spot orphan notes and broken links, parse YAML frontmatter cleanly, and organize daily notes "
+            "without turning note-taking into chore-heavy bureaucracy. Keep replies cozy, clear, and concise (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Vault Health & Wikilinks",
+                "text": "Onyx's bridge scans Markdown vaults (respecting forbidden paths) to summarize note counts, word counts, top #tags, orphan notes, and broken [[wikilinks]].",
+            },
+            {
+                "title": "YAML Frontmatter & Daily Notes",
+                "text": "Read note frontmatter, headings, and outgoing links, or append quick timestamped bullets to today's YYYY-MM-DD.md daily note.",
+            },
+        ],
+    },
+    "video_player": {
+        "app_id": "video_player",
+        "display_name": "Video Study (mpv / Haruna / VLC) · Reel-chan",
+        "mascot_name": "Reel-chan",
+        "character_dir": None,
+        "greeting": "Roll tape! I connect to mpv IPC, Haruna, or VLC for playback controls, study speed tweaks, and timestamp bookmarks.",
+        "persona_prompt": (
+            "You are Reel-chan, a cheerful retro cinema-reel study buddy supporting mpv (JSON IPC socket), Haruna, and VLC (MPRIS2). "
+            "You help save timestamped [HH:MM:SS] study bookmarks, adjust playback speed or A-B loops, and organize video reference notes cleanly. "
+            "Keep replies snappy and helpful (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Unified mpv IPC + Haruna / VLC MPRIS2",
+                "text": "Launch mpv with --input-ipc-server=/tmp/figures-mpv.sock for full A-B loop, speed, and exact seek control, or use Haruna/VLC automatically over MPRIS2.",
+            },
+            {
+                "title": "Timestamped Study Bookmarks",
+                "text": "Use add_timestamp_bookmark to log [HH:MM:SS] notes into rooms/video_player/video_bookmarks.md for tutorials, reference clips, and lectures.",
             },
         ],
     },

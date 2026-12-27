@@ -173,6 +173,9 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("libtas", "LibTAS Frame-Exact Basics (6 drills)"),
     ("blender", "Blender Low-Poly & glTF (6 drills)"),
     ("kdenlive", "Kdenlive Timeline & Export (6 drills)"),
+    ("github_copilot", "Copilot & Git Peer Workflow (6 drills)"),
+    ("obsidian", "Obsidian Vault Craft (6 drills)"),
+    ("video_player", "Video Study & Bookmarks (5 drills)"),
 )
 
 KDENLIVE_TRACK: List[Dict[str, Any]] = [
@@ -182,6 +185,32 @@ KDENLIVE_TRACK: List[Dict[str, Any]] = [
     {"id": "kd_4_audio", "tier": 2, "title": "Dialogue Clarity & Ducking", "goal": "Put voice on A1, music on A2, and normalize final loudness cleanly.", "hint": "Aim around -14 LUFS for web video with gentle limiter ceiling at -1 dBTP."},
     {"id": "kd_5_scopes", "tier": 3, "title": "Balance Exposure with Scopes", "goal": "Open Waveform / Vectorscope and tweak Lift/Gamma/Gain so shadows aren't crushed.", "hint": "Scopes tell the truth even on uncalibrated laptop displays."},
     {"id": "kd_6_export", "tier": 3, "title": "Tidy H.264 / AV1 Render Preset", "goal": "Export a crisp final MP4 (CRF/quality 18-23) and verify playback + disk usage.", "hint": "Inspect your .kdenlive first with Clap-tan to make sure 0 clips are missing!"},
+]
+
+COPILOT_TRACK: List[Dict[str, Any]] = [
+    {"id": "cp_1_status", "tier": 1, "title": "Inspect Repo Status & Branch", "goal": "Ask Octo-pilot to inspect your current git branch, dirty count, and HEAD commit.", "hint": "Keep feature work on tidy branches and review git status before staging."},
+    {"id": "cp_2_mcp", "tier": 1, "title": "Wire Figures Peer MCP Server", "goal": "Generate the mcpServers JSON snippet for bridges/figures_mcp/figures_mcp_server.py and verify figures_get_status.", "hint": "Works across GitHub Copilot, Antigravity, and VS Code over stdio JSON-RPC."},
+    {"id": "cp_3_goal", "tier": 2, "title": "Set a 3-Line Continuity Goal", "goal": "Save a crisp 3-line current_goal.txt so your IDE peer and Figures companions stay aligned across sessions.", "hint": "Use Room Hub or figures_set_room_goal via MCP."},
+    {"id": "cp_4_diff", "tier": 2, "title": "Review Diff Before Committing", "goal": "Run diff_summary to audit changed files and keep each commit focused on one logical step.", "hint": "Small atomic commits make rollbacks effortless."},
+    {"id": "cp_5_handoff", "tier": 3, "title": "Send a Cross-App Peer Handoff", "goal": "Send a structured peer_handoff note from Copilot/IDE to a creative companion (e.g. Suzanne or Godette).", "hint": "Zero screen-scraping — structured JSON over 127.0.0.1:18421!"},
+    {"id": "cp_6_kami", "tier": 3, "title": "Queue a Request to Kami via MCP", "goal": "File a feature or bridge idea directly into Kami's inbox using figures_request_kami.", "hint": "Check Kami Hub inside Figures to review and approve queued requests."},
+]
+
+OBSIDIAN_TRACK: List[Dict[str, Any]] = [
+    {"id": "ob_1_vault", "tier": 1, "title": "Discover & Audit Your Vault", "goal": "Run vault_stats with Onyx to inspect total notes, word count, and top #tags.", "hint": "Onyx reads ~/.config/obsidian/obsidian.json automatically."},
+    {"id": "ob_2_daily", "tier": 1, "title": "Start a Quick Daily Note Habit", "goal": "Check daily_note_status and append one timestamped takeaway or link to today's YYYY-MM-DD.md.", "hint": "Keep daily bullets short — capture first, organize later."},
+    {"id": "ob_3_links", "tier": 2, "title": "Heal Broken [[Wikilinks]]", "goal": "Review broken_links from vault_stats and fix or create stubs for your top 2 dangling links.", "hint": "Every resolved link strengthens your graph!"},
+    {"id": "ob_4_orphans", "tier": 2, "title": "Adopt an Orphan Note", "goal": "Pick one orphan note with 0 incoming links and connect it to an index or project hub note.", "hint": "Maps of Content (MOCs) keep large vaults effortless to browse."},
+    {"id": "ob_5_frontmatter", "tier": 3, "title": "Standardize YAML Frontmatter", "goal": "Add clean title/tags/status YAML frontmatter to a core project note and inspect it with read_note.", "hint": "Consistent keys make Obsidian Bases & Dataview queries sing."},
+    {"id": "ob_6_goal", "tier": 3, "title": "Sync Vault Note with Room Goal", "goal": "Mirror your top active project note into Onyx's 3-line current_goal.txt.", "hint": "Gives Onyx instant continuity next time you open Figures."},
+]
+
+VIDEO_STUDY_TRACK: List[Dict[str, Any]] = [
+    {"id": "vid_1_launch", "tier": 1, "title": "Launch mpv IPC or Haruna/VLC", "goal": "Start mpv with --input-ipc-server=/tmp/figures-mpv.sock (or open Haruna/VLC) and verify player_status.", "hint": "Use Reel-chan's Launch Video Player button for automatic mpv IPC wiring."},
+    {"id": "vid_2_bookmark", "tier": 1, "title": "Log Your First Study Timestamp", "goal": "Save a [HH:MM:SS] bookmark note using add_timestamp_bookmark while watching a tutorial or lecture.", "hint": "Bookmarks save cleanly into rooms/video_player/video_bookmarks.md."},
+    {"id": "vid_3_speed", "tier": 2, "title": "Dial In Study Playback Speed", "goal": "Adjust playback speed (e.g. 0.75x for tricky animation frames or 1.25x for recaps) via control_playback.", "hint": "mpv preserves pitch smoothly across speed shifts."},
+    {"id": "vid_4_abloop", "tier": 2, "title": "Practice an A-B Study Loop", "goal": "Toggle an A-B loop in mpv to study a 5-second motion, musical phrase, or code demo on repeat.", "hint": "Press 'l' in mpv or call control_playback(op='ab_loop')."},
+    {"id": "vid_5_review", "tier": 3, "title": "Review & Export Study Bookmarks", "goal": "List your saved bookmarks with Reel-chan and pull key timestamps into Obsidian or your project notes.", "hint": "Pair Reel-chan with Onyx in a Corridor for automatic study notes!"},
 ]
 
 LIBTAS_TRACK: List[Dict[str, Any]] = [
@@ -216,6 +245,9 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "libtas": LIBTAS_TRACK,
     "blender": BLENDER_TRACK,
     "kdenlive": KDENLIVE_TRACK,
+    "github_copilot": COPILOT_TRACK,
+    "obsidian": OBSIDIAN_TRACK,
+    "video_player": VIDEO_STUDY_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)

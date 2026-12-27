@@ -2495,3 +2495,207 @@ def render_oscilloscope_vocal_wav(
         "channels": 2,
         "shape": shape,
     }
+
+
+# ---------------------------------------------------------------------------
+# FM 2-Operator Chiptune Babble Synth
+# ---------------------------------------------------------------------------
+
+
+def render_fm_chiptune_sentence_wav(
+    text: str,
+    out_path: Path,
+    pitch: float = 1.0,
+    speed: float = 1.0,
+    mood: str = "idle",
+    mod_ratio: float = 2.0,
+    mod_index: float = 2.4,
+    use_ipa: bool = False,
+    sample_rate: int = 22050,
+) -> Dict[str, Any]:
+    """Synthesize expressive Sega/Yamaha 2-op FM chiptune vocalizations tuned by mood."""
+    clean = " ".join((text or "").split()) or "hello"
+    sr = max(11025, int(sample_rate))
+    pitch_f = max(0.5, min(2.2, float(pitch or 1.0)))
+    speed_f = max(0.5, min(2.5, float(speed or 1.0)))
+    mr = max(0.5, min(8.0, float(mod_ratio or 2.0)))
+    mi = max(0.2, min(8.0, float(mod_index if mod_index is not None else 2.4)))
+    m_low = str(mood or "idle").strip().lower()
+
+    mood_base_hz = {
+        "happy": 340.0,
+        "thinking": 255.0,
+        "alert": 410.0,
+        "sleepy": 175.0,
+        "asleep": 150.0,
+    }.get(m_low, 290.0) * pitch_f
+
+    from .voice_pipeline import text_to_phoneme_tokens
+
+    toks = text_to_phoneme_tokens(clean) if use_ipa else []
+    if not toks:
+        for ch in clean.lower()[:72]:
+            if ch in " ,.?!;:":
+                toks.append({"ipa": ch, "kind": "pause", "duration_ms": 85 if ch in ".!?" else 45})
+            elif ch in "aeiouy":
+                toks.append({"ipa": ch, "kind": "vowel", "duration_ms": 74})
+            elif "a" <= ch <= "z":
+                toks.append({"ipa": ch, "kind": "consonant", "duration_ms": 42})
+    toks = toks[:64] or [{"ipa": "a", "kind": "vowel", "duration_ms": 120}]
+
+    # Pentatonic-ish scale steps for melodic chiptune phrasing
+    semitone_steps = (0, 2, 4, 7, 9, 12, 14, 16)
+    chunks: List[np.ndarray] = []
+    for idx, tok in enumerate(toks):
+        kind = str(tok.get("kind") or "consonant")
+        sym = str(tok.get("ipa") or "a")
+        dur_s = max(0.022, float(tok.get("duration_ms") or 60) / 1000.0 / speed_f)
+        n_samp = max(64, int(round(dur_s * sr)))
+        if kind == "pause":
+            chunks.append(np.zeros(n_samp, dtype=np.float32))
+            continue
+
+        seed = (ord(sym[0]) if sym else 97) + idx
+        step = semitone_steps[seed % len(semitone_steps)]
+        fc = mood_base_hz * (2.0 ** (step / 12.0))
+        if kind == "consonant":
+            fc *= 0.88
+
+        t = np.arange(n_samp, dtype=np.float32) / float(sr)
+        u = t / max(1e-4, dur_s)
+        if m_low == "happy":
+            pitch_env = 1.0 + 0.14 * u
+        elif m_low == "thinking":
+            pitch_env = 1.0 + 0.08 * np.sin(2.0 * np.pi * 6.0 * t)
+        elif m_low == "alert":
+            pitch_env = 1.18 - 0.24 * u
+        elif m_low in ("sleepy", "asleep"):
+            pitch_env = 1.0 - 0.12 * u
+        else:
+            pitch_env = 1.0 + 0.05 * np.sin(np.pi * u)
+
+        fc_inst = fc * pitch_env
+        fm_inst = fc_inst * mr
+        ph_c = np.cumsum(2.0 * np.pi * fc_inst / float(sr))
+        ph_m = np.cumsum(2.0 * np.pi * fm_inst / float(sr))
+        # Decaying FM index gives crisp synth pluck/vowel bite
+        idx_env = mi * np.exp(-3.5 * u) + (0.35 * mi)
+        sig = np.sin(ph_c + idx_env * np.sin(ph_m))
+        # Crisp ADSR envelope
+        attack = max(8, int(n_samp * 0.08))
+        release = max(12, int(n_samp * 0.22))
+        env = np.ones(n_samp, dtype=np.float32)
+        env[:attack] = np.linspace(0.0, 1.0, attack, dtype=np.float32)
+        env[-release:] = np.linspace(1.0, 0.0, release, dtype=np.float32)
+        gain = 0.85 if kind == "vowel" else 0.52
+        chunks.append((sig * env * gain).astype(np.float32))
+
+    out = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > 0.0:
+        out = out * (0.82 / peak)
+    wav_file = _write_wav_mono_16bit(out.astype(np.float32), out_path, sample_rate=sr)
+    return {
+        "wav_path": wav_file,
+        "duration_s": _read_wav_duration_s(wav_file),
+        "engine": "fm_chiptune_ipa" if use_ipa else "fm_chiptune",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Klatt Parallel Formant Vocoder Synth
+# ---------------------------------------------------------------------------
+
+
+def _biquad_bandpass_resonate(x: np.ndarray, freq_hz: float, bw_hz: float, sr: int) -> np.ndarray:
+    """Apply a fast 2nd-order formant resonator via FFT frequency response (pure NumPy)."""
+    n = int(x.size)
+    if n < 8:
+        return x.copy()
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+    f0 = max(80.0, min(float(sr) * 0.45, float(freq_hz)))
+    bw = max(35.0, float(bw_hz))
+    # Smooth Lorentzian resonator gain centered at f0
+    h = 1.0 / np.sqrt(1.0 + ((freqs - f0) / (bw * 0.5)) ** 2)
+    spec = np.fft.rfft(x) * h
+    return np.fft.irfft(spec, n=n).astype(np.float32)
+
+
+def render_klatt_vocoder_sentence_wav(
+    text: str,
+    out_path: Path,
+    pitch: float = 1.0,
+    speed: float = 1.0,
+    mood: str = "idle",
+    robot_mix: float = 0.75,
+    carrier_hz: float = 135.0,
+    use_ipa: bool = True,
+    sample_rate: int = 22050,
+) -> Dict[str, Any]:
+    """Synthesize retro Klatt parallel-formant vocoder speech directly from IPA syllables."""
+    clean = " ".join((text or "").split()) or "hello"
+    sr = max(11025, int(sample_rate))
+    pitch_f = max(0.5, min(2.2, float(pitch or 1.0)))
+    speed_f = max(0.5, min(2.5, float(speed or 1.0)))
+    rmix = max(0.0, min(1.0, float(robot_mix if robot_mix is not None else 0.75)))
+    base_f0 = max(65.0, min(360.0, float(carrier_hz or 135.0) * pitch_f))
+    m_low = str(mood or "idle").strip().lower()
+    if m_low == "happy":
+        base_f0 *= 1.12
+    elif m_low in ("sleepy", "asleep"):
+        base_f0 *= 0.82
+    elif m_low == "alert":
+        base_f0 *= 1.20
+
+    from .voice_pipeline import ipa_to_samuel_frames
+
+    frames = ipa_to_samuel_frames(clean, use_espeak=False)[:64]
+    if not frames:
+        frames = [(500.0, 1480.0, 2460.0, 0.95, 0.05, 0.08, 1.0)]
+
+    rng = np.random.default_rng(1337)
+    chunks: List[np.ndarray] = []
+    phase_acc = 0.0
+
+    for idx, (f1, f2, f3, voiced, noise, _nasal, dur_scale) in enumerate(frames):
+        dur_s = max(0.025, (0.072 * float(dur_scale)) / speed_f)
+        n_samp = max(64, int(round(dur_s * sr)))
+        if voiced <= 0.01 and noise <= 0.01:
+            chunks.append(np.zeros(n_samp, dtype=np.float32))
+            continue
+
+        t = np.arange(n_samp, dtype=np.float32) / float(sr)
+        # Robot mix flattens pitch intonation toward steady monotone buzz
+        natural_inflect = 1.0 + (0.08 * math.sin(idx * 0.7) * (1.0 - rmix))
+        f0 = base_f0 * natural_inflect
+        ph = (phase_acc + f0 * t) % 1.0
+        phase_acc = float(ph[-1])
+
+        # Rich harmonic buzz/sawtooth glottal excitation
+        saw = (2.0 * ph - 1.0).astype(np.float32)
+        pulse = np.where(ph < 0.14, 1.0, -0.16).astype(np.float32)
+        src_v = (rmix * pulse + (1.0 - rmix) * saw) * float(voiced)
+        src_n = rng.normal(0.0, 0.45, size=n_samp).astype(np.float32) * float(noise)
+        exc = (src_v + src_n).astype(np.float32)
+
+        r1 = _biquad_bandpass_resonate(exc, f1, 90.0, sr)
+        r2 = _biquad_bandpass_resonate(exc, f2, 130.0, sr)
+        r3 = _biquad_bandpass_resonate(exc, f3, 190.0, sr)
+        seg = 0.56 * r1 + 0.34 * r2 + 0.18 * r3
+        fade = min(n_samp // 5, int(sr * 0.008))
+        if fade > 2:
+            seg[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            seg[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        chunks.append(seg.astype(np.float32))
+
+    out = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > 0.0:
+        out = out * (0.82 / peak)
+    wav_file = _write_wav_mono_16bit(out.astype(np.float32), out_path, sample_rate=sr)
+    return {
+        "wav_path": wav_file,
+        "duration_s": _read_wav_duration_s(wav_file),
+        "engine": "klatt_vocoder_ipa" if use_ipa else "klatt_vocoder",
+        "frames": len(frames),
+    }

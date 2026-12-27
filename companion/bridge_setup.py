@@ -382,6 +382,48 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
             "Ask Clap-tan to inspect your newest .kdenlive project before exporting.",
         ],
     },
+    "ide_git": {
+        "target": "ide_git",
+        "title": "IDE / GitHub Copilot Peer & MCP Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "ide_git",
+        "manifest_rel": "figures_ide_git_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-ide_git-bridge & figures-mcp-server so GitHub Copilot / IDEs share live git telemetry and bidirectional MCP peer handoffs.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install ide_git,figures_mcp).",
+            "Ask Octo-pilot for the mcpServers JSON snippet to connect GitHub Copilot or Antigravity.",
+        ],
+    },
+    "obsidian": {
+        "target": "obsidian",
+        "title": "Obsidian Markdown Vault Librarian Bridge",
+        "kind": "auto_install",
+        "bridge_subdir": "obsidian",
+        "manifest_rel": "figures_obsidian_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-obsidian-bridge to audit Obsidian vaults, broken [[wikilinks]], orphan notes, frontmatter, and daily notes.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install obsidian).",
+            "Ask Onyx to audit your Obsidian vault or check today's daily note.",
+        ],
+    },
+    "video_player": {
+        "target": "video_player",
+        "title": "Unified Video Study Bridge (mpv IPC + Haruna / VLC MPRIS2)",
+        "kind": "auto_install",
+        "bridge_subdir": "video_player",
+        "manifest_rel": "figures_video_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-video_player-bridge to control mpv JSON IPC or Haruna/VLC MPRIS2 and log [HH:MM:SS] study bookmarks.",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install video_player).",
+            "Launch mpv with --input-ipc-server=/tmp/figures-mpv.sock (or open Haruna/VLC) and ask Reel-chan to bookmark timestamps.",
+        ],
+    },
     "antigravity": {
         "target": "antigravity",
         "title": "Antigravity Hook Bridge Plugin",
@@ -407,6 +449,8 @@ def _guide_key(app_id: str) -> str:
         return "antigravity"
     if clean == "turbowarp":
         return "scratch"
+    if clean == "github_copilot":
+        return "ide_git"
     return clean
 
 
@@ -536,6 +580,15 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
     if gkey == "kdenlive":
         kb = shutil.which("kdenlive")
         return f"Kdenlive ready ({kb}) + .kdenlive MLT XML inspector" if kb else "kdenlive binary not on PATH (.kdenlive XML inspection works standalone)"
+    if gkey == "ide_git":
+        gb = shutil.which("git")
+        return f"git ready ({gb}) + Figures MCP stdio server" if gb else "git not on PATH (MCP server works standalone)"
+    if gkey == "obsidian":
+        ob = shutil.which("obsidian")
+        return f"Obsidian ready ({ob}) + Markdown/YAML vault bridge" if ob else "obsidian binary not on PATH (Markdown vault inspection works standalone)"
+    if gkey == "video_player":
+        found = [p for p in ("mpv", "haruna", "vlc") if shutil.which(p)]
+        return f"Players ready ({', '.join(found)}) + mpv IPC / MPRIS2" if found else "No mpv/haruna/vlc found on PATH (bookmarks still work)"
     return ""
 
 
@@ -548,7 +601,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -655,6 +708,9 @@ def list_all_bridge_setups(
             "libtas",
             "blender",
             "kdenlive",
+            "github_copilot",
+            "obsidian",
+            "video_player",
             "kde_konqi",
             "cachyos",
             "antigravity_tan",
@@ -737,8 +793,8 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
-            script_name = f"figures_{gkey}_bridge.py"
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
+            script_name = "figures_video_bridge.py" if gkey == "video_player" else f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
             if gkey == "firefox":
@@ -746,6 +802,10 @@ def run_auto_bridge_install(
                 if ff_src.is_file():
                     script_src = ff_src
             _write_cli_wrapper(bin_path, script_src)
+            if gkey == "ide_git":
+                mcp_src = root / "bridges" / "figures_mcp" / "figures_mcp_server.py"
+                if mcp_src.is_file():
+                    _write_cli_wrapper(base_home / ".local" / "bin" / "figures-mcp-server", mcp_src)
             if gkey == "blender":
                 try:
                     from bridges.blender.figures_blender_bridge import install_blender_addon
@@ -778,7 +838,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
@@ -804,7 +864,8 @@ def resolve_bridge_script_cmd(
     else:
         src_dir = resolve_bridge_source_dir(app_id, repo_root=repo_root, packs_dir=packs_dir)
         if src_dir is not None:
-            script_candidates = [src_dir / f"figures_{gkey}_bridge.py"]
+            sname = "figures_video_bridge.py" if gkey == "video_player" else f"figures_{gkey}_bridge.py"
+            script_candidates = [src_dir / sname]
 
     script_path = next((p for p in script_candidates if p.is_file()), None)
     if script_path is not None:
@@ -1011,7 +1072,32 @@ def resolve_app_launch_spec(
         "libtas": ("libTAS", "com.github.c0r73x.libTAS"),
         "blender": ("blender", "org.blender.Blender"),
         "kdenlive": ("kdenlive", "org.kde.kdenlive"),
+        "obsidian": ("obsidian", "md.obsidian.Obsidian"),
     }
+    if clean == "video_player":
+        mpv_bin = shutil.which("mpv")
+        if mpv_bin:
+            return {
+                "kind": "cmd",
+                "label": "mpv (IPC)",
+                "cmd": [mpv_bin, "--input-ipc-server=/tmp/figures-mpv.sock", "--idle=yes", "--force-window=yes"],
+            }
+        for alt in ("haruna", "vlc"):
+            exe = shutil.which(alt)
+            if exe:
+                return {"kind": "cmd", "label": alt.title(), "cmd": [exe]}
+        return None
+    if clean == "github_copilot":
+        sdir = str((config or {}).get("companion_storage_room_dir") or "").strip()
+        if sdir and Path(sdir).is_dir():
+            for item in sorted(Path(sdir).glob("*Copilot*.AppImage")):
+                if item.is_file():
+                    return {"kind": "cmd", "label": item.name, "cmd": [str(item)]}
+        for alt in ("github-copilot", "code", "codium"):
+            exe = shutil.which(alt)
+            if exe:
+                return {"kind": "cmd", "label": alt, "cmd": [exe]}
+        return None
     if clean in native_map:
         bin_name, fp_id = native_map[clean]
         exe = shutil.which(bin_name)

@@ -58,6 +58,9 @@ class SpriteEngineBase:
     def trigger_spin(self, turns: float = 1.0) -> None:
         return None
 
+    def modify_pose(self, pose: Dict[str, Any], state_machine: Any) -> Dict[str, Any]:
+        return pose
+
     def draw_procedural(
         self,
         cr: Any,
@@ -98,6 +101,154 @@ class NoMotionEngine(SpriteEngineBase):
     uses_rig = False
     renders_procedural = False
     paper_shadow = False
+
+
+class FlipbookCelEngine(SpriteEngineBase):
+    """Stepped multi-frame flipbook cel loop (supports <state>_0..3.png + smear snap)."""
+
+    engine_id = "flipbook_cel"
+    label = "Flipbook Cel Loop (Multi-Frame)"
+    uses_rig = False
+    renders_procedural = False
+    paper_shadow = False
+
+    def __init__(self) -> None:
+        self.fps: int = 8
+        self.smear_strength: float = 0.65
+        self._accum_s: float = 0.0
+        self._frame_idx: int = 0
+        self._smear_pulse: float = 0.0
+
+    def reset(self) -> None:
+        self._accum_s = 0.0
+        self._frame_idx = 0
+        self._smear_pulse = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "fps" in params and params["fps"] is not None:
+            try:
+                self.fps = max(2, min(24, int(round(float(params["fps"])))))
+            except (TypeError, ValueError):
+                pass
+        if "smear_strength" in params and params["smear_strength"] is not None:
+            try:
+                self.smear_strength = _clamp(float(params["smear_strength"]), 0.0, 1.5)
+            except (TypeError, ValueError):
+                pass
+
+    def get_cel_frame_index(self, cycle_len: int = 4) -> int:
+        return self._frame_idx % max(1, int(cycle_len))
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        self._smear_pulse = 1.0
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        dt = _clamp(float(dt or 0.0), 0.0, 0.1)
+        step_period = 1.0 / float(max(2, self.fps))
+        self._accum_s += dt
+        if self._accum_s >= step_period:
+            ticks = int(self._accum_s / step_period)
+            self._accum_s -= ticks * step_period
+            self._frame_idx = (self._frame_idx + ticks) % 4
+            if getattr(state_machine, "speaking", False):
+                self._smear_pulse = max(self._smear_pulse, 0.65)
+        self._smear_pulse = max(0.0, self._smear_pulse - dt * 5.5)
+
+    def modify_pose(self, pose: Dict[str, Any], state_machine: Any) -> Dict[str, Any]:
+        out = dict(pose)
+        # Stepped cel quantization & subtle anime smear stretch on frame snaps
+        idx = self._frame_idx % 4
+        step_bob = (0.0, -3.0, -1.0, 1.5)[idx] * (0.4 + 0.6 * self.smear_strength)
+        step_tilt = (-0.018, 0.016, 0.022, -0.014)[idx] * self.smear_strength
+        smear = self._smear_pulse * 0.08 * self.smear_strength
+        out["bounce_y"] = round(float(out.get("bounce_y", 0.0)) + step_bob, 1)
+        out["tilt_rad"] = float(out.get("tilt_rad", 0.0)) * 0.35 + step_tilt
+        out["scale_x"] = float(out.get("scale_x", 1.0)) * (1.0 - smear * 0.6)
+        out["scale_y"] = float(out.get("scale_y", 1.0)) * (1.0 + smear)
+        out["head_shear"] = float(out.get("head_shear", 0.0)) + (step_tilt * 0.45)
+        return out
+
+
+class ComicSquashEngine(SpriteEngineBase):
+    """3-frame cartoon anticipation dip before hops/mood shifts with juicy follow-through."""
+
+    engine_id = "comic_squash"
+    label = "Comic Anticipation & Follow-Through"
+    uses_rig = False
+    renders_procedural = False
+    paper_shadow = False
+
+    def __init__(self) -> None:
+        self.anticipation_scale: float = 1.0
+        self.follow_through: float = 1.0
+        self._last_mood: str = "idle"
+        self._last_speaking: bool = False
+        self._phase_t: float = 9.0  # > 0.55 means settled
+        self._energy: float = 0.0
+
+    def reset(self) -> None:
+        self._last_mood = "idle"
+        self._last_speaking = False
+        self._phase_t = 9.0
+        self._energy = 0.0
+
+    def configure(self, params: Optional[Dict[str, Any]] = None) -> None:
+        if not isinstance(params, dict):
+            return
+        if "anticipation_scale" in params and params["anticipation_scale"] is not None:
+            try:
+                self.anticipation_scale = _clamp(float(params["anticipation_scale"]), 0.2, 2.0)
+            except (TypeError, ValueError):
+                pass
+        if "follow_through" in params and params["follow_through"] is not None:
+            try:
+                self.follow_through = _clamp(float(params["follow_through"]), 0.2, 2.0)
+            except (TypeError, ValueError):
+                pass
+
+    def poke(self, fx: float = 0.0, fy: float = -120.0) -> None:
+        self._phase_t = 0.0
+        self._energy = 1.15
+
+    def step(self, dt: float, state_machine: Any, rig: Optional[Dict[str, Any]] = None) -> None:
+        dt = _clamp(float(dt or 0.0), 0.0, 0.1)
+        mood = str(getattr(state_machine, "mood", "idle") or "idle").lower()
+        speaking = bool(getattr(state_machine, "speaking", False))
+        if mood != self._last_mood or (speaking and not self._last_speaking):
+            self._phase_t = 0.0
+            self._energy = 1.0 if mood in ("happy", "alert") else 0.72
+        self._last_mood = mood
+        self._last_speaking = speaking
+        if self._phase_t < 1.2:
+            self._phase_t += dt
+        self._energy *= math.exp(-3.2 * dt)
+
+    def modify_pose(self, pose: Dict[str, Any], state_machine: Any) -> Dict[str, Any]:
+        out = dict(pose)
+        t = self._phase_t
+        if t >= 0.75:
+            return out
+        e = max(0.25, self._energy)
+        ant = self.anticipation_scale * e
+        ft = self.follow_through * e
+        if t < 0.11:
+            # 3-frame anticipation crouch (wide & compressed downward)
+            u = math.sin((t / 0.11) * math.pi)
+            out["scale_x"] = float(out.get("scale_x", 1.0)) * (1.0 + 0.15 * u * ant)
+            out["scale_y"] = float(out.get("scale_y", 1.0)) * (1.0 - 0.16 * u * ant)
+            out["bounce_y"] = float(out.get("bounce_y", 0.0)) + 5.0 * u * ant
+        else:
+            # Stretch launch + damped comic follow-through oscillation
+            tau = t - 0.11
+            damp = math.exp(-5.4 * tau)
+            osc = math.sin(tau * 22.0) * damp
+            out["scale_x"] = float(out.get("scale_x", 1.0)) * (1.0 - 0.13 * osc * ft)
+            out["scale_y"] = float(out.get("scale_y", 1.0)) * (1.0 + 0.16 * osc * ft)
+            out["bounce_y"] = float(out.get("bounce_y", 0.0)) - max(0.0, osc) * 14.0 * ft
+            out["tilt_rad"] = float(out.get("tilt_rad", 0.0)) + 0.06 * osc * ft
+        return out
 
 
 class PaperDollCutoutEngine(SpriteEngineBase):
@@ -2461,6 +2612,8 @@ for _cls in (
     OscilloscopeCrtEngine,
     Mesh3DEngine,
     NoMotionEngine,
+    FlipbookCelEngine,
+    ComicSquashEngine,
 ):
     register_sprite_engine(_cls)
 

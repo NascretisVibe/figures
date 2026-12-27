@@ -336,6 +336,26 @@ def _register_builtins() -> None:
     )
     register_engine_settings(
         "voice",
+        "fm_chiptune",
+        "FM 2-Op Chiptune Babble",
+        [
+            {"key": "mod_ratio", "label": "FM Modulator Ratio", "kind": "float", "default": 2.0, "min": 0.5, "max": 8.0, "step": 0.25},
+            {"key": "mod_index", "label": "FM Index (Bite)", "kind": "float", "default": 2.4, "min": 0.2, "max": 8.0, "step": 0.2},
+        ],
+        "Expressive 2-operator FM chiptune speech babble tuned by companion mood.",
+    )
+    register_engine_settings(
+        "voice",
+        "klatt_vocoder",
+        "Klatt Formant Vocoder",
+        [
+            {"key": "robot_mix", "label": "Robotic Buzz Mix", "kind": "float", "default": 0.75, "min": 0.0, "max": 1.0, "step": 0.05},
+            {"key": "carrier_hz", "label": "Carrier Pitch (Hz)", "kind": "float", "default": 135.0, "min": 70.0, "max": 320.0, "step": 5.0},
+        ],
+        "Retro parallel-formant vocoder driven by IPA syllables (zero external weights).",
+    )
+    register_engine_settings(
+        "voice",
         "synth",
         "Procedural Synth Blips",
         [
@@ -371,6 +391,9 @@ def _register_builtins() -> None:
         ("hologram", "Hologram Flicker"),
         ("glitch_rgb", "RGB Chromatic Glitch"),
         ("vapor_duotone", "Vaporwave Duotone"),
+        ("bayer_dither", "Ordered Bayer Dither (DMG / 1-Bit)"),
+        ("halftone_dots", "Comic Halftone Dots"),
+        ("crt_phosphor", "CRT Aperture Grille + Bloom"),
     ):
         register_engine_settings(
             "fx",
@@ -537,6 +560,26 @@ def _register_builtins() -> None:
             {"key": "mute_particles", "label": "Hide Accent Particles", "kind": "bool", "default": False},
         ],
         "Pure frame-swap presentation with zero bounce, squash, tilt, or spring motion (classic Scratch / Snap! feel).",
+    )
+    register_engine_settings(
+        "motion",
+        "flipbook_cel",
+        "Flipbook Cel Loop (Multi-Frame)",
+        [
+            {"key": "fps", "label": "Cel Loop FPS", "kind": "int", "default": 8, "min": 2, "max": 24, "step": 1},
+            {"key": "smear_strength", "label": "Smear & Snap Energy", "kind": "float", "default": 0.65, "min": 0.0, "max": 1.5, "step": 0.05},
+        ],
+        "Cycles numbered multi-frame sprites (<state>_0..3.png) or stepped cel smear frames.",
+    )
+    register_engine_settings(
+        "motion",
+        "comic_squash",
+        "Comic Anticipation & Follow-Through",
+        [
+            {"key": "anticipation_scale", "label": "Anticipation Crouch", "kind": "float", "default": 1.0, "min": 0.2, "max": 2.0, "step": 0.05},
+            {"key": "follow_through", "label": "Follow-Through Bounce", "kind": "float", "default": 1.0, "min": 0.2, "max": 2.0, "step": 0.05},
+        ],
+        "3-frame cartoon anticipation dip before hops/mood changes with bouncy follow-through.",
     )
 
 

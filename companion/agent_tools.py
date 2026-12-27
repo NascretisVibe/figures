@@ -346,6 +346,34 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "inspect_project": "read_only",
         "launch_kdenlive": "assisted",
     },
+    "github_copilot": {
+        "status": "read_only",
+        "git_status": "read_only",
+        "recent_commits": "read_only",
+        "diff_summary": "read_only",
+        "list_workspace_repos": "read_only",
+        "mcp_config_snippet": "read_only",
+        "send_peer_handoff": "assisted",
+        "launch_copilot": "assisted",
+    },
+    "obsidian": {
+        "status": "read_only",
+        "list_vaults": "read_only",
+        "vault_stats": "read_only",
+        "search_notes": "read_only",
+        "read_note": "read_only",
+        "daily_note_status": "read_only",
+        "append_daily_note": "assisted",
+        "launch_obsidian": "assisted",
+    },
+    "video_player": {
+        "status": "read_only",
+        "player_status": "read_only",
+        "list_bookmarks": "read_only",
+        "add_timestamp_bookmark": "assisted",
+        "control_playback": "assisted",
+        "launch_player": "assisted",
+    },
 }
 
 
@@ -848,6 +876,24 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                     },
                 },
                 "required": ["action"],
+            },
+        },
+        {
+            "name": "zoom_vision_region",
+            "description": (
+                "Stage-2 vision zoom: extract a crisp high-resolution crop from the latest cached screenshot "
+                "using normalized [0.0..1.0] box coordinates (x0, y0, x1, y1)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "x0": {"type": "NUMBER", "description": "Left edge in [0.0, 1.0]."},
+                    "y0": {"type": "NUMBER", "description": "Top edge in [0.0, 1.0]."},
+                    "x1": {"type": "NUMBER", "description": "Right edge in [0.0, 1.0]."},
+                    "y1": {"type": "NUMBER", "description": "Bottom edge in [0.0, 1.0]."},
+                    "app_id": {"type": "STRING", "description": "Optional companion ID (defaults to active companion)."},
+                },
+                "required": ["x0", "y0", "x1", "y1"],
             },
         },
         {
@@ -1882,6 +1928,33 @@ def execute_agent_tool(
                     )
                 return execute_kdenlive_action(act, params=params, allowed_roots=allowed_roots)
 
+            if clean_app == "github_copilot":
+                try:
+                    from bridges.ide_git.figures_ide_git_bridge import execute_ide_git_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "github_copilot", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_ide_git_action(act, params=params, allowed_roots=allowed_roots, ipc_port=port_now)
+
+            if clean_app == "obsidian":
+                try:
+                    from bridges.obsidian.figures_obsidian_bridge import execute_obsidian_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "obsidian", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_obsidian_action(act, params=params, allowed_roots=allowed_roots)
+
+            if clean_app == "video_player":
+                try:
+                    from bridges.video_player.figures_video_bridge import execute_video_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "video_player", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_video_action(act, params=params, rooms_dir=rooms_dir)
+
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)
                 return {"ok": ok, "message": msg}
@@ -2064,6 +2137,31 @@ def execute_agent_tool(
                     port=int(cfg_now.get("companion_port") or 18421),
                 )
             return {"ok": False, "error": f"Unknown firefox_kit_tool action: {act!r}"}
+
+        if tname == "zoom_vision_region":
+            from .vision_opt import get_default_vision_session
+
+            target_aid = str(a.get("app_id") or clean_app).strip().lower()
+            res = get_default_vision_session().zoom_last(
+                target_aid,
+                float(a.get("x0", 0.0)),
+                float(a.get("y0", 0.0)),
+                float(a.get("x1", 1.0)),
+                float(a.get("y1", 1.0)),
+            )
+            if not res.get("ok"):
+                return res
+            # Keep compact metadata in tool output (avoid blowing LLM text context with raw base64)
+            return {
+                "ok": True,
+                "app_id": res["app_id"],
+                "width": res["width"],
+                "height": res["height"],
+                "bbox_norm": res["bbox_norm"],
+                "bbox_px": res["bbox_px"],
+                "summary": res["summary"],
+                "has_crop_b64": bool(res.get("b64")),
+            }
 
         if tname == "run_shell":
             cmd = str(a.get("command") or "")
