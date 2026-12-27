@@ -15,6 +15,7 @@ from .music_snippets import render_music_snippet_sentence_wav
 from .rooms import pick_custom_sound, sanitize_room_id
 from .speech import (
     DEFAULT_EXTERNAL_AUDIO_ROOT,
+    resolve_external_audio_root,
     VOICE_MODES,
     build_microchop_bank,
     discover_letter_bank,
@@ -958,9 +959,7 @@ class SoundEngine:
         self.min_gap_s = float(min_gap_s)
         self.rooms_dir = Path(rooms_dir) if rooms_dir else None
         self.assets_sounds_dir = Path(assets_sounds_dir) if assets_sounds_dir else None
-        self.external_audio_root = (
-            Path(external_audio_root) if external_audio_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
-        )
+        self.external_audio_root = resolve_external_audio_root(external_audio_root)
         self._last_play_ts = 0.0
         self._speech_last_ts = 0.0
         self._speech_min_gap_s = 0.065

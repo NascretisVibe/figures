@@ -13,8 +13,11 @@ from companion import (  # noqa: E402
     DEFAULT_COMPANION_FONTS,
     discover_external_fonts,
     install_font_symlinks,
+    prune_broken_font_symlinks,
     resolve_bubble_font,
+    resolve_external_audio_root,
 )
+import companion.speech as speech_mod  # noqa: E402
 
 
 class TestFontsAndGtkHelpers(unittest.TestCase):
@@ -58,6 +61,46 @@ class TestFontsAndGtkHelpers(unittest.TestCase):
             resolve_bubble_font("gimp", {"bubble_font": "Permanent Marker", "bubble_font_size": 12}, avail),
             ("Permanent Marker", 12),
         )
+
+    def test_prune_broken_font_symlinks_and_resolve_external_audio_root(self):
+        import json
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "fonts_install"
+            dest.mkdir()
+            good_font = root / "GoodFont-Regular.ttf"
+            good_font.write_bytes(b"\x00\x01\x00\x00")
+            good_link = dest / "GoodFont-Regular.ttf"
+            bad_link = dest / "MissingFont-Regular.ttf"
+            os.symlink(str(good_font), str(good_link))
+            os.symlink(str(root / "does_not_exist.ttf"), str(bad_link))
+
+            removed = prune_broken_font_symlinks(target_dir=dest, run_fc_cache=False)
+            self.assertEqual(removed, 1)
+            self.assertFalse(bad_link.is_symlink())
+            self.assertTrue(good_link.is_symlink())
+
+            # Test resolve_external_audio_root fallback to Storage Room
+            storage = root / "storage_room"
+            nested = storage / "other stuff"
+            nested.mkdir(parents=True)
+            cfg_file = root / "config.json"
+            cfg_file.write_text(
+                json.dumps({"companion_storage_room_dir": str(storage)}),
+                encoding="utf-8",
+            )
+            explicit = root / "explicit_audio"
+            old_default = speech_mod.DEFAULT_EXTERNAL_AUDIO_ROOT
+            try:
+                speech_mod.DEFAULT_EXTERNAL_AUDIO_ROOT = root / "moved_desktop_other_stuff"
+                self.assertEqual(resolve_external_audio_root(explicit_root=explicit, config_path=cfg_file), explicit)
+                self.assertEqual(resolve_external_audio_root(config_path=cfg_file), nested)
+                nested.rmdir()
+                self.assertEqual(resolve_external_audio_root(config_path=cfg_file), storage)
+            finally:
+                speech_mod.DEFAULT_EXTERNAL_AUDIO_ROOT = old_default
 
     def test_gtk3_no_show_all_visibility_and_menu_attach(self):
         import gi

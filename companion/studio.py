@@ -770,6 +770,129 @@ def auto_align_sprite_to_idle(
         }
 
 
+def _largest_component_bbox(rgba_im, alpha_thr: int = 28) -> Optional[tuple[int, int, int, int]]:
+    """Return bounding box (x0, y0, x1, y1) of the largest 4-connected opaque blob (ignoring floating emotes)."""
+    from collections import deque
+    import numpy as np
+
+    arr = np.array(rgba_im.convert("RGBA"))
+    mask = arr[:, :, 3] > int(alpha_thr)
+    if not np.any(mask):
+        return None
+    h, w = mask.shape
+    # Downsample by 2 for instant BFS (<2ms even on 512x512)
+    step = 2 if (h >= 128 and w >= 128) else 1
+    small = mask[::step, ::step]
+    sh, sw = small.shape
+    seen = np.zeros((sh, sw), dtype=bool)
+    best_count = 0
+    best_box = (0, 0, sw, sh)
+    for y in range(sh):
+        for x in range(sw):
+            if small[y, x] and not seen[y, x]:
+                q = deque([(y, x)])
+                seen[y, x] = True
+                cnt = 0
+                min_x = max_x = x
+                min_y = max_y = y
+                while q:
+                    cy, cx = q.popleft()
+                    cnt += 1
+                    if cx < min_x:
+                        min_x = cx
+                    if cx > max_x:
+                        max_x = cx
+                    if cy < min_y:
+                        min_y = cy
+                    if cy > max_y:
+                        max_y = cy
+                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                        if 0 <= ny < sh and 0 <= nx < sw and small[ny, nx] and not seen[ny, nx]:
+                            seen[ny, nx] = True
+                            q.append((ny, nx))
+                if cnt > best_count:
+                    best_count = cnt
+                    best_box = (min_x, min_y, max_x + 1, max_y + 1)
+    bx0 = max(0, best_box[0] * step)
+    by0 = max(0, best_box[1] * step)
+    bx1 = min(w, best_box[2] * step)
+    by1 = min(h, best_box[3] * step)
+    return (bx0, by0, bx1, by1)
+
+
+def auto_align_all_sprites_to_idle(
+    app_id: str,
+    packs_dir: Optional[Path | str] = None,
+    ignore_emotes: bool = True,
+    states: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Scale and anchor every non-idle sprite state so its body-core height matches ``idle.png``."""
+    from PIL import Image
+
+    cid = sanitize_pack_id(app_id)
+    sdir = resolve_companion_sprite_dir(cid, packs_dir=packs_dir, create_if_missing=False)
+    if sdir is None:
+        return {"ok": False, "error": f"No sprite folder found for '{cid}'."}
+    idle_path = sdir / "idle.png"
+    if not idle_path.is_file():
+        return {"ok": False, "error": "idle.png must exist to align states."}
+
+    targets = [
+        str(s).strip().lower()
+        for s in (states or STANDARD_SPRITE_STATES)
+        if str(s).strip().lower() != "idle"
+    ]
+    aligned: List[Dict[str, Any]] = []
+    skipped: List[str] = []
+
+    with Image.open(idle_path) as i_raw:
+        idle_im = i_raw.convert("RGBA")
+        cw, ch = idle_im.size
+        i_body = (_largest_component_bbox(idle_im) if ignore_emotes else None) or idle_im.getbbox()
+        if i_body is None:
+            return {"ok": False, "error": "idle.png is completely transparent."}
+        i_h = max(1, i_body[3] - i_body[1])
+        i_cx = (i_body[0] + i_body[2]) * 0.5
+        i_bot = i_body[3]
+
+    for st in targets:
+        target_path = sdir / f"{st}.png"
+        if not target_path.is_file():
+            skipped.append(st)
+            continue
+        with Image.open(target_path) as t_raw:
+            tgt_im = t_raw.convert("RGBA")
+            full_bb = tgt_im.getbbox()
+            if full_bb is None:
+                skipped.append(st)
+                continue
+            body_bb = (_largest_component_bbox(tgt_im) if ignore_emotes else None) or full_bb
+            b_h = max(1, body_bb[3] - body_bb[1])
+            scale = i_h / float(b_h)
+            crop = tgt_im.crop(full_bb)
+            f_w = max(1, full_bb[2] - full_bb[0])
+            f_h = max(1, full_bb[3] - full_bb[1])
+            # Body center & bottom relative to full_bb crop
+            rel_cx = ((body_bb[0] + body_bb[2]) * 0.5) - full_bb[0]
+            rel_bot = body_bb[3] - full_bb[1]
+            # Clamp gently if scaled full crop (with emotes) exceeds canvas
+            max_sc = min(cw / float(f_w), ch / float(f_h))
+            eff_scale = min(scale, max_sc)
+            nw = max(1, int(round(f_w * eff_scale)))
+            nh = max(1, int(round(f_h * eff_scale)))
+            resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+            px = int(round(i_cx - rel_cx * eff_scale))
+            py = int(round(i_bot - rel_bot * eff_scale))
+            px = max(0, min(cw - nw, px))
+            py = max(0, min(ch - nh, py))
+            out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            out.paste(resized, (px, py))
+            out.save(target_path, format="PNG")
+            aligned.append({"state": st, "scale": round(eff_scale, 4), "bbox": out.getbbox()})
+
+    return {"ok": True, "app_id": cid, "aligned": aligned, "skipped": skipped}
+
+
 def update_companion_character_meta(
     app_id: str,
     *,

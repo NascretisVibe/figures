@@ -1,0 +1,684 @@
+"""Extracted GTK3 hub & customization dialogs (Kami Hub, Room Hub, Decor, FX/Motion)."""
+
+from __future__ import annotations
+
+import subprocess
+import threading
+
+from ai_lab.pngtuber import MOTION_STYLES, SPRITE_FX_CATALOG, STAGE_FRAMES
+from companion.decor import CHARM_CATALOG, FURNITURE_CATALOG, MINI_AGENT_CATALOG, WALLPAPER_CATALOG
+from companion.engine_settings import resolve_engine_params
+from companion.orchestrator import (
+    apply_approved_request,
+    audit_all_rooms_memory,
+    cleanup_room_memory_local,
+    list_companion_requests,
+    orchestrate_room_memory_cleanup,
+    resolve_companion_request,
+    triage_requests_with_kami,
+)
+from companion.profiles import get_profile
+from companion.room_stage import get_unlocked_room_items, pick_visit_candidate
+from companion.rooms import (
+    export_room_bundle,
+    import_room_bundle,
+    list_rooms,
+    load_room_decor,
+    load_room_goal,
+    save_room_decor,
+    save_room_goal,
+    summarize_room,
+)
+from .schema_widgets import build_schema_grid
+
+
+def open_kami_hub_dialog(ctx: dict) -> None:
+    Gtk = ctx["Gtk"]
+    GLib = ctx["GLib"]
+    chat_win = ctx["chat_win"]
+    state = ctx["state"]
+    status_lbl = ctx["status_lbl"]
+
+    dlg = Gtk.Dialog(
+        title="Kami Orchestrator — Inbox & Memory Audit",
+        transient_for=chat_win,
+        flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(680, 470)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+    box = dlg.get_content_area()
+    box.set_spacing(8)
+    box.set_border_width(10)
+
+    nb = Gtk.Notebook()
+
+    tab_req = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    tab_req.set_border_width(8)
+    triage_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    triage_btn = Gtk.Button(label="Ask Kami to Triage")
+    triage_bar.pack_end(triage_btn, False, False, 0)
+    triage_bar.pack_start(Gtk.Label(label="Pending & resolved requests from companions:", xalign=0.0), True, True, 0)
+    tab_req.pack_start(triage_bar, False, False, 0)
+
+    req_scroll = Gtk.ScrolledWindow()
+    req_scroll.set_vexpand(True)
+    req_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    req_scroll.add(req_list_box)
+    tab_req.pack_start(req_scroll, True, True, 0)
+
+    triage_view = Gtk.TextView()
+    triage_view.set_editable(False)
+    triage_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    triage_scroll = Gtk.ScrolledWindow()
+    triage_scroll.set_min_content_height(90)
+    triage_scroll.add(triage_view)
+    tab_req.pack_start(triage_scroll, False, False, 0)
+
+    def _rebuild_req_rows():
+        for ch in list(req_list_box.get_children()):
+            req_list_box.remove(ch)
+        reqs = list_companion_requests()
+        if not reqs:
+            req_list_box.pack_start(Gtk.Label(label="(no companion requests in inbox yet)", xalign=0.0), False, False, 0)
+        for rec in reversed(reqs[-40:]):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            lbl = Gtk.Label(
+                label=f"[{rec['status']}] ({rec['kind']}) {rec['from_app_id']}: {rec['title']}",
+                xalign=0.0,
+            )
+            lbl.set_ellipsize(2)
+            row.pack_start(lbl, True, True, 0)
+            if rec.get("status") == "pending":
+                app_b = Gtk.Button(label="Approve / Apply")
+                dis_b = Gtk.Button(label="Dismiss")
+
+                def _on_app(_b, rid=rec["id"]):
+                    res = apply_approved_request(rid, cfg=ctx["sync_cfg_from_ui"]())
+                    status_lbl.set_text(res.get("message") or "Applied.")
+                    _rebuild_req_rows()
+
+                def _on_dis(_b, rid=rec["id"]):
+                    resolve_companion_request(rid, status="dismissed", note="Dismissed by user.")
+                    _rebuild_req_rows()
+
+                app_b.connect("clicked", _on_app)
+                dis_b.connect("clicked", _on_dis)
+                row.pack_end(dis_b, False, False, 0)
+                row.pack_end(app_b, False, False, 0)
+            req_list_box.pack_start(row, False, False, 0)
+        req_list_box.show_all()
+
+    def _on_triage(_b):
+        triage_view.get_buffer().set_text("Kami is reviewing rooms & inbox...")
+        cur_cfg = dict(ctx["sync_cfg_from_ui"]())
+
+        def _worker():
+            out = triage_requests_with_kami(cur_cfg)
+            GLib.idle_add(lambda: (triage_view.get_buffer().set_text(out), False)[1])
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    triage_btn.connect("clicked", _on_triage)
+    nb.append_page(tab_req, Gtk.Label(label="Requests Inbox"))
+
+    tab_mem = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    tab_mem.set_border_width(8)
+    mem_scroll = Gtk.ScrolledWindow()
+    mem_scroll.set_vexpand(True)
+    mem_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    mem_scroll.add(mem_list_box)
+    tab_mem.pack_start(mem_scroll, True, True, 0)
+
+    def _rebuild_mem_rows():
+        for ch in list(mem_list_box.get_children()):
+            mem_list_box.remove(ch)
+        audits = audit_all_rooms_memory()
+        if not audits:
+            mem_list_box.pack_start(Gtk.Label(label="(no rooms yet)", xalign=0.0), False, False, 0)
+        for a in audits:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            flag = " [BLOATED]" if a["needs_cleanup"] else ""
+            lbl = Gtk.Label(
+                label=(
+                    f"{a['app_id']}{flag} — {a['bullet_count']} bullets, "
+                    f"{a['duplicate_count']} dupes, {a['memory_bytes']} B, hist:{a['history_count']}"
+                ),
+                xalign=0.0,
+            )
+            lbl.set_ellipsize(2)
+            row.pack_start(lbl, True, True, 0)
+            q_btn = Gtk.Button(label="Quick Clean")
+            k_btn = Gtk.Button(label="Kami Clean")
+            c_btn = Gtk.Button(label="Compact Chat")
+
+            def _on_c(_b, aid=a["app_id"]):
+                ctx["run_compact_chat"](aid, on_done=lambda: _rebuild_mem_rows())
+
+            def _on_q(_b, aid=a["app_id"]):
+                res = cleanup_room_memory_local(aid)
+                status_lbl.set_text(
+                    f"Quick-cleaned {aid}: {res['before_bullets']} -> {res['after_bullets']} bullets (.bak saved)."
+                )
+                if aid == state["app_id"]:
+                    ctx["load_app_room_memory"](aid)
+                _rebuild_mem_rows()
+
+            def _on_k(_b, aid=a["app_id"]):
+                cur_cfg = dict(ctx["sync_cfg_from_ui"]())
+                status_lbl.set_text(f"Kami is distilling {aid} memory...")
+
+                def _w():
+                    res = orchestrate_room_memory_cleanup(aid, cur_cfg)
+
+                    def _done():
+                        status_lbl.set_text(
+                            f"Kami cleaned {aid}: {res['before_bullets']} -> {res['after_bullets']} ({res['mode']})."
+                        )
+                        if aid == state["app_id"]:
+                            ctx["load_app_room_memory"](aid)
+                        _rebuild_mem_rows()
+                        return False
+
+                    GLib.idle_add(_done)
+
+                threading.Thread(target=_w, daemon=True).start()
+
+            c_btn.connect("clicked", _on_c)
+            q_btn.connect("clicked", _on_q)
+            k_btn.connect("clicked", _on_k)
+            row.pack_end(k_btn, False, False, 0)
+            row.pack_end(q_btn, False, False, 0)
+            row.pack_end(c_btn, False, False, 0)
+            mem_list_box.pack_start(row, False, False, 0)
+        mem_list_box.show_all()
+
+    nb.append_page(tab_mem, Gtk.Label(label="Memory Audit & Cleanup"))
+    box.pack_start(nb, True, True, 0)
+    _rebuild_req_rows()
+    _rebuild_mem_rows()
+    dlg.show_all()
+    dlg.run()
+    dlg.destroy()
+
+
+def open_room_hub_dialog(ctx: dict) -> None:
+    Gtk = ctx["Gtk"]
+    chat_win = ctx["chat_win"]
+    state = ctx["state"]
+    autonomy = ctx["autonomy"]
+    status_lbl = ctx["status_lbl"]
+    cur_app = state["app_id"]
+
+    dlg = Gtk.Dialog(
+        title="Room Hub & Bundle Manager",
+        transient_for=chat_win,
+        flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(620, 440)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+    box = dlg.get_content_area()
+    box.set_spacing(8)
+    box.set_border_width(10)
+
+    top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    top_row.pack_start(Gtk.Label(label=f"Active room: {cur_app}", xalign=0.0), True, True, 0)
+    import_btn = Gtk.Button(label="Import Room .zip...")
+    top_row.pack_end(import_btn, False, False, 0)
+    box.pack_start(top_row, False, False, 0)
+
+    goal_frame = Gtk.Frame(label="Current Goal (3-line project continuity note)")
+    goal_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    goal_box.set_border_width(6)
+    goal_tv = Gtk.TextView()
+    goal_tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    goal_tv.set_size_request(-1, 56)
+    goal_buf = goal_tv.get_buffer()
+    goal_buf.set_text(load_room_goal(cur_app))
+    goal_sc = Gtk.ScrolledWindow()
+    goal_sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    goal_sc.add(goal_tv)
+    goal_save_btn = Gtk.Button(label="Save Goal")
+
+    def _on_save_goal(_b):
+        s_i, e_i = goal_buf.get_bounds()
+        save_room_goal(cur_app, goal_buf.get_text(s_i, e_i, True))
+        goal_buf.set_text(load_room_goal(cur_app))
+        status_lbl.set_text(f"Saved current_goal.txt for {cur_app}.")
+
+    goal_save_btn.connect("clicked", _on_save_goal)
+    goal_box.pack_start(goal_sc, True, True, 0)
+    goal_box.pack_end(goal_save_btn, False, False, 0)
+    goal_frame.add(goal_box)
+    box.pack_start(goal_frame, False, False, 0)
+
+    cur_decor = load_room_decor(cur_app)
+    intrusive_cb = Gtk.CheckButton(
+        label="Allow Intrusive Interactions for active room (walkouts, roam zoomies, loud soundboard)"
+    )
+    intrusive_cb.set_active(bool(cur_decor.get("allow_intrusive_interactions", False)))
+
+    def _on_intrusive_toggled(cb):
+        d = load_room_decor(state["app_id"])
+        d["allow_intrusive_interactions"] = bool(cb.get_active())
+        save_room_decor(state["app_id"], d)
+        status_lbl.set_text(
+            f"Intrusive interactions {'enabled' if cb.get_active() else 'disabled'} for {state['app_id']}."
+        )
+
+    intrusive_cb.connect("toggled", _on_intrusive_toggled)
+    box.pack_start(intrusive_cb, False, False, 0)
+
+    inter_items = autonomy.list_interactions(cur_app)
+    calm_ids = [it["id"] for it in inter_items if not it.get("intrusive")]
+    intr_ids = [it["id"] for it in inter_items if it.get("intrusive")]
+    inter_lbl = Gtk.Label(
+        label=(
+            f"Auto interactions (non-intrusive): {', '.join(calm_ids) or 'none'}\n"
+            f"Gated interactions (opt-in intrusive): {', '.join(intr_ids) or 'none'}"
+        ),
+        xalign=0.0,
+    )
+    inter_lbl.set_line_wrap(True)
+    box.pack_start(inter_lbl, False, False, 0)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_vexpand(True)
+    list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+    def _rebuild_room_rows():
+        for ch in list(list_box.get_children()):
+            list_box.remove(ch)
+        entries = list_rooms()
+        if not entries:
+            list_box.pack_start(Gtk.Label(label="(no rooms yet)", xalign=0.0), False, False, 0)
+        for ent in entries:
+            rid = ent["app_id"]
+            s = summarize_room(rid)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            meta = (
+                f"{rid} — assets:{s['assets']} sounds:{s['sounds']} notes:{s['notes']} "
+                f"engines:{s['engines']} custom_inter:{s['custom_interactions']} hist:{s['history']}"
+            )
+            if s["has_rig"]:
+                meta += " [rig]"
+            if s["has_mini_app"]:
+                meta += " [mini-app]"
+            lbl = Gtk.Label(label=meta, xalign=0.0)
+            lbl.set_ellipsize(2)
+            row.pack_start(lbl, True, True, 0)
+            open_b = Gtk.Button(label="Open")
+            exp_b = Gtk.Button(label="Export .zip")
+
+            def _open_this(_b, target_dir=s["room_dir"]):
+                try:
+                    subprocess.Popen(["xdg-open", str(target_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError as exc:
+                    status_lbl.set_text(f"Open room failed: {exc}")
+
+            def _export_this(_b, target_id=rid):
+                fc = Gtk.FileChooserDialog(
+                    title=f"Export Room Bundle — {target_id}",
+                    parent=dlg,
+                    action=Gtk.FileChooserAction.SAVE,
+                )
+                fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+                fc.set_current_name(f"{target_id}_room_bundle.zip")
+                if fc.run() == Gtk.ResponseType.OK:
+                    out_p = fc.get_filename()
+                    if out_p:
+                        try:
+                            saved = export_room_bundle(target_id, out_p)
+                            status_lbl.set_text(f"Exported room bundle to {saved}")
+                        except Exception as exc:
+                            status_lbl.set_text(f"Export failed: {exc}")
+                fc.destroy()
+
+            open_b.connect("clicked", _open_this)
+            exp_b.connect("clicked", _export_this)
+            row.pack_end(exp_b, False, False, 0)
+            row.pack_end(open_b, False, False, 0)
+            list_box.pack_start(row, False, False, 0)
+        list_box.show_all()
+
+    def _on_import_clicked(_b):
+        fc = Gtk.FileChooserDialog(
+            title="Import Room Bundle (.zip)",
+            parent=dlg,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        flt = Gtk.FileFilter()
+        flt.set_name("Room Bundle Zip (*.zip)")
+        flt.add_pattern("*.zip")
+        fc.add_filter(flt)
+        if fc.run() == Gtk.ResponseType.OK:
+            zp = fc.get_filename()
+            if zp:
+                try:
+                    res = import_room_bundle(zp, overwrite=False)
+                    status_lbl.set_text(
+                        f"Imported room '{res['app_id']}' ({res['files_extracted']} file(s)) to {res['room_dir']}"
+                    )
+                    _rebuild_room_rows()
+                    ctx["refresh_style_combo"](state["app_id"], state.get("sprite_style") or "")
+                    ctx["refresh_mini_app_bar"]()
+                except Exception as exc:
+                    status_lbl.set_text(f"Import failed: {exc}")
+        fc.destroy()
+
+    import_btn.connect("clicked", _on_import_clicked)
+    scroll.add(list_box)
+    box.pack_start(scroll, True, True, 0)
+    _rebuild_room_rows()
+    dlg.show_all()
+    dlg.run()
+    dlg.destroy()
+
+
+def open_decor_dialog(ctx: dict) -> None:
+    Gtk = ctx["Gtk"]
+    state = ctx["state"]
+    chat_win = ctx["chat_win"]
+    mascot_win = ctx["mascot_win"]
+    canvas = ctx["canvas"]
+    decor_stage = ctx["decor_stage"]
+    room_stage = ctx["room_stage"]
+    sound_engine = ctx["sound_engine"]
+    room_jukebox = ctx["room_jukebox"]
+    status_lbl = ctx["status_lbl"]
+
+    dlg = Gtk.Dialog(
+        title=f"Room Decor & Mini-Agents — {get_profile(state['app_id'])['mascot_name']}",
+        transient_for=chat_win if chat_win.get_visible() else mascot_win,
+        modal=False,
+    )
+    dlg.set_default_size(700, 560)
+    dlg.add_button("Invite Friend", 2)
+    dlg.add_button("Test Hop / Orbit", 1)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_border_width(12)
+    area.set_spacing(10)
+
+    room_frame = Gtk.Frame(label="Interactive 2D Room Mode (Flat 2.5D Diorama)")
+    room_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    room_box.set_border_width(8)
+    r_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    room_en_cb = Gtk.CheckButton(label="Enable Room Mode")
+    room_en_cb.set_active(bool(room_stage.enabled))
+    r_top.pack_start(room_en_cb, False, False, 0)
+    r_top.pack_start(Gtk.Label(label="Wallpaper:"), False, False, 0)
+    wp_combo = Gtk.ComboBoxText()
+    unlocked_now = get_unlocked_room_items(room_stage.bond_xp)
+    for wp_it in WALLPAPER_CATALOG:
+        need = int(wp_it.get("unlock_xp", 0))
+        wp_combo.append(wp_it["id"], wp_it["label"] if need <= room_stage.bond_xp else f"{wp_it['label']} (Bond {need} XP)")
+    wp_combo.set_active_id(room_stage.wallpaper_id if room_stage.wallpaper_id in unlocked_now["wallpapers"] else "auto")
+    r_top.pack_start(wp_combo, True, True, 0)
+    bond_lbl = Gtk.Label(xalign=1.0)
+    bond_info = room_stage.compute_room_plan(320, 260, 160, 240, 160, 160)["bond"]
+    bond_lbl.set_markup(f"<b>Bond Lv.{bond_info['level']}</b> ({bond_info['xp']} XP)")
+    r_top.pack_start(bond_lbl, False, False, 0)
+    room_box.pack_start(r_top, False, False, 0)
+
+    r_opts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    pi_cb = Gtk.CheckButton(label="Playful Interrupt (snatching active tool prop pauses action)")
+    pi_cb.set_active(bool(room_stage.playful_interrupt))
+    r_opts.pack_start(pi_cb, False, False, 0)
+    gv_cb = Gtk.CheckButton(label="Allow guest visits")
+    gv_cb.set_active(bool(room_stage.guest_visits_enabled))
+    r_opts.pack_start(gv_cb, False, False, 0)
+    scope_tap_cb = Gtk.CheckButton(label="Live desktop audio scope (PipeWire/Pulse)")
+    scope_tap_cb.set_active(bool(sound_engine.scope_monitor.desktop_tap_active))
+
+    def _on_scope_tap_toggled(cb):
+        if cb.get_active():
+            ok_t, msg_t = sound_engine.scope_monitor.start_desktop_tap()
+            status_lbl.set_text(msg_t)
+            if not ok_t:
+                cb.set_active(False)
+        else:
+            sound_engine.scope_monitor.stop_desktop_tap()
+            status_lbl.set_text("Live desktop audio scope stopped.")
+
+    scope_tap_cb.connect("toggled", _on_scope_tap_toggled)
+    r_opts.pack_start(scope_tap_cb, False, False, 0)
+    jukebox_btn = Gtk.Button(label="Boombox: Play/Pause")
+    jukebox_btn.connect(
+        "clicked",
+        lambda _b: status_lbl.set_text(
+            room_jukebox.toggle(
+                app_id=state["app_id"],
+                genre=str(state.get("music_genre") or "auto"),
+                scope_monitor=sound_engine.scope_monitor,
+            )[1]
+        ),
+    )
+    r_opts.pack_start(jukebox_btn, False, False, 0)
+    room_box.pack_start(r_opts, False, False, 0)
+    room_frame.add(room_box)
+    area.pack_start(room_frame, False, False, 0)
+
+    scroll_cols = Gtk.ScrolledWindow()
+    scroll_cols.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll_cols.set_min_content_height(220)
+    cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    charm_checks, furn_checks, back_checks, fore_checks, agent_checks = {}, {}, {}, {}, {}
+
+    def _make_col(title, catalog, active_ids, out_map, check_xp=False):
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        lbl = Gtk.Label(xalign=0.0)
+        lbl.set_markup(f"<b>{title}</b>")
+        vbox.pack_start(lbl, False, False, 2)
+        for item in catalog:
+            need = int(item.get("unlock_xp", 0)) if check_xp else 0
+            txt = item["label"] if need <= room_stage.bond_xp else f"{item['label']} ({need} XP)"
+            cb = Gtk.CheckButton(label=txt)
+            cb.set_active(item["id"] in active_ids)
+            if need > room_stage.bond_xp:
+                cb.set_sensitive(False)
+            out_map[item["id"]] = cb
+            vbox.pack_start(cb, False, False, 0)
+        return vbox
+
+    tool_items = [f for f in FURNITURE_CATALOG if f.get("category") == "tool"]
+    cozy_items = [f for f in FURNITURE_CATALOG if f.get("category") == "cozy"]
+    bridge_items = [f for f in FURNITURE_CATALOG if f.get("category") == "bridge"]
+
+    cols.pack_start(_make_col("Charms (2.5D)", CHARM_CATALOG, decor_stage.pinned_charms, charm_checks), True, True, 0)
+    cols.pack_start(_make_col("Room Tool Props", tool_items, room_stage.pinned_fore_prop_ids, fore_checks), True, True, 0)
+    cols.pack_start(_make_col("Cozy Back Decor", cozy_items, room_stage.back_decor_ids, back_checks, check_xp=True), True, True, 0)
+    cols.pack_start(_make_col("Bridge Gadgets", bridge_items, decor_stage.pinned_furniture, furn_checks), True, True, 0)
+    cols.pack_start(_make_col("Mini-Agents", MINI_AGENT_CATALOG, decor_stage.pinned_agents, agent_checks), True, True, 0)
+    scroll_cols.add(cols)
+    area.pack_start(scroll_cols, True, True, 0)
+
+    auto_cb = Gtk.CheckButton(label="Auto-spawn bouncy Mini-Agents on live Antigravity hooks")
+    auto_cb.set_active(decor_stage.auto_hook_agents)
+    area.pack_start(auto_cb, False, False, 2)
+
+    stage_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    stage_row.pack_start(Gtk.Label(label="Stage Frame:"), False, False, 0)
+    stage_combo = Gtk.ComboBoxText()
+    for sf_id, sf_lbl in STAGE_FRAMES.items():
+        stage_combo.append(sf_id, sf_lbl)
+    stage_combo.set_active_id(state.get("stage_frame") or "none")
+    stage_row.pack_start(stage_combo, True, True, 0)
+    stage_row.pack_start(Gtk.Label(label="Motion:"), False, False, 0)
+    motion_combo = Gtk.ComboBoxText()
+    for ms_id, ms_lbl in MOTION_STYLES.items():
+        motion_combo.append(ms_id, ms_lbl)
+    motion_combo.set_active_id(state.get("motion_style") or "smooth")
+    stage_row.pack_start(motion_combo, True, True, 0)
+    area.pack_start(stage_row, False, False, 2)
+
+    hint = Gtk.Label(
+        label="Room tip: Enable Room Mode, then grab & toss foreground Tool Props! Custom PNGs in assets/decor/{furniture,wallpapers}/ override defaults.",
+        xalign=0.0,
+    )
+    hint.set_line_wrap(True)
+    area.pack_start(hint, False, False, 0)
+
+    def _apply_decor_changes(*_w):
+        decor_stage.pinned_charms = [cid for cid, cb in charm_checks.items() if cb.get_active()]
+        decor_stage.pinned_furniture = [fid for fid, cb in furn_checks.items() if cb.get_active()]
+        decor_stage.pinned_agents = [aid for aid, cb in agent_checks.items() if cb.get_active()]
+        decor_stage.auto_hook_agents = auto_cb.get_active()
+        room_stage.enabled = room_en_cb.get_active()
+        sel_wp = wp_combo.get_active_id() or "auto"
+        if sel_wp in unlocked_now["wallpapers"]:
+            room_stage.wallpaper_id = sel_wp
+        room_stage.playful_interrupt = pi_cb.get_active()
+        room_stage.guest_visits_enabled = gv_cb.get_active()
+        room_stage.back_decor_ids = [fid for fid, cb in back_checks.items() if cb.get_active()]
+        room_stage.pinned_fore_prop_ids = [fid for fid, cb in fore_checks.items() if cb.get_active()]
+        for fid in room_stage.pinned_fore_prop_ids:
+            room_stage._ensure_prop_body(fid, temporary=False)
+        for fid in list(room_stage.props.keys()):
+            if fid not in room_stage.pinned_fore_prop_ids and not room_stage.props[fid].get("temporary"):
+                del room_stage.props[fid]
+        ctx["save_voice_decor"]()
+        if canvas.refresh_canvas_size():
+            state["last_mascot_h"] = None
+            mascot_win.resize(1, 1)
+        canvas.queue_draw()
+
+    for cb in (
+        list(charm_checks.values())
+        + list(furn_checks.values())
+        + list(back_checks.values())
+        + list(fore_checks.values())
+        + list(agent_checks.values())
+        + [auto_cb, room_en_cb, pi_cb, gv_cb]
+    ):
+        cb.connect("toggled", _apply_decor_changes)
+    wp_combo.connect("changed", _apply_decor_changes)
+    stage_combo.connect("changed", lambda _c: ctx["set_stage_frame"](stage_combo.get_active_id() or "none"))
+    motion_combo.connect("changed", lambda _c: ctx["set_motion_style"](motion_combo.get_active_id() or "smooth"))
+
+    def _on_resp(_d, resp_id):
+        if resp_id == 1:
+            decor_stage.trigger_demo_hop()
+            if canvas.refresh_canvas_size():
+                state["last_mascot_h"] = None
+                mascot_win.resize(1, 1)
+            canvas.queue_draw()
+        elif resp_id == 2:
+            room_stage.enabled = True
+            room_en_cb.set_active(True)
+            cand = pick_visit_candidate(state["app_id"])
+            room_stage.invite_guest(cand, duration_s=50.0)
+            prog = room_stage.award_bond_xp(5, reason="guest_visit")
+            bond_lbl.set_markup(f"<b>Bond Lv.{prog['level']}</b> ({prog['xp_in_level']}/{prog['xp_span']} · {prog['bond_xp']} XP)")
+            ctx["save_voice_decor"]()
+            if canvas.refresh_canvas_size():
+                state["last_mascot_h"] = None
+                mascot_win.resize(1, 1)
+            canvas.queue_draw()
+        else:
+            dlg.destroy()
+
+    dlg.connect("response", _on_resp)
+    dlg.show_all()
+
+
+def open_fx_motion_opts_dialog(ctx: dict) -> None:
+    Gtk = ctx["Gtk"]
+    state = ctx["state"]
+    chat_win = ctx["chat_win"]
+    canvas = ctx["canvas"]
+
+    dlg = Gtk.Dialog(
+        title=f"FX & Motion Settings — {get_profile(state['app_id'])['mascot_name']}",
+        transient_for=chat_win,
+        flags=0,
+    )
+    dlg.set_default_size(520, 420)
+    dlg.add_button("Trigger 3D Paper Flip", 2)
+    dlg.add_button("Save & Close", Gtk.ResponseType.OK)
+    area = dlg.get_content_area()
+    area.set_border_width(10)
+    area.set_spacing(8)
+    nb = Gtk.Notebook()
+
+    fx_map = {k: dict(v) for k, v in (state.get("fx_params") or {}).items() if isinstance(v, dict)}
+    mot_map = {k: dict(v) for k, v in (state.get("motion_params") or {}).items() if isinstance(v, dict)}
+
+    fx_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    fx_page.set_border_width(8)
+    fx_sel = Gtk.ComboBoxText()
+    for fid, flbl in SPRITE_FX_CATALOG.items():
+        fx_sel.append(fid, flbl)
+    fx_sel.set_active_id(str(state.get("sprite_fx") or "none"))
+    fx_page.pack_start(fx_sel, False, False, 0)
+    fx_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    fx_page.pack_start(fx_slot, True, True, 0)
+
+    def _rebuild_fx_slot():
+        for ch in list(fx_slot.get_children()):
+            fx_slot.remove(ch)
+        fid = fx_sel.get_active_id() or "none"
+        bucket = fx_map.setdefault(fid, resolve_engine_params("fx", fid, fx_map))
+
+        def _apply_fx_live(_k=None, _v=None):
+            state["sprite_fx"] = fid
+            state["fx_params"] = {k: dict(v) for k, v in fx_map.items()}
+            state["sprite_fx_speed"] = float(bucket.get("speed", state["sprite_fx_speed"]) or 1.0)
+            canvas.set_sprite_fx(fid, state["sprite_fx_speed"], float(bucket.get("intensity", 1.0) or 1.0))
+
+        fx_slot.pack_start(build_schema_grid("fx", fid, bucket, _apply_fx_live, Gtk=Gtk), True, True, 0)
+        fx_slot.show_all()
+
+    fx_sel.connect("changed", lambda _c: (_rebuild_fx_slot(), ctx["set_sprite_fx"](fx_sel.get_active_id() or "none", persist=False)))
+    _rebuild_fx_slot()
+    nb.append_page(fx_page, Gtk.Label(label="Sprite FX"))
+
+    mot_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    mot_page.set_border_width(8)
+    mot_sel = Gtk.ComboBoxText()
+    for mid, mlbl in MOTION_STYLES.items():
+        mot_sel.append(mid, mlbl)
+    mot_sel.set_active_id(str(state.get("motion_style") or "smooth"))
+    mot_page.pack_start(mot_sel, False, False, 0)
+    mot_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    mot_page.pack_start(mot_slot, True, True, 0)
+
+    def _rebuild_mot_slot():
+        for ch in list(mot_slot.get_children()):
+            mot_slot.remove(ch)
+        mid = mot_sel.get_active_id() or "smooth"
+        bucket = mot_map.setdefault(mid, resolve_engine_params("motion", mid, mot_map))
+
+        def _apply_mot_live(_k=None, _v=None):
+            state["motion_style"] = mid
+            state["motion_params"] = {k: dict(v) for k, v in mot_map.items()}
+            canvas.configure_motion_engine(bucket)
+
+        mot_slot.pack_start(build_schema_grid("motion", mid, bucket, _apply_mot_live, Gtk=Gtk), True, True, 0)
+        mot_slot.show_all()
+
+    mot_sel.connect("changed", lambda _c: (ctx["set_motion_style"](mot_sel.get_active_id() or "smooth", persist=False), _rebuild_mot_slot()))
+    _rebuild_mot_slot()
+    nb.append_page(mot_page, Gtk.Label(label="Motion Engine"))
+
+    area.pack_start(nb, True, True, 0)
+
+    def _on_fm_resp(d, resp_id):
+        if resp_id == 2:
+            canvas.trigger_paper_flip(1.0)
+            return
+        if resp_id == Gtk.ResponseType.OK:
+            state["fx_params"] = {k: dict(v) for k, v in fx_map.items()}
+            state["motion_params"] = {k: dict(v) for k, v in mot_map.items()}
+            fid = fx_sel.get_active_id() or "none"
+            mid = mot_sel.get_active_id() or "smooth"
+            fb = resolve_engine_params("fx", fid, state["fx_params"])
+            state["sprite_fx_speed"] = float(fb.get("speed", state["sprite_fx_speed"]) or 1.0)
+            ctx["set_sprite_fx"](fid, persist=False)
+            ctx["set_motion_style"](mid, persist=False)
+            ctx["save_voice_decor"]()
+        d.destroy()
+
+    dlg.connect("response", _on_fm_resp)
+    dlg.show_all()

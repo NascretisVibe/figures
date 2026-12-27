@@ -396,7 +396,6 @@ def _register_builtins() -> None:
         ("crt_phosphor", "CRT Aperture Grille + Bloom"),
         ("pen_sketch", "Loose Pen & Ink Sketch"),
         ("posterize_dither", "Posterize + Pixel Dither"),
-        ("datamosh_glitch", "Datamosh / Frame-Gen Smear"),
     ):
         register_engine_settings(
             "fx",
@@ -408,6 +407,16 @@ def _register_builtins() -> None:
             ],
             f"Live RGBA shader effect: {fx_title}.",
         )
+    register_engine_settings(
+        "fx",
+        "datamosh_glitch",
+        "Datamosh / Frame-Gen Smear",
+        [
+            {"key": "speed", "label": "Animation Speed", "kind": "float", "default": 0.85, "min": 0.1, "max": 4.0, "step": 0.05},
+            {"key": "intensity", "label": "Effect Intensity", "kind": "float", "default": 0.55, "min": 0.15, "max": 1.5, "step": 0.05},
+        ],
+        "Subtle intermittent P-frame macroblock pulses and chroma shimmer.",
+    )
 
     # --- Motion Engines ---
     register_engine_settings(

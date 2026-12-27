@@ -23,6 +23,8 @@ from companion.practice import CURRICULA, FIGURES_MAKER_TRACK, TRACK_LABELS  # n
 from companion.profiles import list_profile_ids  # noqa: E402
 from companion.rooms import default_decor_for  # noqa: E402
 from companion.studio import (  # noqa: E402
+    _largest_component_bbox,
+    auto_align_all_sprites_to_idle,
     create_handcrafted_companion,
     list_managed_companions,
     load_companion_file,
@@ -157,6 +159,56 @@ class TestStudioAndBaseMode(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         self.assertIn("OK:", proc.stdout)
+
+    def test_auto_align_all_sprites_to_idle_ignores_floating_emote(self):
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = Path(tmp) / "packs"
+            sdir = packs / "align_test"
+            sdir.mkdir(parents=True)
+
+            idle_im = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+            ImageDraw.Draw(idle_im).rectangle((180, 180, 332, 480), fill=(90, 140, 220, 255))
+            idle_im.save(sdir / "idle.png", format="PNG")
+
+            think_im = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+            td = ImageDraw.Draw(think_im)
+            # Smaller body core (height 220) plus detached floating '?' emote well above body
+            td.rectangle((200, 260, 310, 480), fill=(90, 140, 220, 255))
+            td.rectangle((330, 180, 355, 220), fill=(255, 220, 80, 255))
+            think_im.save(sdir / "thinking.png", format="PNG")
+
+            res = auto_align_all_sprites_to_idle("align_test", packs_dir=packs, ignore_emotes=True)
+            self.assertTrue(res["ok"], res)
+            aligned_map = {item["state"]: item for item in res["aligned"]}
+            self.assertIn("thinking", aligned_map)
+            # Ignores detached emote (full crop h=300 would give scale ~1.0); body h=220 -> ~300/220 = 1.364
+            self.assertAlmostEqual(aligned_map["thinking"]["scale"], 300.0 / 220.0, delta=0.05)
+            with Image.open(sdir / "thinking.png") as after_im:
+                after_body = _largest_component_bbox(after_im)
+            self.assertIsNotNone(after_body)
+            assert after_body is not None
+            after_h = after_body[3] - after_body[1]
+            self.assertAlmostEqual(after_h, 300, delta=6)
+
+    def test_companion_ui_exports(self):
+        import companion.ui as ui_pkg
+
+        expected = (
+            "QUICK_LOOK_PRESETS",
+            "build_mascot_context_menu",
+            "build_schema_grid",
+            "open_companion_studio_dialog",
+            "open_decor_dialog",
+            "open_fx_motion_opts_dialog",
+            "open_kami_hub_dialog",
+            "open_room_hub_dialog",
+        )
+        for name in expected:
+            self.assertIn(name, ui_pkg.__all__)
+            self.assertTrue(hasattr(ui_pkg, name), name)
+        self.assertEqual(len(ui_pkg.QUICK_LOOK_PRESETS), 6)
 
 
 if __name__ == "__main__":

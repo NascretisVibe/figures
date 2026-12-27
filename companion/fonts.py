@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from typing import Dict, Iterable, Optional, Tuple
 
-from .speech import DEFAULT_EXTERNAL_AUDIO_ROOT
+from .speech import DEFAULT_EXTERNAL_AUDIO_ROOT, resolve_external_audio_root
 
 DEFAULT_FONTS_INSTALL_DIR = Path.home() / ".local" / "share" / "fonts" / "ai_lab_companion"
 FONT_EXTENSIONS = (".ttf", ".otf")
@@ -54,7 +54,7 @@ def _query_font_family(font_path: Path, fc_query_bin: Optional[str]) -> str:
 
 def discover_external_fonts(external_root: Optional[Path] = None) -> Dict[str, Path]:
     """Scan ``external_root`` (e.g. ``~/Desktop/other stuff``) read-only for ``.ttf/.otf`` fonts."""
-    root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    root = resolve_external_audio_root(external_root)
     if not root.is_dir():
         return {}
 
@@ -145,9 +145,52 @@ def resolve_bubble_font(
     return "", max(8, min(22, size))
 
 
+def prune_broken_font_symlinks(
+    target_dir: Optional[Path] = None,
+    run_fc_cache: bool = True,
+) -> int:
+    """Remove dangling symlinks from the companion fonts install dir and optionally refresh fontconfig."""
+    dest_dir = Path(target_dir) if target_dir is not None else DEFAULT_FONTS_INSTALL_DIR
+    if not dest_dir.is_dir():
+        return 0
+    removed = 0
+    for entry in list(dest_dir.iterdir()):
+        if entry.is_symlink() and not entry.exists():
+            entry.unlink(missing_ok=True)
+            removed += 1
+    if removed > 0 and run_fc_cache:
+        fc_cache = shutil.which("fc-cache")
+        if fc_cache:
+            try:
+                subprocess.run(
+                    [fc_cache, "-f", str(dest_dir)],
+                    capture_output=True,
+                    text=True,
+                    timeout=12,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return removed
+
+
 def sync_companion_fonts(external_root: Optional[Path] = None, target_dir: Optional[Path] = None) -> Dict[str, Path]:
-    """Discover external Google Fonts and symlink them into fontconfig for live GTK CSS use."""
+    """Prune broken links, discover external Google Fonts, and symlink them into fontconfig."""
+    dest_dir = Path(target_dir) if target_dir is not None else DEFAULT_FONTS_INSTALL_DIR
+    pruned = prune_broken_font_symlinks(target_dir=dest_dir, run_fc_cache=False)
     fonts = discover_external_fonts(external_root=external_root)
-    if fonts:
-        install_font_symlinks(fonts, target_dir=target_dir, run_fc_cache=True)
+    installed = install_font_symlinks(fonts, target_dir=dest_dir, run_fc_cache=False) if fonts else 0
+    if (pruned > 0 or installed > 0) and dest_dir.is_dir():
+        fc_cache = shutil.which("fc-cache")
+        if fc_cache:
+            try:
+                subprocess.run(
+                    [fc_cache, "-f", str(dest_dir)],
+                    capture_output=True,
+                    text=True,
+                    timeout=12,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
     return fonts

@@ -22,6 +22,7 @@ import wave
 import numpy as np
 
 from .rooms import DEFAULT_ROOMS_DIR, sanitize_room_id
+from .speech import resolve_external_audio_root
 
 SAMPLE_RATE = 22050
 DEFAULT_EXTERNAL_AUDIO_ROOT = Path.home() / "Desktop" / "other stuff"
@@ -258,7 +259,7 @@ def discover_utau_banks(
     banks: Dict[str, Path] = {}
     seen_paths = set()
     r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     av_dir = Path(assets_voices_dir) if assets_voices_dir is not None else DEFAULT_ASSETS_VOICES_DIR
 
     def _add(label: str, path: Path) -> None:
@@ -648,7 +649,7 @@ def find_ggwave_binary(external_root: Optional[Path] = None) -> Optional[Path]:
     on_path = shutil.which("ggwave-to-file")
     if on_path:
         return Path(on_path)
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     candidates = (
         ext_root / "agy" / "ggwave" / "build" / "bin" / "ggwave-to-file",
         ext_root / "ggwave" / "build" / "bin" / "ggwave-to-file",
@@ -924,7 +925,7 @@ def discover_bytebeat_files(
 ) -> Dict[str, Path]:
     """Recursively discover ``.txt`` / ``.js`` bytebeat formula files."""
     r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     av_dir = Path(assets_voices_dir) if assets_voices_dir is not None else DEFAULT_ASSETS_VOICES_DIR
 
     files: Dict[str, Path] = {}
@@ -1343,7 +1344,7 @@ def discover_tracker_modules(
 ) -> List[Path]:
     """Recursively scan room, assets/voices/amiga, and external folders for tracker modules."""
     r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     av_dir = Path(assets_voices_dir) if assets_voices_dir is not None else DEFAULT_ASSETS_VOICES_DIR
 
     search_roots: List[Path] = []

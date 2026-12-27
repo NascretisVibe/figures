@@ -57,6 +57,35 @@ VOICE_MODE_LABELS = {
 }
 
 DEFAULT_EXTERNAL_AUDIO_ROOT = Path.home() / "Desktop" / "other stuff"
+_DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ai_gimp_addons" / "config.json"
+
+
+def resolve_external_audio_root(
+    explicit_root: Optional[Path] = None,
+    config_path: Optional[Path] = None,
+) -> Path:
+    """Resolve external fonts/audio root, falling back to Storage Room ``other stuff`` if Desktop moved."""
+    if explicit_root is not None:
+        return Path(explicit_root)
+    if DEFAULT_EXTERNAL_AUDIO_ROOT.is_dir():
+        return DEFAULT_EXTERNAL_AUDIO_ROOT
+    cfg_file = Path(config_path) if config_path is not None else _DEFAULT_CONFIG_PATH
+    try:
+        if cfg_file.is_file():
+            import json
+
+            doc = json.loads(cfg_file.read_text(encoding="utf-8"))
+            raw = str((doc or {}).get("companion_storage_room_dir") or "").strip()
+            if raw:
+                sr = Path(raw).expanduser()
+                nested = sr / "other stuff"
+                if nested.is_dir():
+                    return nested
+                if sr.is_dir():
+                    return sr
+    except Exception:
+        pass
+    return DEFAULT_EXTERNAL_AUDIO_ROOT
 
 _LETTER_STEM_RE = re.compile(r"(?:^|[_-])([a-z0-9])$", re.IGNORECASE)
 
@@ -152,7 +181,7 @@ def list_animalese_banks(
 ) -> Dict[str, Path]:
     """Discover available Animalese letter banks in room folders and external packs."""
     banks: Dict[str, Path] = {}
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
 
     if app_id:
@@ -186,7 +215,7 @@ def find_akwf_waveform(
     variant: int = 0,
 ) -> Optional[Path]:
     """Locate a signature single-cycle AKWF ``.wav`` for ``style`` without copying assets."""
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     akwf_root = ext_root / "AKWF"
     if not akwf_root.is_dir():
         return None
@@ -327,7 +356,7 @@ def find_microchop_sources(
     rooms_dir: Optional[Path] = None,
 ) -> List[Path]:
     """Locate room and external reference audio files suitable for micro-chopping."""
-    ext_root = Path(external_root) if external_root is not None else DEFAULT_EXTERNAL_AUDIO_ROOT
+    ext_root = resolve_external_audio_root(external_root)
     r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
     clean = sanitize_room_id(style)
 

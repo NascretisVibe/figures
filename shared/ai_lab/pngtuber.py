@@ -342,26 +342,37 @@ def apply_sprite_fx_rgba(pil_rgba, fx_id="none", phase=0.0, intensity=1.0):
 
     elif fx == "datamosh_glitch":
         h_px, w_px = rgba.shape[0], rgba.shape[1]
-        seed = int(ph * 12.0) % 12
-        rng = np.random.default_rng(4217 + seed * 131)
-        strip_h = 14
+        step = int(ph * 16.0) % 16
         out_rgb = rgb.copy()
         out_alpha = alpha.copy()
-        for y0 in range(0, h_px, strip_h):
-            y1 = min(h_px, y0 + strip_h)
-            roll_pick = float(rng.random())
-            if roll_pick < 0.34:
-                shift = int(rng.integers(-14, 15))
-                if shift != 0:
-                    out_rgb[y0:y1] = np.roll(rgb[y0:y1], shift, axis=1)
-                    out_alpha[y0:y1] = np.roll(alpha[y0:y1], shift, axis=1)
-            elif roll_pick < 0.44:
-                # Corrupted P-frame smear stretching one row across the macroblock strip
-                src_row = y0 + int(rng.integers(0, max(1, y1 - y0)))
-                out_rgb[y0:y1] = rgb[src_row : src_row + 1]
-        # Directional RGB chroma bleed simulating cheap frame-gen smear
-        out_rgb[..., 0] = np.roll(out_rgb[..., 0], 4 if (seed % 2 == 0) else -4, axis=1)
-        out_rgb[..., 2] = np.roll(out_rgb[..., 2], -3 if (seed % 2 == 0) else 3, axis=1)
+        c_shift = max(1, int(round(2.0 * intens)))
+        if step % 3 == 0 and intens <= 1.0:
+            # Calm hold frame with gentle chroma-edge shimmer only
+            out_rgb[..., 0] = np.roll(rgb[..., 0], 1, axis=1)
+            out_rgb[..., 2] = np.roll(rgb[..., 2], -1, axis=1)
+        else:
+            rng = np.random.default_rng(4217 + step * 131)
+            strip_h = 10
+            max_shift = max(2, int(round(2.0 + 5.0 * intens)))
+            face_y0, face_y1 = int(h_px * 0.25), int(h_px * 0.62)
+            for y0 in range(0, h_px, strip_h):
+                y1 = min(h_px, y0 + strip_h)
+                in_face = (y1 > face_y0 and y0 < face_y1) and intens <= 1.1
+                roll_pick = float(rng.random())
+                p_shift = 0.07 if in_face else 0.16
+                p_smear = p_shift + (0.02 if in_face else 0.06)
+                if roll_pick < p_shift:
+                    s_lim = max(1, max_shift // 2) if in_face else max_shift
+                    shift = int(rng.integers(-s_lim, s_lim + 1))
+                    if shift != 0:
+                        out_rgb[y0:y1] = np.roll(rgb[y0:y1], shift, axis=1)
+                        out_alpha[y0:y1] = np.roll(alpha[y0:y1], shift, axis=1)
+                elif roll_pick < p_smear:
+                    src_row = y0 + int(rng.integers(0, max(1, y1 - y0)))
+                    out_rgb[y0:y1] = rgb[src_row : src_row + 1]
+            # Softer directional RGB chroma offset
+            out_rgb[..., 0] = np.roll(out_rgb[..., 0], c_shift if (step % 2 == 0) else -c_shift, axis=1)
+            out_rgb[..., 2] = np.roll(out_rgb[..., 2], -c_shift if (step % 2 == 0) else c_shift, axis=1)
         alpha = out_alpha
         opaque = alpha > 0
         rgb[opaque] = np.clip(out_rgb[opaque], 0.0, 1.0)

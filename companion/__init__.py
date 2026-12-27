@@ -30,6 +30,7 @@ from .fonts import (
     DEFAULT_COMPANION_FONTS,
     discover_external_fonts,
     install_font_symlinks,
+    prune_broken_font_symlinks,
     resolve_bubble_font,
     sync_companion_fonts,
 )
@@ -128,6 +129,7 @@ from shared.ai_lab.sprite_engines import (
 )
 from .speech import (
     DEFAULT_EXTERNAL_AUDIO_ROOT,
+    resolve_external_audio_root,
     VOICE_MODE_LABELS,
     VOICE_MODES,
     TypewriterSpeechController,
@@ -201,6 +203,7 @@ __all__ = [
     "CompanionIPCServer",
     "DEFAULT_COMPANION_FONTS",
     "DEFAULT_EXTERNAL_AUDIO_ROOT",
+    "resolve_external_audio_root",
     "FURNITURE_CATALOG",
     "GIBBERLINK_PROTOCOLS",
     "HeuristicEngine",
@@ -270,6 +273,7 @@ __all__ = [
     "get_room_dir",
     "get_tracker_channel_count",
     "install_font_symlinks",
+    "prune_broken_font_symlinks",
     "is_target_app_running",
     "launch_kameleon_gui",
     "list_animalese_banks",
