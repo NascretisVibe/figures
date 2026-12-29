@@ -406,6 +406,8 @@ def build_mascot_context_menu(ctx: dict):
     m_hub.connect("activate", lambda _i: ctx["open_room_hub"]())
     m_peer_hub = Gtk.MenuItem(label="Peer Handoff & GitHub Hub...")
     m_peer_hub.connect("activate", lambda _i: ctx["open_peer_hub"]())
+    m_game_night = Gtk.MenuItem(label="Game Night Table (UNO & Poker)...")
+    m_game_night.connect("activate", lambda _i: ctx["open_game_night"]())
     m_room_mode = Gtk.CheckMenuItem(label="Interactive 2D Room Mode")
     m_room_mode.set_active(bool(room_stage.enabled))
 
@@ -421,7 +423,7 @@ def build_mascot_context_menu(ctx: dict):
     m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
     m_decor.connect("activate", lambda _i: ctx["open_decor"]())
     _pmode_menu = get_practice_mode(state["app_id"])
-    ws_items = [m_studio, m_kami, m_peer_hub, m_hub, m_room_mode, m_decor]
+    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_hub, m_room_mode, m_decor]
     if _pmode_menu != "hidden":
         m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
         m_practice.connect("activate", lambda _i: ctx["open_practice"]())

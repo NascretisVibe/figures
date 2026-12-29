@@ -55,6 +55,12 @@ from .room_life import (
     load_room_life,
     simulate_offscreen_activity,
 )
+from .game_night import (
+    CorridorPokerGame,
+    CorridorUnoGame,
+    evaluate_poker_hand,
+    get_table_persona,
+)
 from .fonts import (
     DEFAULT_COMPANION_FONTS,
     discover_external_fonts,

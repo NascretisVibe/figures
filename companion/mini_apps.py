@@ -293,6 +293,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
             {"id": "steam_portproton", "label": "PortProton", "kind": "prompt", "payload": {"text": "Run portproton_status and summarize my runners, prefixes, and GPU setting."}},
             {"id": "steam_deck_es", "label": "Decky / ES-DE", "kind": "prompt", "payload": {"text": "Inspect Decky Loader and EmulationStation-DE (including Symbian/EKA2L1 readiness) and summarize what's set up."}},
             {"id": "steam_peggle", "label": "Peggle Co-Op", "kind": "prompt", "payload": {"text": "Check peggle_status and let me know if PegglePort's MCP Agent mod is installed and F8-armed!"}},
+            {"id": "steam_gamenight", "label": "🃏 Game Night", "kind": "open_dialog", "payload": {"dialog": "game_night"}},
             {"id": "steam_workshop", "label": "Workshop Check", "kind": "prompt", "payload": {"text": "Run list_workshop_items and summarize which installed games have Workshop mods."}},
             {"id": "steam_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "steam_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},

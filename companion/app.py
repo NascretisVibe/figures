@@ -99,6 +99,7 @@ from .ui import (  # noqa: E402
     open_companion_studio_dialog,
     open_decor_dialog,
     open_fx_motion_opts_dialog,
+    open_game_night_dialog,
     open_kami_hub_dialog,
     open_kdenlive_effects_dialog,
     open_peer_hub_dialog,
@@ -3264,6 +3265,8 @@ def run_companion_app(
                 _open_fx_motion_opts_dialog()
             elif dlg_name == "kdenlive_effects":
                 _open_kdenlive_effects_dialog()
+            elif dlg_name == "game_night":
+                _open_game_night_dialog()
 
     def _refresh_mini_app_bar():
         for child in list(mini_app_bar.get_children()):
@@ -3402,6 +3405,7 @@ def run_companion_app(
             "open_bridge_setup": _open_bridge_setup_dialog,
             "open_fx_motion_opts": _open_fx_motion_opts_dialog,
             "open_kdenlive_effects": _open_kdenlive_effects_dialog,
+            "open_game_night": _open_game_night_dialog,
             "open_voice_opts": _open_voice_opts_dialog,
             "open_settings": _open_settings_window,
             "copy_sprites_to_room": _on_copy_sprites_to_room,
@@ -3447,6 +3451,9 @@ def run_companion_app(
 
     def _open_kdenlive_effects_dialog():
         open_kdenlive_effects_dialog(_make_ui_ctx())
+
+    def _open_game_night_dialog():
+        open_game_night_dialog(_make_ui_ctx())
 
     def _refresh_app_specific_ui():
         clean_app = state["app_id"]
@@ -3807,6 +3814,8 @@ def run_companion_app(
                     _open_fx_motion_opts_dialog()
                 elif dn == "kdenlive_effects":
                     _open_kdenlive_effects_dialog()
+                elif dn == "game_night":
+                    _open_game_night_dialog()
                 note = f"Opened {dn}"
             elif atype == "submit_request":
                 req = submit_companion_request(
