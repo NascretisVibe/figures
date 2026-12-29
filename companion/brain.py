@@ -27,7 +27,9 @@ from ai_lab.providers import (  # noqa: E402
 
 from .agent_tools import execute_agent_tool, get_gemini_tool_declarations  # noqa: E402
 
+from .decor import format_room_context_snippet  # noqa: E402
 from .media import format_media_badges  # noqa: E402
+from .modes import list_effective_modes, resolve_effective_mode  # noqa: E402
 from .profiles import classify_auto_mode, get_mode, get_profile, list_character_styles  # noqa: E402
 from .practice import format_practice_context_snippet  # noqa: E402
 from .rag import retrieve_scoped_context  # noqa: E402
@@ -584,7 +586,10 @@ def ask_companion(
     use_vision = has_media
     is_escalated = bool(escalate or (use_vision and not force_general_model))
 
-    raw_mode = get_mode(mode_id)["mode_id"]
+    _eff_modes_list = list_effective_modes(profile["app_id"], rooms_dir=rooms_dir)
+    _custom_mode_ids = {m["mode_id"] for m in _eff_modes_list if m.get("is_custom")}
+    _req_mode_str = str(mode_id or "auto").strip().lower()
+    raw_mode = _req_mode_str if _req_mode_str in _custom_mode_ids else get_mode(mode_id)["mode_id"]
     router_enabled = (
         bool(cfg.get("companion_use_decision_router", False))
         if use_decision_router is None
@@ -640,7 +645,7 @@ def ask_companion(
             effective_mode = classify_auto_mode(user_message, has_snapshot=use_vision, tone_lean=eff_tone_lean)
     else:
         effective_mode = raw_mode
-    mode_info = get_mode(effective_mode)
+    mode_info = resolve_effective_mode(profile["app_id"], effective_mode, rooms_dir=rooms_dir)
 
     general_model = cfg.get("companion_general_model") or "gemma-4-31b-it"
     escalate_model = cfg.get("companion_escalate_model") or "gemini-helium"
@@ -725,8 +730,8 @@ def ask_companion(
             f"Missing API key for provider '{active_provider}'. Open Settings or set its environment variable."
         )
 
-    # Conditional RAG: inject full menu docs only when user wants step-by-step guidance.
-    if effective_mode == "guide":
+    # Conditional RAG: inject full menu docs when user wants step-by-step guidance or custom RAG mode.
+    if effective_mode == "guide" or bool(mode_info.get("use_rag")):
         rag_snippets = retrieve_scoped_context(
             profile["app_id"],
             user_message,
@@ -737,6 +742,8 @@ def ask_companion(
         rag_section = f"Scoped Reference ({profile['display_name']}):\n{rag_block}\n\n"
         length_rule = (
             "Give clear numbered steps grounded in the Scoped Reference when available."
+            if effective_mode == "guide"
+            else "Use the Scoped Reference when helpful; stay concise and true to the active mode."
         )
     else:
         rag_snippets = []
@@ -761,6 +768,9 @@ def ask_companion(
 
     practice_snip = format_practice_context_snippet(profile["app_id"], rooms_dir=rooms_dir)
     practice_section = f"Practice & Skill Progress:\n{practice_snip}\n\n" if practice_snip else ""
+
+    room_ctx_snip = format_room_context_snippet(profile["app_id"], decor_cfg, rooms_dir=rooms_dir)
+    room_ctx_section = f"Room Stage:\n{room_ctx_snip}\n\n" if room_ctx_snip else ""
 
     med_block = (
         str(medium_term_memory).strip()
@@ -979,6 +989,7 @@ def ask_companion(
         f"{emergent_section}"
         f"{med_section}"
         f"{practice_section}"
+        f"{room_ctx_section}"
         f"{rag_section}"
         f"Recent Chat:\n{hist_block}\n\n"
         f"Recent Action History:\n{act_block}\n\n"

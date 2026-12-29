@@ -173,10 +173,13 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("libtas", "LibTAS Frame-Exact Basics (6 drills)"),
     ("blender", "Blender Low-Poly & glTF (6 drills)"),
     ("kdenlive", "Kdenlive Timeline & Export (6 drills)"),
+    ("kdenlive_eas", "Kdenlive EAS Scenarios & Broadcast (6 drills)"),
+    ("kdenlive_ytp", "Kdenlive YTP & Experimental Chaos (6 drills)"),
     ("github_copilot", "Copilot & Git Peer Workflow (6 drills)"),
     ("obsidian", "Obsidian Vault Craft (6 drills)"),
     ("video_player", "Video Study & Bookmarks (5 drills)"),
     ("libresprite", "Pixel Art & Flipbook Lab (5 drills)"),
+    ("steam", "Steam, Proton & Workshop Craft (6 drills)"),
 )
 
 KDENLIVE_TRACK: List[Dict[str, Any]] = [
@@ -186,6 +189,24 @@ KDENLIVE_TRACK: List[Dict[str, Any]] = [
     {"id": "kd_4_audio", "tier": 2, "title": "Dialogue Clarity & Ducking", "goal": "Put voice on A1, music on A2, and normalize final loudness cleanly.", "hint": "Aim around -14 LUFS for web video with gentle limiter ceiling at -1 dBTP."},
     {"id": "kd_5_scopes", "tier": 3, "title": "Balance Exposure with Scopes", "goal": "Open Waveform / Vectorscope and tweak Lift/Gamma/Gain so shadows aren't crushed.", "hint": "Scopes tell the truth even on uncalibrated laptop displays."},
     {"id": "kd_6_export", "tier": 3, "title": "Tidy H.264 / AV1 Render Preset", "goal": "Export a crisp final MP4 (CRF/quality 18-23) and verify playback + disk usage.", "hint": "Inspect your .kdenlive first with Clap-tan to make sure 0 clips are missing!"},
+]
+
+KDENLIVE_EAS_TRACK: List[Dict[str, Any]] = [
+    {"id": "eas_1_fonts", "tier": 1, "title": "Broadcast Fonts & Alert Title Card", "goal": "Build a clean fictional alert screen using an installed EASyKIT font (like VCR EAS or STV5730A) inside Kdenlive.", "hint": "Use Clap-tan's list_eas_fonts + create_title_clip(mode='card') or drop a .kdenlivetitle into your bin."},
+    {"id": "eas_2_crawl", "tier": 1, "title": "Smooth Scrolling Ticker Crawl", "goal": "Create a horizontal EAS crawl banner that moves smoothly across the bottom bar at a readable speed.", "hint": "Adjust clip duration or startviewport/endviewport X values so text isn't too fast to read."},
+    {"id": "eas_3_crt", "tier": 2, "title": "CRT Scanline, RGB Split & Glow Stack", "goal": "Apply a subtle CRT look (scanlines + tiny RGB shift + soft highlight glow) without crushing text legibility.", "hint": "Install the 'EAS CRT' starter preset from Clap-tan's Effect Finder and toggle each effect to hear/see its role."},
+    {"id": "eas_4_radio_audio", "tier": 2, "title": "EAS Radio Voice EQ & Ear-Safe Limiter", "goal": "Shape spoken TTS or voice clips into a broadcast-band tone (Band-pass + Compressor) capped by a Limiter.", "hint": "Always keep avfilter.alimiter at the end of the chain (~0.85) so alert tones stay ear-safe!"},
+    {"id": "eas_5_interrupt", "tier": 3, "title": "Broadcast Interruption Cut on Guides", "goal": "Place Kdenlive guides marking Pre-Roll, Header Burst, Attention Signal, Voice, and Return-to-Program cuts.", "hint": "Ask Clap-tan to draft a timeline guide plan or add_guides_copy into a safe project copy."},
+    {"id": "eas_6_scenario", "tier": 3, "title": "30-Second Fictional Mini-Scenario", "goal": "Combine an alert card, crawl, radio-EQ voiceover, and CRT stack into a tidy 30s fictional broadcast test video.", "hint": "Strictly fictional/entertainment scenarios only — label clearly and verify 0 missing clips before rendering."},
+]
+
+KDENLIVE_YTP_TRACK: List[Dict[str, Any]] = [
+    {"id": "ytp_1_sentencemix", "tier": 1, "title": "Sentence Mixing & Micro-Crossfades", "goal": "Slice syllables from two spoken lines using Shift+R and splice them into one absurd phrase without pops.", "hint": "Add tiny 1-2 frame audio fades at cut edges so word splices sound crisp instead of clicky."},
+    {"id": "ytp_2_stutter", "tier": 1, "title": "Stutter Loop & Reverse Timing Gag", "goal": "Take a 4-8 frame beat, repeat it 3-4 times with decreasing pitch or speed, and finish with a reversed clip.", "hint": "Right-click clip -> Change Speed -> Reverse Clip (or check negative speed) for instant rewind energy."},
+    {"id": "ytp_3_weegee", "tier": 2, "title": "Keyframed Weegee Chroma-Key Cutout", "goal": "Key out a solid background on a reaction face/sprite and snap-zoom it over a scene with Transform keyframes.", "hint": "Try the 'YTP Weegee Zoom' starter preset in Effect Finder and pair Chroma Key with Discrete or Smooth keyframes."},
+    {"id": "ytp_4_audio_chaos", "tier": 2, "title": "Pitch, Echo & Limiter Discipline", "goal": "Play with Rubberband Pitch Scale and Echo for dramatic shifts while keeping master output capped safely.", "hint": "Stack Pitch -> Echo -> Limiter (avfilter.alimiter) so comedic loud peaks stay punchy without blowing out speakers."},
+    {"id": "ytp_5_abstract_stack", "tier": 3, "title": "Abstract Visual Meltdown Stack Order", "goal": "Phase Wave, Distort, and Hue Saturation Intensity together so a calm frame melts into surreal abstract art.", "hint": "Install 'YTP Abstract Melt' and notice how keyframe ramp curves control comedic escalation."},
+    {"id": "ytp_6_micro_edit", "tier": 3, "title": "15-Second Abstract YTP Micro-Edit", "goal": "Ship a punchy 15s test reel mixing one sentence splice, one cutout gag, one keyframed meltdown, and clean pacing.", "hint": "Keep projects tidy with Proxy Clips so rapid timeline cuts stay responsive even on modest hardware."},
 ]
 
 COPILOT_TRACK: List[Dict[str, Any]] = [
@@ -222,6 +243,15 @@ LIBRESPRITE_TRACK: List[Dict[str, Any]] = [
     {"id": "px_5_sheet", "tier": 3, "title": "Export a Packed Spritesheet", "goal": "Use export_spritesheet to generate a clean PNG sheet + JSON metadata ready for Godot or Scratch.", "hint": "Pixie runs `libresprite -b --sheet` non-destructively."},
 ]
 
+STEAM_TRACK: List[Dict[str, Any]] = [
+    {"id": "stm_1_audit", "tier": 1, "title": "Audit Libraries & Untouched Parcels", "goal": "Run status & list_libraries via Delivery Girl to check disk usage across every Steam library.", "hint": "Try Backlog Roulette to surface zero-playtime games first."},
+    {"id": "stm_2_proton", "tier": 1, "title": "Inspect Custom Proton Tools", "goal": "Verify Proton-CachyOS or GE-Proton under compatibilitytools.d and check CompatToolMapping overrides.", "hint": "Assign a custom Proton only for games that need it—leave defaults clean."},
+    {"id": "stm_3_flags", "tier": 2, "title": "Tune Wayland, GameMode & MangoHud", "goal": "Pick one game to test PROTON_ENABLE_WAYLAND=1, gamemoderun %command%, or mangohud %command%.", "hint": "Ask Delivery Girl for suggest_launch_options with goal='performance' or 'wayland'."},
+    {"id": "stm_4_workshop", "tier": 2, "title": "Review Steam Workshop Mods", "goal": "Run list_workshop_items to check subscribed mod counts, disk size, and update flags.", "hint": "Back up save folders before updating large overhaul mods."},
+    {"id": "stm_5_cache", "tier": 3, "title": "Reclaim Shader Cache & Orphan Compatdata", "goal": "Use inspect_game to measure shadercache MB on big titles and plan cleanup on tight root partitions.", "hint": "Never delete compatdata blindly for games without Steam Cloud saves."},
+    {"id": "stm_6_deck", "tier": 3, "title": "Test SteamOS / Big Picture Ergonomics", "goal": "Launch Big Picture (-tenfoot) or test gamescope 1280x800 framing for handheld/couch play.", "hint": "Keep launch options documented in your room notes!"},
+]
+
 LIBTAS_TRACK: List[Dict[str, Any]] = [
     {"id": "tas_1_launch", "tier": 1, "title": "Configure Determinism & Launch", "goal": "Verify a native Linux target launches cleanly under LibTAS with fixed framerate.", "hint": "Keep Wine/Proton off for your first deterministic run."},
     {"id": "tas_2_advance", "tier": 1, "title": "Record & Frame Advance", "goal": "Record 60 frames using pause + single-frame advance (V) and save a state.", "hint": "Use F1 to save and Shift+F1 (or load key) to revert."},
@@ -254,10 +284,13 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "libtas": LIBTAS_TRACK,
     "blender": BLENDER_TRACK,
     "kdenlive": KDENLIVE_TRACK,
+    "kdenlive_eas": KDENLIVE_EAS_TRACK,
+    "kdenlive_ytp": KDENLIVE_YTP_TRACK,
     "github_copilot": COPILOT_TRACK,
     "obsidian": OBSIDIAN_TRACK,
     "video_player": VIDEO_STUDY_TRACK,
     "libresprite": LIBRESPRITE_TRACK,
+    "steam": STEAM_TRACK,
 }
 
 # Practical workflow checklists for tool/system companions (instead of artificial skill drills)
@@ -362,6 +395,18 @@ POST_GRAD_CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     ],
     "turbowarp": [
         {"id": "tw_pg_t5_pack", "tier": 5, "title": "Studio: Package a Standalone Desktop/Web Build", "goal": "Export an `.sb3` game via TurboWarp Packager with custom icon, widescreen stage, and clean controls.", "hint": "Enable High Quality Pen only when needed for vector crispness."},
+    ],
+    "kdenlive": [
+        {"id": "kd_pg_t4_nested", "tier": 4, "title": "Studio: Nested Sequences & Master Audio Bus", "goal": "Organize reusable intro/outro segments as nested sequences and balance a master audio effect stack.", "hint": "Sequences keep long timelines readable and proxy-friendly."},
+        {"id": "kd_pg_t5_effectgroup", "tier": 5, "title": "Studio: Custom Reusable <effectgroup> Library", "goal": "Build and document 3 custom effect-group XML presets saved under ~/.local/share/kdenlive/effects/.", "hint": "Use Clap-tan's Effect Finder or create_effect_group to keep IDs valid."},
+    ],
+    "kdenlive_eas": [
+        {"id": "eas_pg_t4_multistate", "tier": 4, "title": "Studio: Multi-Stage Broadcast Switchover", "goal": "Choreograph a seamless program-to-alert-to-recovery switchover using matched crawls, ambient hum, and transition keyframes.", "hint": "Keep alert beds gently ducked below voice frequency bands."},
+        {"id": "eas_pg_t5_template_pack", "tier": 5, "title": "Studio: Reusable Fictional Alert Template Pack", "goal": "Save matched card, crawl, CRT stack, and radio voice presets so a new fictional scenario takes minutes to assemble.", "hint": "Archive template XMLs separately from raw footage."},
+    ],
+    "kdenlive_ytp": [
+        {"id": "ytp_pg_t4_rhythm", "tier": 4, "title": "Studio: Beat-Synced Abstract Montage", "goal": "Mark every beat with guides and drive Wave, RGB Split, and Hue keyframe peaks exactly on rhythmic transients.", "hint": "Use audio waveform zoom + G/markers for tight timing."},
+        {"id": "ytp_pg_t5_sound_collage", "tier": 5, "title": "Studio: Surreal Multi-Layer Sound Collage", "goal": "Layer sentence-mixed voice, pitched echoes, and stereo pans into a cohesive 30s collage capped safely below -1 dBTP.", "hint": "Clean micro-fades beat muddy noise every time."},
     ],
 }
 

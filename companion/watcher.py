@@ -31,6 +31,7 @@ APP_PROCESS_PATTERNS = {
     "obsidian": ("obsidian",),
     "video_player": ("mpv", "haruna", "vlc", "ghb", "handbrake", "ffmpeg"),
     "libresprite": ("libresprite", "aseprite"),
+    "steam": ("steam",),
     "firefox": ("firefox",),
     "antigravity_tan": ("antigravity-app", "antigravity"),
 }
@@ -51,6 +52,7 @@ APP_LINK_PRIORITY = (
     "obsidian",
     "video_player",
     "libresprite",
+    "steam",
     "firefox",
     "antigravity_tan",
 )
@@ -60,6 +62,37 @@ _WRAPPER_BINARIES = frozenset(
 )
 _SELF_CMD_MARKERS = ("companion/app.py", "wilber_companion")
 _SELF_WINDOW_MARKERS = ("figures", "companion/app.py", "wilber_companion")
+_NON_GUI_HELPER_CMD_MARKERS = (
+    "--transport stdio",
+    "--transport=stdio",
+    "mcp_server",
+    "mcp-server",
+    "figures_mcp",
+    "-bridge.py",
+    "_bridge.py",
+    "figures-",
+    "language-server",
+    "lsp-server",
+)
+_NON_GUI_EXE_SUFFIXES = (
+    "-mcp",
+    "_mcp",
+    "-bridge",
+    "_bridge",
+    "-lsp",
+    "_lsp",
+    "-server",
+    "_server",
+    "-daemon",
+    "_daemon",
+    "-helper",
+    "_helper",
+    "-cli",
+    "_cli",
+)
+_NON_GUI_SUBWORD_RE = re.compile(
+    r"[-_](?:mcp|bridge|lsp|server|daemon|helper|cli)(?:$|[.\-_])"
+)
 
 
 def _normalize_patterns(raw):
@@ -76,7 +109,9 @@ def is_target_app_running(app_id, runner=None):
     patterns = _normalize_patterns(APP_PROCESS_PATTERNS.get(clean))
     if not patterns:
         return True
-    exec_fn = runner or subprocess.run
+    if runner is None:
+        return bool(detect_running_companion_apps(available_app_ids=(clean,)).get(clean))
+    exec_fn = runner
     for pattern in patterns:
         try:
             proc = exec_fn(
@@ -150,31 +185,42 @@ def scan_running_processes(proc_root="/proc", exclude_pids=None):
         cmd_lower = cmdline.replace("\x00", " ").lower()
         if any(marker in cmd_lower for marker in _SELF_CMD_MARKERS):
             continue
+        if any(marker in cmd_lower for marker in _NON_GUI_HELPER_CMD_MARKERS):
+            continue
         entries.append((pid, comm, cmdline))
     return entries
+
+
+def _is_non_gui_exe_name(name):
+    return bool(name.endswith(_NON_GUI_EXE_SUFFIXES) or _NON_GUI_SUBWORD_RE.search(name))
 
 
 def _extract_exe_basenames(comm, cmdline):
     names = []
     if comm:
-        names.append(comm.strip().lower())
+        c = comm.strip().lower()
+        if c and not _is_non_gui_exe_name(c):
+            names.append(c)
     if cmdline:
         parts = cmdline.split("\x00") if "\x00" in cmdline else cmdline.split()
         argv = [p for p in parts if p]
         if argv:
             first_base = Path(argv[0]).name.lower()
-            names.append(first_base)
+            if not _is_non_gui_exe_name(first_base):
+                names.append(first_base)
             if first_base in _WRAPPER_BINARIES or first_base.startswith("python"):
                 for arg in argv[1:4]:
                     if arg.startswith("-"):
                         continue
-                    names.append(Path(arg).name.lower())
+                    cand = Path(arg).name.lower()
+                    if not _is_non_gui_exe_name(cand):
+                        names.append(cand)
                     break
     return names
 
 
 def _token_matches_name(pattern, name):
-    if not pattern or not name:
+    if not pattern or not name or _is_non_gui_exe_name(name):
         return False
     if name == pattern:
         return True

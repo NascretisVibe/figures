@@ -4,6 +4,7 @@ from .dialogs import (
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_kami_hub_dialog,
+    open_kdenlive_effects_dialog,
     open_room_hub_dialog,
 )
 from .mascot_menu import QUICK_LOOK_PRESETS, build_mascot_context_menu
@@ -19,6 +20,7 @@ __all__ = [
     "open_decor_dialog",
     "open_fx_motion_opts_dialog",
     "open_kami_hub_dialog",
+    "open_kdenlive_effects_dialog",
     "open_peer_hub_dialog",
     "open_room_hub_dialog",
 ]

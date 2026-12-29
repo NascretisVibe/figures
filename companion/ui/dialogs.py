@@ -6,6 +6,7 @@ import subprocess
 import threading
 
 from ai_lab.pngtuber import MOTION_STYLES, SPRITE_FX_CATALOG, STAGE_FRAMES
+from companion.audio import COMPANION_RADIO_STATIONS
 from companion.decor import (
     CHARM_CATALOG,
     FURNITURE_CATALOG,
@@ -14,6 +15,8 @@ from companion.decor import (
     WALLPAPER_CATALOG,
     list_custom_furniture,
 )
+from companion.modes import delete_room_mode, list_effective_modes, load_room_modes, save_room_mode
+from companion.room_life import generate_companion_doodle_svg, list_room_doodles, load_room_life
 from companion.furniture_orders import (
     ORDER_STYLE_PRESETS,
     cancel_furniture_order,
@@ -383,6 +386,121 @@ def open_room_hub_dialog(ctx: dict) -> None:
     import_btn.connect("clicked", _on_import_clicked)
     scroll.add(list_box)
     box.pack_start(scroll, True, True, 0)
+
+    # --- Custom Companion Modes (per-room modes.json) ---
+    modes_exp = Gtk.Expander(label="Custom Companion Modes (Signature & Room modes.json)")
+    modes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    modes_box.set_border_width(6)
+    modes_list_lbl = Gtk.Label(xalign=0.0)
+    modes_list_lbl.set_line_wrap(True)
+    modes_box.pack_start(modes_list_lbl, False, False, 0)
+    m_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    m_label_ent = Gtk.Entry()
+    m_label_ent.set_placeholder_text("Mode label (e.g. Cozy Pair Tutor)")
+    m_rag_cb = Gtk.CheckButton(label="Use Scoped RAG")
+    m_row1.pack_start(m_label_ent, True, True, 0)
+    m_row1.pack_start(m_rag_cb, False, False, 0)
+    modes_box.pack_start(m_row1, False, False, 0)
+    m_prompt_ent = Gtk.Entry()
+    m_prompt_ent.set_placeholder_text("Mode prompt instructions (1-2 sentences)...")
+    modes_box.pack_start(m_prompt_ent, False, False, 0)
+    m_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    m_save_btn = Gtk.Button(label="Save Custom Mode")
+    m_del_combo = Gtk.ComboBoxText()
+    m_del_btn = Gtk.Button(label="Delete Selected")
+    m_btns.pack_start(m_save_btn, False, False, 0)
+    m_btns.pack_start(m_del_combo, True, True, 0)
+    m_btns.pack_start(m_del_btn, False, False, 0)
+    modes_box.pack_start(m_btns, False, False, 0)
+
+    def _refresh_modes_ui():
+        eff = list_effective_modes(cur_app)
+        sigs = [m["label"] for m in eff if m.get("is_custom") and m.get("builtin")]
+        usrs = load_room_modes(cur_app)
+        modes_list_lbl.set_text(
+            f"Signature: {', '.join(sigs) or 'none'}  |  Room custom: {', '.join(u['label'] for u in usrs) or 'none'}"
+        )
+        m_del_combo.remove_all()
+        for u in usrs:
+            m_del_combo.append(u["mode_id"], u["label"])
+        if usrs:
+            m_del_combo.set_active(0)
+        m_del_btn.set_sensitive(bool(usrs))
+
+    def _on_save_mode(_b):
+        lbl = m_label_ent.get_text().strip()
+        prm = m_prompt_ent.get_text().strip()
+        res = save_room_mode(cur_app, lbl, lbl, prm, use_rag=m_rag_cb.get_active())
+        if res.get("ok"):
+            m_label_ent.set_text("")
+            m_prompt_ent.set_text("")
+            _refresh_modes_ui()
+            if callable(ctx.get("refresh_mode_combo")):
+                ctx["refresh_mode_combo"]()
+            status_lbl.set_text(f"Saved custom mode '{res['mode']['label']}'.")
+        else:
+            status_lbl.set_text(str(res.get("error") or "Could not save mode."))
+
+    def _on_del_mode(_b):
+        mid = m_del_combo.get_active_id()
+        if mid and delete_room_mode(cur_app, mid):
+            _refresh_modes_ui()
+            if callable(ctx.get("refresh_mode_combo")):
+                ctx["refresh_mode_combo"]()
+            status_lbl.set_text(f"Deleted custom mode '{mid}'.")
+
+    m_save_btn.connect("clicked", _on_save_mode)
+    m_del_btn.connect("clicked", _on_del_mode)
+    _refresh_modes_ui()
+    modes_exp.add(modes_box)
+    box.pack_start(modes_exp, False, False, 0)
+
+    # --- Room Diary & Vector Doodles (zero-token off-screen life) ---
+    diary_frame = Gtk.Frame(label=f"Room Diary & Vector Doodles ({cur_app})")
+    diary_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    diary_box.set_border_width(6)
+    diary_lbl = Gtk.Label(xalign=0.0)
+    diary_lbl.set_line_wrap(True)
+    diary_box.pack_start(diary_lbl, False, False, 0)
+    diary_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    sketch_btn = Gtk.Button(label="Sketch Doodle (SVG)")
+    open_doodles_btn = Gtk.Button(label="Open Doodles Folder")
+    diary_btns.pack_start(sketch_btn, False, False, 0)
+    diary_btns.pack_start(open_doodles_btn, False, False, 0)
+    diary_box.pack_start(diary_btns, False, False, 0)
+
+    def _refresh_diary():
+        life = load_room_life(cur_app)
+        doodles = list_room_doodles(cur_app)
+        recent = list(life.get("away_log") or [])[-3:]
+        lines = [f"Saved SVG doodles: {len(doodles)} (lifetime sketched: {life.get('doodle_count', 0)})"]
+        for rec in reversed(recent):
+            lines.append(f"• ({rec.get('away_min', 0)}m away) {rec.get('note', '')}")
+        if not recent:
+            lines.append("• No away-log entries yet (logs automatically after 20+ min away).")
+        diary_lbl.set_text("\n".join(lines))
+
+    def _on_sketch_doodle(_b):
+        dres = generate_companion_doodle_svg(cur_app)
+        _refresh_diary()
+        status_lbl.set_text(f"Sketched '{dres['title']}' -> {dres['path']}")
+
+    def _on_open_doodles(_b):
+        from pathlib import Path
+        info = summarize_room(cur_app)
+        ddir = Path(info["room_dir"]) / "doodles"
+        ddir.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.Popen(["xdg-open", str(ddir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            status_lbl.set_text(f"Open doodles failed: {exc}")
+
+    sketch_btn.connect("clicked", _on_sketch_doodle)
+    open_doodles_btn.connect("clicked", _on_open_doodles)
+    _refresh_diary()
+    diary_frame.add(diary_box)
+    box.pack_start(diary_frame, False, False, 0)
+
     _rebuild_room_rows()
     dlg.show_all()
     dlg.run()
@@ -651,6 +769,62 @@ def open_decor_dialog(ctx: dict) -> None:
     auto_cb.set_active(decor_stage.auto_hook_agents)
     area.pack_start(auto_cb, False, False, 2)
 
+    # --- Room Jukebox (Synth Snippets / Offline Music Folder / Companion Radio) ---
+    jb_frame = Gtk.Frame(label="Room Boombox / Jukebox")
+    jb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    jb_row.set_border_width(6)
+    jb_src_combo = Gtk.ComboBoxText()
+    jb_src_combo.append("synth", "Synth Snippets")
+    jb_src_combo.append("local", "Offline Music Folder")
+    jb_src_combo.append("radio", "Companion Radio (mpv)")
+    jb_src_combo.set_active_id(str(state.get("jukebox_source") or "synth"))
+    jb_station_combo = Gtk.ComboBoxText()
+    jb_station_combo.append("auto", "Auto (Match Companion)")
+    for sid, sinfo in COMPANION_RADIO_STATIONS.items():
+        jb_station_combo.append(sid, sinfo["label"])
+    jb_station_combo.set_active_id(str(state.get("jukebox_station") or "auto"))
+    jb_next_btn = Gtk.Button(label="Next Track")
+    jb_dir_btn = Gtk.Button(label="Open Music Folder")
+    jb_row.pack_start(jb_src_combo, False, False, 0)
+    jb_row.pack_start(jb_station_combo, True, True, 0)
+    jb_row.pack_start(jb_next_btn, False, False, 0)
+    jb_row.pack_start(jb_dir_btn, False, False, 0)
+    jb_frame.add(jb_row)
+    area.pack_start(jb_frame, False, False, 2)
+
+    def _on_jb_setting_changed(*_w):
+        state["jukebox_source"] = jb_src_combo.get_active_id() or "synth"
+        state["jukebox_station"] = jb_station_combo.get_active_id() or "auto"
+        ctx["save_voice_decor"]()
+
+    def _on_jb_next(_b):
+        jbx = ctx.get("room_jukebox")
+        if jbx is not None:
+            _pl, msg = jbx.next_track(
+                app_id=state["app_id"],
+                genre=str(state.get("music_genre") or "auto"),
+                scope_monitor=ctx["sound_engine"].scope_monitor,
+                source=str(state.get("jukebox_source") or "synth"),
+                station=str(state.get("jukebox_station") or "auto"),
+                config=cfg,
+            )
+            status_lbl.set_text(msg)
+
+    def _on_jb_open_dir(_b):
+        from pathlib import Path
+        sinfo = summarize_room(state["app_id"])
+        mdir = Path(sinfo["room_dir"]) / "music"
+        mdir.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.Popen(["xdg-open", str(mdir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            status_lbl.set_text(f"Open music folder failed: {exc}")
+
+    jb_src_combo.connect("changed", _on_jb_setting_changed)
+    jb_station_combo.connect("changed", _on_jb_setting_changed)
+    jb_next_btn.connect("clicked", _on_jb_next)
+    jb_dir_btn.connect("clicked", _on_jb_open_dir)
+
     stage_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     stage_row.pack_start(Gtk.Label(label="Stage Frame:"), False, False, 0)
     stage_combo = Gtk.ComboBoxText()
@@ -846,4 +1020,269 @@ def open_fx_motion_opts_dialog(ctx: dict) -> None:
         d.destroy()
 
     dlg.connect("response", _on_fm_resp)
+    dlg.show_all()
+
+
+def open_kdenlive_effects_dialog(ctx: dict) -> None:
+    """Offline Kdenlive Semantic Effect & Transition Finder + Starter Preset Installer."""
+    Gtk = ctx["Gtk"]
+    chat_win = ctx["chat_win"]
+    try:
+        from bridges.kdenlive.kdenlive_catalog import (
+            create_effect_group_xml,
+            create_kdenlive_title_xml,
+            describe_kdenlive_effect,
+            install_recipe_pack,
+            search_kdenlive_effects,
+        )
+    except ImportError:
+        msg = "Kdenlive Effect Finder requires the optional Kdenlive bridge/pack (not installed in this core-only build)."
+        if ctx.get("status_lbl") is not None:
+            ctx["status_lbl"].set_text(msg)
+        md = Gtk.MessageDialog(
+            transient_for=chat_win,
+            flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.OK,
+            text="Kdenlive Bridge Not Installed",
+        )
+        md.format_secondary_text(msg)
+        md.run()
+        md.destroy()
+        return
+
+    dlg = Gtk.Dialog(
+        title="Clap-tan — Kdenlive Effect Finder & EAS/YTP Presets",
+        transient_for=chat_win,
+        flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(760, 560)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_spacing(8)
+    area.set_border_width(10)
+
+    # Search bar
+    search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    query_entry = Gtk.Entry()
+    query_entry.set_placeholder_text("Describe what you want (e.g. 'crt scanline', 'radio voice', 'weegee zoom', 'phase blur')...")
+    query_entry.set_hexpand(True)
+
+    media_combo = Gtk.ComboBoxText()
+    media_combo.append("all", "All")
+    media_combo.append("video", "Video")
+    media_combo.append("audio", "Audio")
+    media_combo.set_active_id("all")
+
+    search_btn = Gtk.Button(label="Search")
+    search_btn.get_style_context().add_class("suggested-action")
+
+    search_row.pack_start(query_entry, True, True, 0)
+    search_row.pack_start(media_combo, False, False, 0)
+    search_row.pack_start(search_btn, False, False, 0)
+    area.pack_start(search_row, False, False, 0)
+
+    # Split pane: results list + details/phasing coach pane
+    paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    paned.set_position(370)
+    paned.set_vexpand(True)
+
+    res_scroll = Gtk.ScrolledWindow()
+    res_scroll.set_min_content_width(300)
+    res_list = Gtk.ListBox()
+    res_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    res_scroll.add(res_list)
+    paned.add1(res_scroll)
+
+    detail_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    detail_box.set_border_width(4)
+    detail_view = Gtk.TextView()
+    detail_view.set_editable(False)
+    detail_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    detail_scroll = Gtk.ScrolledWindow()
+    detail_scroll.set_vexpand(True)
+    detail_scroll.add(detail_view)
+    detail_box.pack_start(detail_scroll, True, True, 0)
+
+    ask_btn = Gtk.Button(label="Ask Clap-tan to Coach / Build")
+    detail_box.pack_start(ask_btn, False, False, 0)
+    paned.add2(detail_box)
+    area.pack_start(paned, True, True, 0)
+
+    # Starter presets bar
+    preset_frame = Gtk.Frame(label="Starter Presets (Install XML to ~/.local/share/kdenlive/effects/)")
+    preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    preset_row.set_border_width(6)
+    status_lbl = Gtk.Label(label="Ready — offline search covers all installed Kdenlive effects & transitions.", xalign=0.0)
+    status_lbl.set_ellipsize(2)
+
+    eas_pack_btn = Gtk.Button(label="Install EAS Pack (4)")
+
+    def _on_install_eas_pack(_btn):
+        res = install_recipe_pack("eas_pack", overwrite=True)
+        if res.get("ok"):
+            paths = "\n".join(f"- {it['name']}: {it['path']}" for it in res.get("items") or [])
+            status_lbl.set_text(f"Installed {res['installed_count']} EAS pack presets to ~/.local/share/kdenlive/effects/")
+            detail_view.get_buffer().set_text(
+                f"Installed {res.get('name')} ({res.get('installed_count')} presets):\n{paths}\n\n"
+                f"{res.get('explanation') or ''}\n\n"
+                "Restart Kdenlive (or refresh Effects) to find them under Custom!"
+            )
+        else:
+            status_lbl.set_text(f"Could not install EAS Pack: {res.get('error')}")
+
+    eas_pack_btn.connect("clicked", _on_install_eas_pack)
+    preset_row.pack_start(eas_pack_btn, False, False, 0)
+
+    sample_crawl_btn = Gtk.Button(label="Sample EAS Crawl")
+
+    def _on_sample_crawl(_btn):
+        res = create_kdenlive_title_xml(
+            name="eas_sample_crawl",
+            mode="crawl",
+            body_text="THIS IS A FICTIONAL TEST ALERT - SAMPLE SCROLLING CRAWL FOR KDENLIVE PRACTICE - NO REAL EMERGENCY",
+            duration_frames=300,
+            overwrite=True,
+        )
+        if res.get("ok"):
+            status_lbl.set_text(f"Saved sample crawl: {res['path']}")
+            detail_view.get_buffer().set_text(
+                f"{res.get('summary')}\nSaved to: {res.get('path')}\n\n"
+                "Drop it into your Project Bin (transparent background) on V2 and edit the text in Title Editor!"
+            )
+        else:
+            status_lbl.set_text(f"Could not create sample crawl: {res.get('error')}")
+
+    sample_crawl_btn.connect("clicked", _on_sample_crawl)
+    preset_row.pack_start(sample_crawl_btn, False, False, 0)
+
+    starter_buttons = (
+        ("ytp_weegee_zoom", "YTP Weegee Zoom"),
+        ("ytp_abstract_melt", "YTP Abstract Melt"),
+    )
+    for recipe_id, label in starter_buttons:
+        b = Gtk.Button(label=label)
+
+        def _install_recipe(_btn, rid=recipe_id, rlbl=label):
+            res = create_effect_group_xml(recipe=rid, overwrite=True)
+            if res.get("ok"):
+                status_lbl.set_text(f"Installed {rlbl}: {res['path']} (restart/refresh Kdenlive Effects panel)")
+                detail_view.get_buffer().set_text(
+                    f"Installed preset: {res.get('name')}\n"
+                    f"Saved to: {res.get('path')}\n\n"
+                    f"What's inside:\n{res.get('explanation') or ''}\n\n"
+                    f"Restart Kdenlive (or refresh Effects) and drag it onto a clip to tweak every slider!"
+                )
+            else:
+                status_lbl.set_text(f"Could not install {rlbl}: {res.get('error')}")
+
+        b.connect("clicked", _install_recipe)
+        preset_row.pack_start(b, False, False, 0)
+
+    preset_frame.add(preset_row)
+    area.pack_start(preset_frame, False, False, 0)
+    area.pack_start(status_lbl, False, False, 0)
+
+    selected_state = {"id": "", "name": ""}
+
+    def _show_effect_detail(eid: str):
+        info = describe_kdenlive_effect(eid)
+        if not info.get("ok"):
+            detail_view.get_buffer().set_text(str(info.get("error") or "No details."))
+            return
+        eff = info["effect"]
+        selected_state["id"] = eff["id"]
+        selected_state["name"] = eff["name"]
+        lines = [
+            f"{eff['name']}  ({eff['id']})",
+            f"Type: {eff['media_type']} {eff['kind']}  |  Category: {eff['category']}",
+        ]
+        if eff.get("description"):
+            lines.append(f"\n{eff['description']}")
+        params = eff.get("parameters") or []
+        if params:
+            lines.append("\nParameters:")
+            for p in params[:24]:
+                kf_tag = " [keyframeable]" if p.get("keyframeable") else ""
+                rng = ""
+                if p.get("min") != "" or p.get("max") != "":
+                    rng = f" ({p.get('min')}..{p.get('max')}{p.get('suffix', '')})"
+                dflt = f" default={p['default']}" if p.get("default") != "" else ""
+                lines.append(f"  • {p['label']} (`{p['name']}`){kf_tag}{rng}{dflt}")
+        elif eff.get("child_effects"):
+            lines.append("\nChild effects: " + ", ".join(eff["child_effects"]))
+        if info.get("phase_tip"):
+            lines.append(f"\nKeyframe / Phasing Tip:\n{info['phase_tip']}")
+        detail_view.get_buffer().set_text("\n".join(lines))
+
+    def _run_search(*_args):
+        q = query_entry.get_text().strip()
+        mtype = media_combo.get_active_id() or "all"
+        out = search_kdenlive_effects(q, media_type=mtype, top_k=25)
+        for ch in list(res_list.get_children()):
+            res_list.remove(ch)
+        results = out.get("results") or []
+        status_lbl.set_text(
+            f"Showing {len(results)} match(es) out of {out.get('total_indexed', 0)} indexed items."
+        )
+        if not results:
+            row = Gtk.ListBoxRow()
+            row.add(Gtk.Label(label="(No matches — try broader words like blur, warp, radio, fade)", xalign=0.0))
+            row.set_selectable(False)
+            res_list.add(row)
+            detail_view.get_buffer().set_text(out.get("phase_tip") or "")
+        else:
+            for item in results:
+                kf_mark = " ◆KF" if item.get("keyframeable_params") else ""
+                tag_lbl = Gtk.Label(
+                    label=f"{item['name']}\n[{item['media_type']} · {item['category']}{kf_mark}]",
+                    xalign=0.0,
+                )
+                tag_lbl.set_margin_start(6)
+                tag_lbl.set_margin_end(6)
+                tag_lbl.set_margin_top(4)
+                tag_lbl.set_margin_bottom(4)
+                row = Gtk.ListBoxRow()
+                row._effect_id = item["id"]  # type: ignore[attr-defined]
+                row.add(tag_lbl)
+                res_list.add(row)
+        res_list.show_all()
+        if results:
+            first_row = res_list.get_row_at_index(0)
+            if first_row is not None:
+                res_list.select_row(first_row)
+
+    def _on_row_selected(_lb, row):
+        if row is None:
+            return
+        eid = getattr(row, "_effect_id", "")
+        if eid:
+            _show_effect_detail(eid)
+
+    def _on_ask(_btn):
+        send_fn = ctx.get("send_prompt")
+        if not callable(send_fn):
+            status_lbl.set_text("Chat prompt hook unavailable in this context.")
+            return
+        q = query_entry.get_text().strip()
+        if selected_state["id"]:
+            prompt = (
+                f"Coach me on Kdenlive effect '{selected_state['name']}' ({selected_state['id']})"
+                + (f" for '{q}'" if q else "")
+                + ": explain the key sliders, how to phase/keyframe it cleanly, and offer a custom effect stack preset if helpful."
+            )
+        else:
+            prompt = f"Help me pick and phase Kdenlive effects for: {q or 'an EAS CRT or YTP edit'}"
+        send_fn(prompt)
+        status_lbl.set_text("Sent coaching request to Clap-tan!")
+
+    res_list.connect("row-selected", _on_row_selected)
+    search_btn.connect("clicked", _run_search)
+    query_entry.connect("activate", _run_search)
+    media_combo.connect("changed", _run_search)
+    ask_btn.connect("clicked", _on_ask)
+
+    _run_search()
+    dlg.connect("response", lambda d, _r: d.destroy())
     dlg.show_all()

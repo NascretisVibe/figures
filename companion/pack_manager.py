@@ -69,6 +69,7 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_peer_mcp_obsidian_video_bridges.py",
         "tests/test_libresprite_and_mcp_wiring.py",
         "tests/test_github_and_peer_mcp_v2.py",
+        "tests/test_steam_bridge.py",
         "tests/test_scratch_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
@@ -99,6 +100,13 @@ _COMPANION_EXTRA_PATHS: Dict[str, tuple[str, ...]] = {
     "obsidian": ("bridges/obsidian",),
     "video_player": ("bridges/video_player",),
     "libresprite": ("bridges/libresprite",),
+    "steam": (
+        "bridges/steam",
+        "assets/decor/furniture/steam_parcel_box.png",
+        "assets/decor/furniture/steam_deck_dock.png",
+        "assets/decor/furniture/scooter_helmet_cat.png",
+        "assets/decor/furniture/backlog_shelf.png",
+    ),
     "firefox": (
         "bridges/firefox",
         "bridges/firefox_webext",

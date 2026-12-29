@@ -133,6 +133,7 @@ def place_furniture_order(
     layer: str = "back",
     slot: str = "right",
     requested_by: str = "user",
+    action: Optional[Dict[str, Any]] = None,
     rooms_dir: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
     """Queue a new Mail-Order furniture item awaiting NB3 batch or Express API delivery."""
@@ -165,6 +166,8 @@ def place_furniture_order(
         "created_at": now,
         "updated_at": now,
     }
+    if isinstance(action, dict) and action.get("kind"):
+        order["action"] = dict(action)
     orders = _read_orders(rooms_dir)
     orders.append(order)
     _write_orders(orders, rooms_dir=rooms_dir)
@@ -384,6 +387,8 @@ def deliver_furniture_image(
         "style_preset": target_order.get("style_preset") or "sticker_cutout",
         "tool_bindings": (),
     }
+    if isinstance(target_order.get("action"), dict):
+        cat_entry["action"] = dict(target_order["action"])
     _register_custom_catalog_entry(furn_dir, cat_entry)
 
     if pin_to_room:

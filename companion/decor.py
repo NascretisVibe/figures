@@ -61,6 +61,11 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "arcade_cabinet", "label": "Mini Retro Arcade Cabinet", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 25, "tool_bindings": ()},
     {"id": "bonsai_tree", "label": "Potted Studio Bonsai Tree", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 10, "tool_bindings": ()},
     {"id": "vinyl_turntable", "label": "Lo-Fi Vinyl Turntable", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 20, "tool_bindings": ("lofi_tape", "vinyl")},
+    # Steam Delivery Girl Props
+    {"id": "steam_parcel_box", "label": "Delivery Parcel Stack", "slot": "left", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("steam", "backlog")},
+    {"id": "steam_deck_dock", "label": "Docked Handheld PC", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("proton", "deck", "workshop")},
+    {"id": "scooter_helmet_cat", "label": "Scooter Helmet & Calico Cat", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
+    {"id": "backlog_shelf", "label": "Game Backlog Shelf", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ("backlog", "library")},
 ]
 
 WALLPAPER_CATALOG: List[Dict[str, Any]] = [
@@ -90,7 +95,7 @@ def default_wallpaper_for_app(app_id: Optional[str]) -> str:
         return "starlight_loft"
     if key == "video_player":
         return "retro_lab"
-    if key in ("firefox", "pepako_puppet", "audacity", "lmms"):
+    if key in ("firefox", "pepako_puppet", "audacity", "lmms", "steam"):
         return "cozy_cafe"
     if key in ("libtas", "godot", "scratch", "snap", "turbowarp", "libresprite"):
         return "pixel_arcade"
@@ -136,6 +141,10 @@ def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
         return "blender_monkey"
     if "libresprite" in low_t or "aseprite" in low_t or "pixel" in low_t or "spritesheet" in low_t or low_a == "libresprite":
         return "pixel_tablet"
+    if "proton" in low_t or "workshop" in low_t or "deck" in low_t:
+        return "steam_deck_dock"
+    if "steam" in low_t or "backlog" in low_t or low_a == "steam":
+        return "steam_parcel_box"
     if "kdenlive" in low_t or "mlt" in low_t or low_a == "kdenlive":
         return "kdenlive_clapper"
     if "video_player" in low_t or "mpv" in low_t or "haruna" in low_t or "vlc" in low_t or "bookmark" in low_t or low_a == "video_player":
@@ -259,7 +268,7 @@ def resolve_furniture_style(style_id: Optional[str], app_id: Optional[str] = Non
         return "pixel_dither"
     if key in ("gimp", "pepako_puppet"):
         return "sticker_cutout"
-    if key in ("krita", "godot", "scratch", "snap", "turbowarp"):
+    if key in ("krita", "godot", "scratch", "snap", "turbowarp", "steam"):
         return "cel_flat"
     if key in ("blender", "cachyos", "github_copilot", "inkscape") or key.startswith("antigravity_"):
         return "blueprint"
@@ -304,6 +313,7 @@ def list_custom_furniture(
                         "unlock_xp": 0,
                         "style_preset": str(entry.get("style_preset") or "sticker_cutout"),
                         "tool_bindings": tuple(entry.get("tool_bindings") or ()),
+                        "action": dict(entry["action"]) if isinstance(entry.get("action"), dict) else None,
                     }
         except (OSError, json.JSONDecodeError):
             pass
@@ -338,6 +348,124 @@ def get_effective_furniture_catalog(
             seen.add(item["id"])
             out.append(item)
     return out
+
+
+_ALLOWED_PROP_ACTION_KINDS = frozenset(
+    {"prompt", "open_dialog", "open_url", "play_audio", "bridge_action", "peer_task"}
+)
+
+
+def bind_custom_furniture_action(
+    app_id: str,
+    item_id: str,
+    action_spec: Optional[Dict[str, Any]],
+    rooms_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Attach (or clear with None) a safe clickable action dict on a custom furniture item."""
+    import json
+    from .rooms import _atomic_write_text, sanitize_room_id
+
+    clean_app = sanitize_room_id(app_id)
+    clean_id = str(item_id or "").strip().lower()
+    if not clean_id:
+        return {"ok": False, "error": "item_id is required"}
+
+    cleaned_action: Optional[Dict[str, Any]] = None
+    if action_spec is not None:
+        if not isinstance(action_spec, dict):
+            return {"ok": False, "error": "action_spec must be a dict or None"}
+        kind = str(action_spec.get("kind") or "").strip().lower()
+        target = str(action_spec.get("target") or "").strip()
+        if kind not in _ALLOWED_PROP_ACTION_KINDS:
+            return {"ok": False, "error": f"Unsupported action kind: {kind!r}"}
+        if kind == "open_url" and not target.lower().startswith(("http://", "https://")):
+            return {"ok": False, "error": "open_url target must start with http:// or https://"}
+        cleaned_action = {
+            "kind": kind,
+            "target": target[:400],
+            "label": str(action_spec.get("label") or "").strip()[:64],
+            "params": dict(action_spec["params"]) if isinstance(action_spec.get("params"), dict) else {},
+        }
+
+    r_dir = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    furn_dir = r_dir / clean_app / "decor" / "furniture"
+    furn_dir.mkdir(parents=True, exist_ok=True)
+    cat_file = furn_dir / "_custom_catalog.json"
+    entries: List[Dict[str, Any]] = []
+    if cat_file.is_file():
+        try:
+            loaded = json.loads(cat_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                entries = [e for e in loaded if isinstance(e, dict)]
+        except (OSError, json.JSONDecodeError):
+            entries = []
+
+    updated = None
+    for entry in entries:
+        if str(entry.get("id") or "").strip().lower() == clean_id:
+            if cleaned_action is None:
+                entry.pop("action", None)
+            else:
+                entry["action"] = cleaned_action
+            updated = entry
+            break
+    if updated is None:
+        updated = {
+            "id": clean_id,
+            "label": clean_id.removeprefix("custom_").replace("_", " ").title(),
+            "slot": "right",
+            "layer": "back",
+            "category": "custom",
+            "unlock_xp": 0,
+            "style_preset": "sticker_cutout",
+            "tool_bindings": [],
+        }
+        if cleaned_action is not None:
+            updated["action"] = cleaned_action
+        entries.append(updated)
+
+    _atomic_write_text(cat_file, json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
+    return {"ok": True, "item": updated}
+
+
+def format_room_context_snippet(
+    app_id: str,
+    decor_cfg: Optional[Dict[str, Any]],
+    rooms_dir: Optional[Path] = None,
+) -> str:
+    """Compact ~30-token room inventory snippet for LLM room awareness ('' when empty/disabled)."""
+    cfg = decor_cfg if isinstance(decor_cfg, dict) else {}
+    room_on = bool(cfg.get("room_mode_enabled", False))
+    back_ids = [str(x) for x in (cfg.get("room_back_decor") or ()) if str(x).strip()]
+    fore_ids = [str(x) for x in (cfg.get("room_fore_props") or ()) if str(x).strip()]
+    pin_ids = [str(x) for x in (cfg.get("furniture") or ()) if str(x).strip()]
+    custom_items = list_custom_furniture(app_id=app_id, rooms_dir=rooms_dir)
+    custom_map = {c["id"]: c for c in custom_items}
+
+    if not room_on and not pin_ids and not fore_ids and not custom_items:
+        return ""
+
+    wp = str(cfg.get("room_wallpaper") or "auto")
+    if wp == "auto":
+        wp = default_wallpaper_for_app(app_id)
+    style = resolve_furniture_style(cfg.get("room_furniture_style", "auto"), app_id=app_id)
+    all_placed = []
+    seen = set()
+    for fid in back_ids + fore_ids + pin_ids:
+        if fid in seen:
+            continue
+        seen.add(fid)
+        cinfo = custom_map.get(fid)
+        if cinfo is not None:
+            mark = "★⚡" if cinfo.get("action") else "★"
+            all_placed.append(f"{cinfo['label']}{mark}")
+        else:
+            all_placed.append(fid)
+    props_txt = ", ".join(all_placed[:12]) if all_placed else "empty"
+    if len(all_placed) > 12:
+        props_txt += f" (+{len(all_placed) - 12} more)"
+    mode_lbl = "ON" if room_on else "off"
+    return f"Room={mode_lbl} | wallpaper={wp} | furn_style={style} | props=[{props_txt}]"
 
 MINI_AGENT_CATALOG: List[Dict[str, Any]] = [
     {"id": "helium_agent", "label": "Helium-tan", "pack": "helium_agent", "badge_rgb": (1.0, 0.82, 0.35)},

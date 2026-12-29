@@ -344,6 +344,16 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "status": "read_only",
         "recent_projects": "read_only",
         "inspect_project": "read_only",
+        "search_effects": "read_only",
+        "describe_effect": "read_only",
+        "list_effect_categories": "read_only",
+        "list_starter_recipes": "read_only",
+        "list_recipe_packs": "read_only",
+        "list_eas_fonts": "read_only",
+        "create_effect_group": "assisted",
+        "install_recipe_pack": "assisted",
+        "create_title_clip": "assisted",
+        "add_guides_copy": "assisted",
         "launch_kdenlive": "assisted",
     },
     "github_copilot": {
@@ -401,6 +411,17 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "export_spritesheet": "assisted",
         "launch_libresprite": "assisted",
     },
+    "steam": {
+        "status": "read_only",
+        "list_libraries": "read_only",
+        "list_installed_games": "read_only",
+        "inspect_game": "read_only",
+        "list_proton_tools": "read_only",
+        "list_workshop_items": "read_only",
+        "backlog_roulette": "read_only",
+        "suggest_launch_options": "read_only",
+        "launch_steam": "assisted",
+    },
 }
 
 
@@ -421,6 +442,11 @@ def _build_app_bridge_tool_declaration(clean_app: str) -> Optional[Dict[str, Any
     if clean_app == "cachyos":
         desc_parts.append(
             "propose_os_plan NEVER runs commands silently; it shows a visible terminal confirmation dialog to the user."
+        )
+    if clean_app == "kdenlive":
+        desc_parts.append(
+            "Use search_effects/describe_effect to look up real installed effect IDs, categories, and keyframeable sliders instead of guessing. "
+            "Whenever calling create_effect_group or create_title_clip, explain each effect, slider, and keyframe in plain language so the user learns how to tweak it in Kdenlive."
         )
     return {
         "name": "app_bridge_action",
@@ -1028,6 +1054,33 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                     "slot": {"type": "STRING", "description": "'left' or 'right'."},
                 },
                 "required": ["item_name"],
+            },
+        }
+    )
+    read_tools.append(
+        {
+            "name": "redecorate_room",
+            "description": (
+                "Inspect or rearrange this companion's 2D room (wallpaper, live furniture style, "
+                "place/remove unlocked built-in or custom props, or toggle room mode)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: inspect, set_wallpaper, set_style, place, remove, toggle_room_mode.",
+                    },
+                    "value": {
+                        "type": "STRING",
+                        "description": "Wallpaper ID, style ID, furniture ID, or 'on'/'off' for toggle_room_mode.",
+                    },
+                    "layer": {
+                        "type": "STRING",
+                        "description": "Optional 'back' or 'fore' for place/remove (defaults to prop's layer).",
+                    },
+                },
+                "required": ["action"],
             },
         }
     )
@@ -2014,6 +2067,15 @@ def execute_agent_tool(
                     )
                 return execute_libresprite_action(act, params=params, allowed_roots=allowed_roots)
 
+            if clean_app == "steam":
+                try:
+                    from bridges.steam.figures_steam_bridge import execute_steam_action
+                except ImportError:
+                    return dispatch_bridge_action(
+                        "steam", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
+                    )
+                return execute_steam_action(act, params=params)
+
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)
                 return {"ok": ok, "message": msg}
@@ -2210,6 +2272,76 @@ def execute_agent_tool(
                 requested_by=clean_app,
                 rooms_dir=rooms_dir,
             )
+
+        if tname == "redecorate_room":
+            from .decor import (
+                FURNITURE_STYLE_CATALOG,
+                format_room_context_snippet,
+                get_effective_furniture_catalog,
+                get_unlocked_room_items,
+            )
+            from .rooms import load_room_decor, save_room_decor
+
+            act = str(a.get("action") or "inspect").strip().lower()
+            val = str(a.get("value") or "").strip().lower()
+            decor = load_room_decor(clean_app, rooms_dir=rooms_dir)
+            bond_xp = int(decor.get("room_bond_xp") or 0)
+            unlocked = get_unlocked_room_items(bond_xp)
+            eff_cat = {f["id"]: f for f in get_effective_furniture_catalog(app_id=clean_app, rooms_dir=rooms_dir)}
+            unlocked_furn = set(unlocked["furniture"]) | {
+                fid for fid, info in eff_cat.items() if info.get("category") == "custom"
+            }
+
+            if act == "inspect":
+                return {
+                    "ok": True,
+                    "summary": format_room_context_snippet(clean_app, decor, rooms_dir=rooms_dir) or "Room mode off (empty stage).",
+                    "wallpaper": decor.get("room_wallpaper", "auto"),
+                    "furniture_style": decor.get("room_furniture_style", "auto"),
+                    "back_decor": list(decor.get("room_back_decor") or []),
+                    "fore_props": list(decor.get("room_fore_props") or []),
+                    "unlocked_wallpapers": list(unlocked["wallpapers"]),
+                    "unlocked_furniture_count": len(unlocked_furn),
+                }
+            if act == "set_wallpaper":
+                if val not in unlocked["wallpapers"]:
+                    return {"ok": False, "error": f"Wallpaper '{val}' is unknown or locked (unlocked: {', '.join(unlocked['wallpapers'])})."}
+                decor["room_wallpaper"] = val
+            elif act == "set_style":
+                valid_styles = {s["id"] for s in FURNITURE_STYLE_CATALOG}
+                if val not in valid_styles:
+                    return {"ok": False, "error": f"Style '{val}' invalid (choose: {', '.join(sorted(valid_styles))})."}
+                decor["room_furniture_style"] = val
+            elif act == "toggle_room_mode":
+                decor["room_mode_enabled"] = val in ("on", "true", "1", "yes", "enable") if val else (not bool(decor.get("room_mode_enabled", False)))
+            elif act in ("place", "remove"):
+                if val not in eff_cat:
+                    return {"ok": False, "error": f"Unknown furniture ID '{val}'."}
+                if act == "place" and val not in unlocked_furn:
+                    return {"ok": False, "error": f"Furniture '{val}' is still locked by Bond XP."}
+                pref_layer = str(a.get("layer") or eff_cat[val].get("layer") or "back").strip().lower()
+                target_key = "room_fore_props" if pref_layer == "fore" else "room_back_decor"
+                items = list(decor.get(target_key) or [])
+                if act == "place":
+                    if val not in items:
+                        items.append(val)
+                    decor[target_key] = items
+                else:
+                    decor["room_back_decor"] = [x for x in (decor.get("room_back_decor") or []) if x != val]
+                    decor["room_fore_props"] = [x for x in (decor.get("room_fore_props") or []) if x != val]
+            else:
+                return {"ok": False, "error": f"Unknown redecorate_room action: {act!r}"}
+
+            save_room_decor(clean_app, decor, rooms_dir=rooms_dir)
+            return {
+                "ok": True,
+                "action": act,
+                "summary": format_room_context_snippet(clean_app, decor, rooms_dir=rooms_dir) or "Room mode off.",
+                "wallpaper": decor.get("room_wallpaper", "auto"),
+                "furniture_style": decor.get("room_furniture_style", "auto"),
+                "back_decor": list(decor.get("room_back_decor") or []),
+                "fore_props": list(decor.get("room_fore_props") or []),
+            }
 
         if tname == "zoom_vision_region":
             from .vision_opt import get_default_vision_session

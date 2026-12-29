@@ -93,6 +93,8 @@ DEFAULT_DECOR = {
     "xeyes_gaze_enabled": False,
     "xeyes_context_digest": False,
     "music_genre": "auto",
+    "jukebox_source": "synth",
+    "jukebox_station": "auto",
     "voice_params": {},
     "fx_params": {},
     "motion_params": {},
@@ -183,6 +185,12 @@ ROOM_DECOR_OVERRIDES = {
         "motion_style": "flipbook_cel",
         "room_wallpaper": "pixel_arcade",
         "furniture": ["pixel_tablet", "palette_tray", "arcade_cabinet", "desk_lamp"],
+        "allow_agent_tools": True,
+    },
+    "steam": {
+        "voice_mode": "animalese",
+        "room_wallpaper": "cozy_cafe",
+        "furniture": ["steam_parcel_box", "steam_deck_dock", "gamepad_cart", "desk_lamp"],
         "allow_agent_tools": True,
     },
 }

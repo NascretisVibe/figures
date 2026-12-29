@@ -17,7 +17,16 @@ except ImportError:
     copy_to_clipboard = fetch_agy_plugins = fetch_agy_usage = None  # type: ignore[assignment]
     format_agy_live_state = manage_agy_plugin = merge_antigravity_hook_event = None  # type: ignore[assignment]
     parse_agy_usage_output = recommend_slash_commands = None  # type: ignore[assignment]
-from .audio import SENTENCE_VOICE_MODES, SoundEngine, generate_blip_wav, list_sound_styles
+from .audio import (
+    COMPANION_RADIO_STATIONS,
+    SENTENCE_VOICE_MODES,
+    RoomJukebox,
+    SoundEngine,
+    default_radio_for_app,
+    discover_local_music_files,
+    generate_blip_wav,
+    list_sound_styles,
+)
 from .brain import ask_companion, format_app_state
 from .decor import (
     CHARM_CATALOG,
@@ -25,9 +34,26 @@ from .decor import (
     FURNITURE_STYLE_CATALOG,
     MINI_AGENT_CATALOG,
     RoomDecorStage,
+    bind_custom_furniture_action,
+    format_room_context_snippet,
     list_custom_furniture,
     resolve_decor_asset_path,
     resolve_furniture_style,
+)
+from .modes import (
+    COMPANION_MODE_FLAVORS,
+    COMPANION_SIGNATURE_MODES,
+    delete_room_mode,
+    list_effective_modes,
+    load_room_modes,
+    resolve_effective_mode,
+    save_room_mode,
+)
+from .room_life import (
+    generate_companion_doodle_svg,
+    list_room_doodles,
+    load_room_life,
+    simulate_offscreen_activity,
 )
 from .fonts import (
     DEFAULT_COMPANION_FONTS,

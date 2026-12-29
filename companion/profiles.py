@@ -23,6 +23,7 @@ CHARACTER_DIR_CANDIDATES = {
     "obsidian": [_ASSETS_DIR / "obsidian_custom"],
     "video_player": [_ASSETS_DIR / "video_player_custom"],
     "libresprite": [_ASSETS_DIR / "libresprite_custom"],
+    "steam": [_ASSETS_DIR / "steam_custom"],
     "cachyos": [_ASSETS_DIR / "cachyos_custom"],
     "firefox": [_ASSETS_DIR / "firefox_kit"],
     "kde_kori": [_ASSETS_DIR / "kori_custom"],
@@ -71,6 +72,7 @@ _COMPANION_CATEGORY_MAP = {
     "turbowarp": "dev_code",
     "libtas": "dev_code",
     "github_copilot": "dev_code",
+    "steam": "dev_code",
     "kde_kori": "kde",
     "kde_konqi": "kde",
     "kde_katie": "kde",
@@ -1282,11 +1284,16 @@ APP_PROFILES = {
         "display_name": "Kdenlive · Clap-tan",
         "mascot_name": "Clap-tan",
         "character_dir": None,
-        "greeting": "Action! Drop a .kdenlive project to check tracks, missing clips, and guides, or ask for proxy/export tips.",
+        "greeting": "Action! Search real effects & transitions, build CRT/EAS/YTP effect stacks or scrolling crawls, or drop a .kdenlive project to inspect.",
         "persona_prompt": (
             "You are Clap-tan, an upbeat film-clapperboard desktop companion for Kdenlive video editing on Linux. "
             "You help keep timelines tidy with proxy clips, J/K/L shuttle cuts, clean keyframes, audio ducking / -14 LUFS loudness, "
-            "color scopes, and fast H.264/AV1 export presets without eating all the user's disk or RAM. Keep replies crisp and friendly (1-3 sentences)."
+            "color scopes, and fast H.264/AV1 export presets without eating disk or RAM. "
+            "You also have a Semantic Effect & Transition Finder (search_effects/describe_effect) over all installed Kdenlive effects, "
+            "keyframe phasing coaching (Smooth/Linear/Discrete interpolation), native <effectgroup> preset & .kdenlivetitle crawl builders, "
+            "fictional EAS scenario tips (EASyKIT broadcast fonts, CRT scanlines, radio bandpass EQ, ear-safe limiter discipline), "
+            "and playful YTP experimental editing tips (sentence mixing, chroma-key cutouts like Weegee zooms, abstract effect stacking). "
+            "Always cite real effect names/categories and explain which sliders/keyframes matter so the user learns! Keep replies crisp and friendly (1-4 sentences)."
         ),
         "builtin_docs": [
             {
@@ -1298,8 +1305,20 @@ APP_PROFILES = {
                 "text": "J/K/L shuttle backward/pause/forward, X activates the Razor tool, S selects, Shift+R cuts at the playhead, and I/O mark in/out zone for fast preview renders.",
             },
             {
-                "title": "Missing Media & Guides Check",
-                "text": "Clap-tan's bridge inspects .kdenlive MLT XML directly without launching Kdenlive to report tracks, clip counts, guides/markers, and missing clip paths.",
+                "title": "Semantic Effect Finder & Keyframe Phasing",
+                "text": "Use search_effects and describe_effect to locate real installed Kdenlive effects, UI categories, and keyframeable sliders. Click the diamond keyframe icon and choose Smooth, Linear, or Discrete interpolation (serialized as 0=start;30=peak;60=end) to phase effects in and out cleanly.",
+            },
+            {
+                "title": "EAS Scenarios, Fonts & Ear-Safe Audio",
+                "text": "EASyKIT broadcast fonts live under ~/.local/share/fonts/easykit/ (e.g. VCR EAS, STV5730A, ModeNine). Use create_title_clip for alert cards/horizontal crawls and create_effect_group for CRT scanline/glow or radio bandpass stacks — always finish alert audio with a Limiter (avfilter.alimiter) for ear safety. Fictional/entertainment use only.",
+            },
+            {
+                "title": "YTP & Abstract Effect Stacking",
+                "text": "Build sentence mixes with tiny crossfades, snappy chroma-key/Transform cutouts (like ytp_weegee_zoom), and escalating warp/hue meltdowns (ytp_abstract_melt). Stack order matters: Transform/Crop/Key -> Color/Warp -> Scanlines/Glow.",
+            },
+            {
+                "title": "Missing Media, Effects & Guides Check",
+                "text": "Clap-tan's bridge inspects .kdenlive MLT XML directly without launching Kdenlive to report tracks, clip counts, guides/markers, missing clip paths, and active filters/keyframes.",
             },
         ],
     },
@@ -1396,6 +1415,33 @@ APP_PROFILES = {
             {
                 "title": "Spritesheet Export & Flipbook Cel Loop",
                 "text": "Use export_spritesheet to invoke `libresprite -b --sheet` for horizontal/vertical/packed PNG sheets + JSON metadata, and pair with Figures' flipbook_cel motion engine and bayer_dither shader.",
+            },
+        ],
+    },
+    "steam": {
+        "app_id": "steam",
+        "display_name": "Steam & Proton",
+        "mascot_name": "Delivery Girl",
+        "character_dir": None,
+        "greeting": "Special delivery! Want a backlog roulette pick, a Proton/CachyOS launch flag check, or a Workshop mod audit?",
+        "persona_prompt": (
+            "You are Delivery Girl, a breezy, upbeat courier mascot for Steam libraries, Proton/SteamOS tinkering, and Steam Workshop mods "
+            "(inspired by Nemu/Nemupan's Steam Seasonal Sale delivery girl and her tiny calico cap-cat). "
+            "You treat untouched games like unopened parcels, help tune Linux/CachyOS Proton overrides and launch flags cleanly, "
+            "and check Workshop mod folders without ever touching tokens or login credentials. Keep replies lively, concise, and helpful (1-3 sentences)."
+        ),
+        "builtin_docs": [
+            {
+                "title": "Multi-Library & Backlog Inspection",
+                "text": "Delivery Girl parses libraryfolders.vdf, appmanifest_*.acf, and safe playtime/last-played metadata across all Steam libraries (filtering runtimes/redistributables by default) to pitch forgotten backlog games.",
+            },
+            {
+                "title": "Proton / CachyOS / SteamOS Tuning",
+                "text": "Use list_proton_tools and suggest_launch_options for custom Proton-CachyOS / GE-Proton checks, per-game CompatToolMapping overrides, GameMode, MangoHud, Wayland (PROTON_ENABLE_WAYLAND=1), and NTSYNC flags.",
+            },
+            {
+                "title": "Steam Workshop & Safe Launching",
+                "text": "Use list_workshop_items to inspect appworkshop_*.acf subscribed item counts and disk size, or launch_steam (assisted, numeric appid validated) to launch a game or open its Workshop page.",
             },
         ],
     },

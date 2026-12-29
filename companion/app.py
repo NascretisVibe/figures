@@ -100,6 +100,7 @@ from .ui import (  # noqa: E402
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_kami_hub_dialog,
+    open_kdenlive_effects_dialog,
     open_peer_hub_dialog,
     open_room_hub_dialog,
 )
@@ -223,6 +224,9 @@ except ImportError:
     DEFAULT_WALLPAPER_MODEL = ""
     generate_theme_set_blueprint = generate_wallpaper_with_nano_banana = None
     materialize_theme_set_in_kameleon = search_store_for_blueprint = None
+from .modes import list_effective_modes, resolve_effective_mode  # noqa: E402
+from .room_life import simulate_offscreen_activity  # noqa: E402
+from .decor import list_custom_furniture  # noqa: E402
 from .profiles import (  # noqa: E402
     APP_PROFILES,
     COMPANION_MODES,
@@ -557,6 +561,8 @@ def run_companion_app(
         "tracker_play_mode": str(initial_decor.get("tracker_play_mode") or "blips"),
         "tracker_channels": str(initial_decor.get("tracker_channels") or "1,2"),
         "mood_voice_map": dict(initial_decor.get("mood_voice_map") or {}),
+        "jukebox_source": str(initial_decor.get("jukebox_source") or "synth"),
+        "jukebox_station": str(initial_decor.get("jukebox_station") or "auto"),
         "sprite_fx": str(initial_decor.get("sprite_fx") or "none"),
         "sprite_fx_speed": float(initial_decor.get("sprite_fx_speed", 1.0) or 1.0),
         "stage_frame": str(initial_decor.get("stage_frame") or "none"),
@@ -919,9 +925,24 @@ def run_companion_app(
     _populate_app_combo(profile["app_id"])
 
     mode_combo = _shrinkable_combo(Gtk.ComboBoxText(), 85)
-    for mid in list_mode_ids():
-        mode_combo.append(mid, COMPANION_MODES[mid]["label"])
-    mode_combo.set_active_id(state["mode_id"])
+
+    def _populate_mode_combo(app_id, preferred_mode=None):
+        eff_modes = list_effective_modes(app_id)
+        valid_ids = {m["mode_id"] for m in eff_modes}
+        want = str(preferred_mode if preferred_mode is not None else state.get("mode_id") or "auto").strip().lower()
+        chosen = want if want in valid_ids else "auto"
+        prev_sync = state.get("syncing_ui", False)
+        state["syncing_ui"] = True
+        try:
+            mode_combo.remove_all()
+            for m in eff_modes:
+                mode_combo.append(m["mode_id"], m["label"])
+            mode_combo.set_active_id(chosen)
+            state["mode_id"] = chosen
+        finally:
+            state["syncing_ui"] = prev_sync
+
+    _populate_mode_combo(profile["app_id"], state["mode_id"])
 
     ipc_lbl = Gtk.Label(xalign=1.0)
     ipc_lbl.set_ellipsize(3)
@@ -2639,15 +2660,88 @@ def run_companion_app(
         status_lbl.set_text(line[:110])
 
     def _on_room_prop_activated(prop_id):
-        if prop_id in ("mini_boombox", "synth_deck"):
+        # 1. Check room custom/delivered furniture for clickable user-bound action first
+        try:
+            custom_hit = next(
+                (c for c in list_custom_furniture(state["app_id"]) if c.get("id") == prop_id and isinstance(c.get("action"), dict)),
+                None,
+            )
+        except Exception:
+            custom_hit = None
+        if custom_hit is not None:
+            act = custom_hit["action"]
+            akind = str(act.get("kind") or "").strip().lower()
+            atarget = str(act.get("target") or "").strip()
+            if akind == "play_audio":
+                _playing, msg = room_jukebox.toggle(
+                    app_id=state["app_id"],
+                    genre=str(state.get("music_genre") or "auto"),
+                    scope_monitor=sound_engine.scope_monitor,
+                    source=str(state.get("jukebox_source") or "synth"),
+                    station=str(state.get("jukebox_station") or "auto"),
+                    config=cfg,
+                )
+                status_lbl.set_text(msg)
+                if mascot_win.get_visible():
+                    _speak_in_bubble(msg, mood="happy" if _playing else "idle")
+                return
+            if akind == "open_url" and atarget.lower().startswith(("http://", "https://")):
+                try:
+                    subprocess.Popen(["xdg-open", atarget], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    status_lbl.set_text(f"Opened {atarget}")
+                except OSError as exc:
+                    status_lbl.set_text(f"Open URL failed: {exc}")
+                return
+            if akind == "open_dialog":
+                dlg_map = {
+                    "decor": _open_decor_dialog,
+                    "practice": _open_practice_dialog,
+                    "room_hub": _open_room_hub_dialog,
+                    "peer_hub": _open_peer_hub_dialog,
+                    "companion_studio": _open_companion_studio_dialog,
+                    "settings": _open_settings_window,
+                    "bridge_setup": lambda: _open_bridge_setup_dialog(state["app_id"]),
+                }
+                fn = dlg_map.get(atarget)
+                if fn is not None:
+                    fn()
+                    return
+            if akind == "prompt" and atarget:
+                if not state.get("busy"):
+                    _run_llm_turn(atarget, escalate=escalate_check.get_active(), use_snapshot=attach_snap_check.get_active())
+                else:
+                    status_lbl.set_text(f"Busy — prop queued note: {atarget[:60]}")
+                return
+            if akind == "bridge_action" and atarget:
+                if not state.get("busy"):
+                    _run_llm_turn(f"Run bridge action '{atarget}' and summarize briefly.", escalate=False, use_snapshot=False)
+                else:
+                    status_lbl.set_text(f"Prop '{custom_hit['label']}' ready for '{atarget}'.")
+                return
+            if akind == "peer_task":
+                _open_peer_hub_dialog()
+                return
+
+        # 2. Built-in functional props
+        if prop_id in ("mini_boombox", "synth_deck", "vinyl_turntable"):
             _playing, msg = room_jukebox.toggle(
                 app_id=state["app_id"],
                 genre=str(state.get("music_genre") or "auto"),
                 scope_monitor=sound_engine.scope_monitor,
+                source=str(state.get("jukebox_source") or "synth"),
+                station=str(state.get("jukebox_station") or "auto"),
+                config=cfg,
             )
             status_lbl.set_text(msg)
             if mascot_win.get_visible():
                 _speak_in_bubble(msg, mood="happy" if _playing else "idle")
+        elif prop_id in ("steam_parcel_box", "backlog_shelf"):
+            if not state.get("busy"):
+                _run_llm_turn("Run backlog_roulette on my Steam library and pitch 2 games to unbox next!", escalate=False, use_snapshot=False)
+            else:
+                status_lbl.set_text("Parcel stack clicked — Delivery Girl will pitch a game once free!")
+        elif prop_id in ("steam_deck_dock", "scooter_helmet_cat"):
+            _open_bridge_setup_dialog("steam")
         elif prop_id == "mini_browser":
             _open_bridge_setup_dialog("firefox")
         elif prop_id == "jd_tray":
@@ -2731,6 +2825,8 @@ def run_companion_app(
         decor["edge_peek_on_hold"] = bool(edge_peek_check.get_active())
         decor["music_genre"] = str(music_genre_combo.get_active_id() or "auto")
         state["music_genre"] = decor["music_genre"]
+        decor["jukebox_source"] = str(state.get("jukebox_source") or "synth")
+        decor["jukebox_station"] = str(state.get("jukebox_station") or "auto")
         decor["voice_params"] = dict(state.get("voice_params") or {})
         decor["fx_params"] = dict(state.get("fx_params") or {})
         decor["motion_params"] = dict(state.get("motion_params") or {})
@@ -2927,6 +3023,8 @@ def run_companion_app(
             edge_peek_check.set_active(bool(decor.get("edge_peek_on_hold", True)))
             mg_val = str(decor.get("music_genre") or "auto")
             state["music_genre"] = mg_val if mg_val in MUSIC_GENRE_LABELS else "auto"
+            state["jukebox_source"] = str(decor.get("jukebox_source") or "synth")
+            state["jukebox_station"] = str(decor.get("jukebox_station") or "auto")
             music_genre_combo.set_active_id(state["music_genre"])
             corridor_combo.remove_all()
             corridor_combo.append("", "Solo")
@@ -3164,6 +3262,8 @@ def run_companion_app(
                 _open_bridge_setup_dialog(state["app_id"])
             elif dlg_name == "fx_motion":
                 _open_fx_motion_opts_dialog()
+            elif dlg_name == "kdenlive_effects":
+                _open_kdenlive_effects_dialog()
 
     def _refresh_mini_app_bar():
         for child in list(mini_app_bar.get_children()):
@@ -3263,6 +3363,7 @@ def run_companion_app(
             "run_compact_chat": _run_compact_chat,
             "load_app_room_memory": _load_app_room_memory,
             "refresh_style_combo": _refresh_style_combo,
+            "refresh_mode_combo": lambda: _populate_mode_combo(state["app_id"], state.get("mode_id")),
             "refresh_mini_app_bar": _refresh_mini_app_bar,
             "sync_voice_ui_from_room": _sync_voice_ui_from_room,
             "refresh_mascot_visibility": _refresh_mascot_visibility,
@@ -3278,6 +3379,11 @@ def run_companion_app(
             "apply_ui_mode": _apply_ui_mode,
             "adjust_mascot_scale": _adjust_mascot_scale,
             "append_chat": _append_chat,
+            "send_prompt": lambda txt: _run_llm_turn(
+                str(txt or "").strip(),
+                escalate=escalate_check.get_active(),
+                use_snapshot=attach_snap_check.get_active(),
+            ),
             "test_voice": lambda: _on_test_voice(None),
             "reload_current_sprites": lambda: (
                 state.__setitem__(
@@ -3295,6 +3401,7 @@ def run_companion_app(
             "open_practice": _open_practice_dialog,
             "open_bridge_setup": _open_bridge_setup_dialog,
             "open_fx_motion_opts": _open_fx_motion_opts_dialog,
+            "open_kdenlive_effects": _open_kdenlive_effects_dialog,
             "open_voice_opts": _open_voice_opts_dialog,
             "open_settings": _open_settings_window,
             "copy_sprites_to_room": _on_copy_sprites_to_room,
@@ -3337,6 +3444,9 @@ def run_companion_app(
 
     def _open_room_hub_dialog():
         open_room_hub_dialog(_make_ui_ctx())
+
+    def _open_kdenlive_effects_dialog():
+        open_kdenlive_effects_dialog(_make_ui_ctx())
 
     def _refresh_app_specific_ui():
         clean_app = state["app_id"]
@@ -3695,6 +3805,8 @@ def run_companion_app(
                     _open_bridge_setup_dialog(state["app_id"])
                 elif dn == "fx_motion":
                     _open_fx_motion_opts_dialog()
+                elif dn == "kdenlive_effects":
+                    _open_kdenlive_effects_dialog()
                 note = f"Opened {dn}"
             elif atype == "submit_request":
                 req = submit_companion_request(
@@ -4748,11 +4860,18 @@ def run_companion_app(
         mascot_win.resize(1, 1)
         _load_app_room_memory(clean_app)
         _load_app_chat_history(clean_app)
+        _populate_mode_combo(clean_app, state.get("mode_id"))
         _sync_voice_ui_from_room(clean_app)
         _sync_room_privacy_ui(clean_app)
         _refresh_app_specific_ui()
         _refresh_mascot_visibility()
         _refresh_snapshot_controls()
+        try:
+            _life_res = simulate_offscreen_activity(clean_app)
+            if _life_res.get("whisper") and mascot_win.get_visible():
+                _speak_in_bubble(_life_res["whisper"], mood="happy")
+        except Exception:
+            pass
         if clean_app == "antigravity_tan" and state.get("agy_plugins") is None:
             _prefetch_agy_plugins_silent()
         if clean_app.startswith("kde_") and state.get("kameleon_profiles") is None:
@@ -5847,9 +5966,12 @@ def run_companion_app(
         status_lbl.set_text("Cleared cached canvas snapshot.")
 
     def _on_mode_changed(_combo):
+        if state.get("syncing_ui"):
+            return
         mid = mode_combo.get_active_id() or "auto"
         state["mode_id"] = mid
-        status_lbl.set_text(f"Switched tone mode to {get_mode(mid)['label']}.")
+        resolved = resolve_effective_mode(state["app_id"], mid)
+        status_lbl.set_text(f"Switched tone mode to {resolved['label']}.")
 
     def _run_local_image_checks(pil_rgb, app_id=None):
         target_app = str(app_id or state["app_id"]).strip().lower()
@@ -9041,7 +9163,7 @@ def run_companion_app(
             avail_ids = list_profile_ids()
             follow_focus = follow_focus_check.get_active()
             autostart_kami = autostart_kami_check.get_active()
-            bg_apps = cfg.get("companion_autolink_background_apps") or ("firefox", "antigravity_tan")
+            bg_apps = cfg.get("companion_autolink_background_apps") or ("firefox", "antigravity_tan", "steam")
             active_app = (
                 detect_active_window_app(available_app_ids=avail_ids, patterns=patterns)
                 if follow_focus

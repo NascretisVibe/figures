@@ -8,6 +8,7 @@ import struct
 import subprocess
 import threading
 import time
+from typing import Dict
 import wave
 
 from .dandy_voice import synthesize_dandy_utterance
@@ -1751,13 +1752,98 @@ class SoundEngine:
         return ok
 
 
+COMPANION_RADIO_STATIONS: Dict[str, Dict[str, str]] = {
+    "groove_salad": {
+        "label": "SomaFM · Groove Salad (Chill Ambient)",
+        "url": "https://ice1.somafm.com/groovesalad-128-mp3",
+    },
+    "defcon": {
+        "label": "SomaFM · DEF CON Radio (Hacker/Synth)",
+        "url": "https://ice1.somafm.com/defcon-128-mp3",
+    },
+    "space_station": {
+        "label": "SomaFM · Space Station Soma (Downtempo)",
+        "url": "https://ice1.somafm.com/spacestation-128-mp3",
+    },
+    "drone_zone": {
+        "label": "SomaFM · Drone Zone (Focus Space)",
+        "url": "https://ice1.somafm.com/dronezone-128-mp3",
+    },
+    "secret_agent": {
+        "label": "SomaFM · Secret Agent (Spy Lounge)",
+        "url": "https://ice1.somafm.com/secretagent-128-mp3",
+    },
+    "fluid": {
+        "label": "SomaFM · Fluid (Instrumental Beats)",
+        "url": "https://ice1.somafm.com/fluid-128-mp3",
+    },
+}
+
+_LOCAL_MUSIC_EXTS = frozenset({".mp3", ".ogg", ".oga", ".flac", ".wav", ".opus", ".m4a"})
+
+
+def default_radio_for_app(app_id: str) -> str:
+    """Pick a fitting curated SomaFM station ID for each companion."""
+    key = str(app_id or "gimp").strip().lower()
+    if key in ("cachyos", "github_copilot", "libtas", "blender"):
+        return "defcon"
+    if key in ("obsidian", "kde_kori", "kde_konqi", "kde_katie"):
+        return "drone_zone"
+    if key in ("steam", "godot", "scratch", "snap", "turbowarp", "libresprite"):
+        return "fluid"
+    if key in ("kdenlive", "video_player"):
+        return "secret_agent"
+    if key in ("inkscape", "antigravity_tan") or key.startswith("antigravity_"):
+        return "space_station"
+    return "groove_salad"
+
+
+def discover_local_music_files(
+    app_id: str,
+    rooms_dir=None,
+    config=None,
+) -> list:
+    """Discover offline music tracks in ``rooms/<app_id>/music/`` and shared Storage Room ``music/``."""
+    from .rooms import DEFAULT_ROOMS_DIR, sanitize_room_id
+
+    roots = []
+    r_base = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    roots.append(r_base / sanitize_room_id(app_id) / "music")
+    try:
+        from .storage_room import list_all_storage_dirs
+
+        for sdir in list_all_storage_dirs(config=config):
+            roots.append(Path(sdir) / "music")
+    except Exception:
+        pass
+    found = []
+    seen = set()
+    for folder in roots:
+        if not folder.is_dir():
+            continue
+        try:
+            for item in sorted(folder.iterdir()):
+                if item.is_file() and item.suffix.lower() in _LOCAL_MUSIC_EXTS:
+                    rp = str(item.resolve())
+                    if rp not in seen:
+                        seen.add(rp)
+                        found.append(item)
+        except OSError:
+            continue
+    return found
+
+
 class RoomJukebox:
-    """Lightweight on-demand room boombox player backed by companion/music_snippets.py."""
+    """Room boombox player supporting procedural synth snippets, offline music folders & HTTPS radio."""
 
     def __init__(self, cache_dir=None):
         self.cache_dir = Path(cache_dir) if cache_dir else (Path.home() / ".config" / "ai_gimp_addons" / "cache" / "jukebox")
         self._proc = None
         self._player = shutil.which("pw-play") or shutil.which("paplay") or shutil.which("aplay")
+        self._mpv = shutil.which("mpv")
+        self._track_idx = 0
+        self.current_label = ""
+        self.current_source = "synth"
 
     @property
     def is_playing(self) -> bool:
@@ -1766,6 +1852,7 @@ class RoomJukebox:
     def stop(self):
         proc = self._proc
         self._proc = None
+        self.current_label = ""
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -1773,11 +1860,116 @@ class RoomJukebox:
             except OSError:
                 pass
 
-    def toggle(self, app_id="gimp", genre="auto", scope_monitor=None):
-        """Toggle a cheerful synthesized room snippet; returns (playing_bool, message)."""
+    def _resolve_station(self, app_id: str, station: str) -> tuple:
+        key = str(station or "auto").strip().lower()
+        if key == "auto" or key not in COMPANION_RADIO_STATIONS:
+            key = default_radio_for_app(app_id)
+        info = COMPANION_RADIO_STATIONS[key]
+        return key, info["label"], info["url"]
+
+    def _play_local_file(self, track: Path, scope_monitor=None):
+        if scope_monitor is not None and track.suffix.lower() == ".wav":
+            try:
+                scope_monitor.load_wav_playback(track)
+            except Exception:
+                pass
+        if self._mpv:
+            self._proc = subprocess.Popen(
+                [self._mpv, "--no-video", "--really-quiet", str(track)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        if track.suffix.lower() == ".wav" and self._player:
+            self._proc = subprocess.Popen(
+                [self._player, str(track)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        return False
+
+    def next_track(
+        self,
+        app_id="gimp",
+        genre="auto",
+        scope_monitor=None,
+        source="synth",
+        station="auto",
+        rooms_dir=None,
+        config=None,
+    ):
+        """Advance to the next local track or radio station and start playing."""
+        self.stop()
+        src = str(source or "synth").strip().lower()
+        if src == "local":
+            self._track_idx += 1
+        elif src == "radio":
+            keys = list(COMPANION_RADIO_STATIONS.keys())
+            cur_k, _lbl, _url = self._resolve_station(app_id, station)
+            nxt = keys[(keys.index(cur_k) + 1) % len(keys)] if cur_k in keys else keys[0]
+            station = nxt
+        return self.toggle(
+            app_id=app_id,
+            genre=genre,
+            scope_monitor=scope_monitor,
+            source=src,
+            station=station,
+            rooms_dir=rooms_dir,
+            config=config,
+        )
+
+    def toggle(
+        self,
+        app_id="gimp",
+        genre="auto",
+        scope_monitor=None,
+        source="synth",
+        station="auto",
+        rooms_dir=None,
+        config=None,
+    ):
+        """Toggle boombox playback across 'synth', 'local', or 'radio'; returns (playing_bool, message)."""
         if self.is_playing:
             self.stop()
             return False, "Boombox paused."
+
+        src = str(source or "synth").strip().lower()
+        self.current_source = src if src in ("synth", "local", "radio") else "synth"
+
+        if self.current_source == "radio":
+            if not self._mpv:
+                return False, "Companion Radio needs 'mpv' on PATH (try Synth Snippets or Offline Music Folder)."
+            _sk, label, url = self._resolve_station(app_id, station)
+            if not str(url).lower().startswith("https://"):
+                return False, "Refusing non-HTTPS radio stream URL."
+            try:
+                self._proc = subprocess.Popen(
+                    [self._mpv, "--no-video", "--really-quiet", url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.current_label = label
+                return True, f"Streaming {label}."
+            except OSError as exc:
+                return False, f"Radio stream failed: {exc}"
+
+        if self.current_source == "local":
+            tracks = discover_local_music_files(app_id, rooms_dir=rooms_dir, config=config)
+            if tracks:
+                chosen = tracks[self._track_idx % len(tracks)]
+                if self._play_local_file(chosen, scope_monitor=scope_monitor):
+                    self.current_label = chosen.name
+                    return True, f"Playing local track: {chosen.name} ({len(tracks)} found)."
+                return False, f"Install 'mpv' to play {chosen.suffix} files from your music folder."
+            # Graceful fallback to synth snippet with clear folder hint
+            hint_dir = Path(rooms_dir) / str(app_id) / "music" if rooms_dir else Path.home() / ".config" / "ai_gimp_addons" / "rooms" / str(app_id) / "music"
+            ok, msg = self._play_synth(app_id, genre=genre, scope_monitor=scope_monitor)
+            return ok, f"No files in {hint_dir} yet — {msg}"
+
+        return self._play_synth(app_id, genre=genre, scope_monitor=scope_monitor)
+
+    def _play_synth(self, app_id="gimp", genre="auto", scope_monitor=None):
         try:
             from .music_snippets import resolve_music_genre, synthesize_genre_snippet_wav
 
@@ -1795,6 +1987,7 @@ class RoomJukebox:
                 scope_monitor.load_wav_playback(wav_path)
             if self._player:
                 self._proc = subprocess.Popen([self._player, str(wav_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.current_label = f"{chosen_genre} synth"
                 return True, f"Playing {chosen_genre} snippet on the Boombox."
             return False, f"Rendered {chosen_genre} snippet (no audio player on PATH)."
         except Exception as exc:

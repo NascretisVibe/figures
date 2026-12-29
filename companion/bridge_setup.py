@@ -376,10 +376,11 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manifest_rel": "figures_kdenlive_bridge.py",
         "helper_url": "",
         "auto_installable": True,
-        "summary": "Installs ~/.local/bin/figures-kdenlive-bridge to inspect .kdenlive timelines, tracks, missing media, and guides without launching Kdenlive.",
+        "summary": "Installs ~/.local/bin/figures-kdenlive-bridge for .kdenlive MLT XML inspection (tracks, missing media, guides, active filters), offline Semantic Effect Finder, <effectgroup> preset builder, and .kdenlivetitle crawl generator (plus EAS/YTP Practice tracks).",
         "manual_steps": [
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install kdenlive).",
-            "Ask Clap-tan to inspect your newest .kdenlive project before exporting.",
+            "Open Clap-tan's Effect Finder to search all installed effects or install EAS CRT / Radio / YTP starter presets.",
+            "Try the Kdenlive EAS Scenarios and YTP & Experimental Chaos tracks inside Practice!",
         ],
     },
     "ide_git": {
@@ -436,6 +437,20 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manual_steps": [
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install libresprite).",
             "Open a sprite in LibreSprite/Aseprite and ask Pixie to inspect layers, tags, or export a packed sheet.",
+        ],
+    },
+    "steam": {
+        "target": "steam",
+        "title": "Steam Library, Proton & Workshop Bridge (Delivery Girl)",
+        "kind": "auto_install",
+        "bridge_subdir": "steam",
+        "manifest_rel": "figures_steam_bridge.py",
+        "helper_url": "",
+        "auto_installable": True,
+        "summary": "Installs ~/.local/bin/figures-steam-bridge for multi-library VDF/ACF inspection, Proton-CachyOS/GE mapping, Workshop mod tracking, backlog roulette, and safe appid launch helpers (zero token reads).",
+        "manual_steps": [
+            "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install steam).",
+            "Ask Delivery Girl for a backlog roulette pick, Proton launch flags, or a Workshop check.",
         ],
     },
     "antigravity": {
@@ -606,6 +621,9 @@ def _bridge_diagnostic(gkey: str, home: Path) -> str:
     if gkey == "libresprite":
         found = [p for p in ("libresprite", "aseprite") if shutil.which(p)]
         return f"Pixel editor ready ({', '.join(found)}) + native .ase parser" if found else "No libresprite/aseprite on PATH (.ase/.png inspection still works)"
+    if gkey == "steam":
+        sb = shutil.which("steam")
+        return f"Steam ready ({sb}) + VDF/Proton/Workshop bridge" if sb else "steam binary not on PATH (local VDF manifest inspection still works)"
     return ""
 
 
@@ -618,7 +636,7 @@ def _is_installed_on_system(gkey: str, home: Path) -> bool:
     if gkey == "inkscape":
         p = home / ".config" / "inkscape" / "extensions"
         return (p / "figures_inkscape_sync.inx").exists() and (p / "figures_inkscape_sync.py").exists()
-    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
+    if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite", "steam"):
         return (home / ".local" / "bin" / f"figures-{gkey}-bridge").exists()
     if gkey == "antigravity":
         return (home / ".gemini" / "config" / "plugins" / "antigravity-companion-bridge").exists()
@@ -855,7 +873,7 @@ def run_auto_bridge_install(
             shutil.copy2(src / "figures_inkscape_sync.py", py_dst)
             py_dst.chmod(py_dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             return True, f"Installed Inkscape bridge to {dst}."
-        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
+        if gkey in ("audacity", "kde", "cachyos", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite", "steam"):
             script_name = "figures_video_bridge.py" if gkey == "video_player" else f"figures_{gkey}_bridge.py"
             bin_path = base_home / ".local" / "bin" / f"figures-{gkey}-bridge"
             script_src = src / script_name
@@ -900,7 +918,7 @@ def resolve_bridge_script_cmd(
 ) -> Optional[List[str]]:
     """Build a safe CLI command for scriptable/watcher bridges across all current companions."""
     gkey = _guide_key(app_id)
-    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite"):
+    if gkey not in ("kde", "audacity", "cachyos", "krita", "inkscape", "firefox", "lmms", "godot", "snap", "scratch", "libtas", "blender", "kdenlive", "ide_git", "obsidian", "video_player", "libresprite", "steam"):
         return None
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     p_dir = Path(packs_dir) if packs_dir is not None else DEFAULT_PACKS_DIR
@@ -1061,6 +1079,60 @@ def _find_local_lmms_appimage(config: Optional[Dict[str, Any]] = None) -> Option
     return None
 
 
+def _find_copilot_appimage(
+    config: Optional[Dict[str, Any]] = None,
+    home: Optional[Path | str] = None,
+) -> List[Path]:
+    """Locate the GitHub Copilot desktop AppImage across storage room, ~/Applications and .desktop entries."""
+    base_home = Path(home).expanduser() if home is not None else Path.home()
+    dirs: List[Path] = []
+    sdir = str((config or {}).get("companion_storage_room_dir") or "").strip()
+    if sdir:
+        dirs.append(Path(sdir))
+    dirs.extend(
+        [
+            base_home / "Applications",
+            base_home / ".local" / "bin",
+            base_home / "Downloads",
+            base_home / "Desktop",
+        ]
+    )
+    found: List[Path] = []
+    seen = set()
+    for d in dirs:
+        try:
+            if not d.is_dir():
+                continue
+            for item in sorted(d.glob("*Copilot*.AppImage")):
+                key = str(item)
+                if item.is_file() and key not in seen:
+                    seen.add(key)
+                    found.append(item)
+        except OSError:
+            continue
+    if found:
+        return found
+    for desk in (
+        base_home / ".local" / "share" / "applications" / "GitHub_Copilot.desktop",
+        base_home / ".local" / "share" / "applications" / "github-copilot.desktop",
+    ):
+        try:
+            if not desk.is_file():
+                continue
+            text = desk.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            key, _, val = line.partition("=")
+            if key.strip() in ("X-CachyOS-PI-AppImage", "Exec"):
+                cand = val.strip().split()[0].strip('"') if val.strip() else ""
+                p = Path(cand)
+                if cand and p.is_file() and p.suffix.lower() == ".appimage" and str(p) not in seen:
+                    seen.add(str(p))
+                    found.append(p)
+    return found
+
+
 def resolve_app_launch_spec(
     app_id: str,
     config: Optional[Dict[str, Any]] = None,
@@ -1136,6 +1208,7 @@ def resolve_app_launch_spec(
         "kdenlive": ("kdenlive", "org.kde.kdenlive"),
         "obsidian": ("obsidian", "md.obsidian.Obsidian"),
         "libresprite": ("libresprite", "com.github.libresprite.LibreSprite"),
+        "steam": ("steam", "com.valvesoftware.Steam"),
     }
     if clean == "video_player":
         mpv_bin = shutil.which("mpv")
@@ -1151,11 +1224,9 @@ def resolve_app_launch_spec(
                 return {"kind": "cmd", "label": alt.title(), "cmd": [exe]}
         return None
     if clean == "github_copilot":
-        sdir = str((config or {}).get("companion_storage_room_dir") or "").strip()
-        if sdir and Path(sdir).is_dir():
-            for item in sorted(Path(sdir).glob("*Copilot*.AppImage")):
-                if item.is_file():
-                    return {"kind": "cmd", "label": item.name, "cmd": [str(item)]}
+        appimages = _find_copilot_appimage(config=config, home=base_home)
+        if appimages:
+            return {"kind": "cmd", "label": appimages[0].name, "cmd": [str(appimages[0])]}
         for alt in ("github-copilot", "code", "codium"):
             exe = shutil.which(alt)
             if exe:
