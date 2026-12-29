@@ -7,6 +7,12 @@ import threading
 
 from ai_lab.pngtuber import MOTION_STYLES, SPRITE_FX_CATALOG, STAGE_FRAMES
 from companion.audio import COMPANION_RADIO_STATIONS
+from companion.cc0_credits import (
+    DEFAULT_ASSETS_DIR as _CC0_ASSETS_DIR,
+    format_cc0_credits_text,
+    import_cc0_image_to_room,
+    load_cc0_sources,
+)
 from companion.decor import (
     CHARM_CATALOG,
     FURNITURE_CATALOG,
@@ -527,6 +533,7 @@ def open_decor_dialog(ctx: dict) -> None:
         modal=False,
     )
     dlg.set_default_size(700, 560)
+    dlg.add_button("CC0 Credits", 3)
     dlg.add_button("Invite Friend", 2)
     dlg.add_button("Test Hop / Orbit", 1)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -896,8 +903,94 @@ def open_decor_dialog(ctx: dict) -> None:
     stage_combo.connect("changed", lambda _c: ctx["set_stage_frame"](stage_combo.get_active_id() or "none"))
     motion_combo.connect("changed", lambda _c: ctx["set_motion_style"](motion_combo.get_active_id() or "smooth"))
 
+    def _open_cc0_credits_dialog():
+        cdlg = Gtk.Dialog(
+            title="CC0 Asset Credits & Room Prop Importer",
+            transient_for=dlg,
+            modal=False,
+        )
+        cdlg.set_default_size(640, 440)
+        cdlg.add_button("Import CC0 Image to Room...", 10)
+        cdlg.add_button("Close", Gtk.ResponseType.CLOSE)
+        carea = cdlg.get_content_area()
+        carea.set_border_width(10)
+        carea.set_spacing(8)
+
+        entries_box = Gtk.TextView()
+        entries_box.set_editable(False)
+        entries_box.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        cscroll = Gtk.ScrolledWindow()
+        cscroll.add(entries_box)
+        carea.pack_start(cscroll, True, True, 0)
+
+        def _refresh_credits():
+            srcs = load_cc0_sources()
+            entries_box.get_buffer().set_text(format_cc0_credits_text(srcs))
+
+        def _do_import():
+            fc = Gtk.FileChooserDialog(
+                title="Select CC0 Image or SVG to Import into Room",
+                parent=cdlg,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            fc.add_buttons(
+                Gtk.STOCK_CANCEL,
+                Gtk.ResponseType.CANCEL,
+                Gtk.STOCK_OPEN,
+                Gtk.ResponseType.OK,
+            )
+            flt = Gtk.FileFilter()
+            flt.set_name("Images & SVG (*.png, *.svg, *.webp, *.jpg)")
+            for pat in ("*.png", "*.svg", "*.webp", "*.jpg", "*.jpeg"):
+                flt.add_pattern(pat)
+            fc.add_filter(flt)
+            cc0_furn_dir = _CC0_ASSETS_DIR / "decor" / "cc0" / "furniture"
+            if cc0_furn_dir.is_dir():
+                fc.set_current_folder(str(cc0_furn_dir))
+            resp = fc.run()
+            chosen = fc.get_filename()
+            fc.destroy()
+            if resp != Gtk.ResponseType.OK or not chosen:
+                return
+            matched_credit = None
+            for rec in load_cc0_sources():
+                if rec.get("local_path") == chosen:
+                    matched_credit = rec
+                    break
+            res = import_cc0_image_to_room(
+                chosen,
+                state["app_id"],
+                layer="back",
+                slot="right",
+                credit=matched_credit,
+            )
+            if res.get("ok"):
+                new_id = res["item"]["id"]
+                if new_id not in room_stage.back_decor_ids:
+                    room_stage.back_decor_ids.append(new_id)
+                ctx["save_voice_decor"]()
+                if hasattr(canvas, "clear_furniture_style_cache"):
+                    canvas.clear_furniture_style_cache()
+                canvas.queue_draw()
+                status_lbl.set_text(f"Imported CC0 prop '{res['item']['label']}' into {state['app_id']}'s room!")
+                _refresh_credits()
+            else:
+                status_lbl.set_text(f"CC0 import failed: {res.get('error')}")
+
+        def _on_cresp(_cd, rid):
+            if rid == 10:
+                _do_import()
+            else:
+                cdlg.destroy()
+
+        _refresh_credits()
+        cdlg.connect("response", _on_cresp)
+        cdlg.show_all()
+
     def _on_resp(_d, resp_id):
-        if resp_id == 1:
+        if resp_id == 3:
+            _open_cc0_credits_dialog()
+        elif resp_id == 1:
             decor_stage.trigger_demo_hop()
             if canvas.refresh_canvas_size():
                 state["last_mascot_h"] = None

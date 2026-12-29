@@ -739,7 +739,16 @@ class CorridorPokerGame:
 
     def legal_actions(self, seat: int) -> Dict[str, Any]:
         if self.stage in ("showdown", "idle") or seat != self.current_seat or self.folded[seat]:
-            return {"can_fold": False, "can_check": False, "call_amount": 0, "can_raise": False, "min_raise_by": 0, "max_raise_by": 0}
+            return {
+                "can_fold": False,
+                "can_check": False,
+                "call_amount": 0,
+                "can_raise": False,
+                "min_raise_by": 0,
+                "max_raise_by": 0,
+                "can_all_in": False,
+                "all_in_amount": 0,
+            }
         chips = self.seats[seat]["chips"]
         to_call = max(0, self.current_bet - self.bets_round[seat])
         call_amt = min(to_call, chips)
@@ -751,6 +760,8 @@ class CorridorPokerGame:
             "can_raise": remaining_after_call >= self.big_blind,
             "min_raise_by": self.big_blind if remaining_after_call >= self.big_blind else 0,
             "max_raise_by": remaining_after_call,
+            "can_all_in": bool(chips > 0),
+            "all_in_amount": chips,
         }
 
     def _round_settled(self) -> bool:
@@ -881,6 +892,17 @@ class CorridorPokerGame:
             msg = f"{info['name']} raised by {r_amt} (to {self.current_bet})!"
             event_kind = "poker_raise"
             dramatic = True
+        elif act_name == "all_in":
+            if not legal["can_all_in"]:
+                return {"ok": False, "error": "No chips left to go all-in."}
+            paid = self._post_chips(seat, info["chips"])
+            if self.bets_round[seat] > self.current_bet:
+                self.current_bet = self.bets_round[seat]
+                self.acted_round = [False for _ in self.seats]
+            self.acted_round[seat] = True
+            msg = f"{info['name']} went ALL-IN ({paid} chips)!"
+            event_kind = "poker_raise"
+            dramatic = True
         else:
             return {"ok": False, "error": f"Unknown poker action: {act_name!r}"}
 
@@ -957,7 +979,7 @@ class CorridorPokerGame:
         for s in self.seats:
             idx = s["seat"]
             reveal = s["is_human"] or (show_all and not self.folded[idx])
-            hole_disp = [format_card(c) for c in self.hole_cards[idx]] if reveal else (["🂠", "🂠"] if not self.folded[idx] else [])
+            hole_disp = [format_card(c) for c in self.hole_cards[idx]] if reveal else (["??", "??"] if not self.folded[idx] else [])
             hand_lbl = ""
             if reveal and self.hole_cards[idx]:
                 _sc, hand_lbl = evaluate_poker_hand(self.hole_cards[idx] + self.community)

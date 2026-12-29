@@ -66,6 +66,14 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "steam_deck_dock", "label": "Docked Handheld PC", "slot": "right", "layer": "fore", "category": "bridge", "unlock_xp": 0, "tool_bindings": ("proton", "deck", "workshop")},
     {"id": "scooter_helmet_cat", "label": "Scooter Helmet & Calico Cat", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
     {"id": "backlog_shelf", "label": "Game Backlog Shelf", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ("backlog", "library")},
+    # Curated CC0 Furniture Props (see assets/decor/cc0/SOURCES.md)
+    {"id": "cc0_cabin_lamp", "label": "CC0 Cabin Lamp", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_cabin_shelf", "label": "CC0 Cabin Shelf", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_cabin_table", "label": "CC0 Cabin Table", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_scifi_chair", "label": "CC0 Sci-Fi Chair", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_scifi_screen", "label": "CC0 Sci-Fi Monitor", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_pixel_nightstand", "label": "CC0 Pixel Nightstand", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
+    {"id": "cc0_pixel_table", "label": "CC0 Pixel Table", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": (), "cc0": True},
 ]
 
 WALLPAPER_CATALOG: List[Dict[str, Any]] = [

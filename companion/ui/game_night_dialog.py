@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import subprocess
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from companion.game_night import (
@@ -24,14 +27,18 @@ _TABLE_CSS = b"""
     padding: 12px;
 }
 .gn-seat {
-    background-color: rgba(20, 28, 24, 0.72);
+    background-color: rgba(18, 26, 22, 0.88);
+    color: #f4f7f5;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     padding: 8px;
+}
+.gn-seat label {
+    color: #f4f7f5;
 }
 .gn-active-seat {
     border: 2px solid #ffd166;
-    background-color: rgba(42, 62, 48, 0.90);
+    background-color: rgba(34, 58, 44, 0.94);
 }
 .gn-card-red {
     background-color: #fffaf5;
@@ -48,6 +55,22 @@ _TABLE_CSS = b"""
     border: 1px solid #5a6370;
     border-radius: 6px;
     padding: 6px 10px;
+}
+.gn-card-back {
+    background-color: #2b3a67;
+    color: #e8edf8;
+    font-weight: bold;
+    border: 1px solid #9db4e0;
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+.gn-card-back-sm {
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+.gn-card-sm {
+    padding: 1px 6px;
+    border-radius: 4px;
 }
 .gn-uno-red { background-color: #d94848; color: #ffffff; font-weight: bold; border-radius: 6px; }
 .gn-uno-yellow { background-color: #e6b800; color: #1b1d24; font-weight: bold; border-radius: 6px; }
@@ -70,8 +93,48 @@ def _default_opponents(active_app: str, avail: List[str]) -> List[str]:
     return out[:3]
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_CC0_AUDIO_DIR = _REPO_ROOT / "assets" / "decor" / "cc0" / "audio"
+_LAST_SFX_TS = 0.0
+
+
 def _card_css_class(card_txt: str) -> str:
+    if card_txt in ("??", "🂠", "?"):
+        return "gn-card-back"
     return "gn-card-red" if ("♥" in card_txt or "♦" in card_txt) else "gn-card-black"
+
+
+def _play_table_sfx(kind: str, state: dict) -> None:
+    """Non-blocking, debounced CC0 card SFX playback via mpv (silent no-op if absent)."""
+    global _LAST_SFX_TS
+    if not state.get("sound_enabled", True):
+        return
+    now = time.monotonic()
+    if now - _LAST_SFX_TS < 0.18:
+        return
+    mpv_bin = shutil.which("mpv")
+    if not mpv_bin or not _CC0_AUDIO_DIR.is_dir():
+        return
+    files = sorted(p for p in _CC0_AUDIO_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg", ".flac"))
+    if not files:
+        return
+    target = None
+    if kind == "shuffle":
+        target = next((p for p in files if "shuff" in p.name.lower() or "256508" in p.name), files[0])
+    else:
+        target = next((p for p in files if "card" in p.name.lower() or "place" in p.name.lower() or "108395" in p.name), files[0])
+    if target is None:
+        return
+    _LAST_SFX_TS = now
+    try:
+        subprocess.Popen(
+            [mpv_bin, "--no-video", "--really-quiet", "--volume=45", "--end=1.1", str(target)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
 
 
 def open_game_night_dialog(ctx: dict) -> None:
@@ -106,7 +169,7 @@ def open_game_night_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
-    dlg.set_default_size(840, 620)
+    dlg.set_default_size(940, 640)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
     area = dlg.get_content_area()
@@ -119,12 +182,14 @@ def open_game_night_dialog(ctx: dict) -> None:
     game_combo.append("uno", "Corridor UNO")
     game_combo.append("poker", "Poker Night (Hold'em)")
     game_combo.set_active_id("uno")
+    game_combo.set_size_request(155, -1)
     top_row.pack_start(Gtk.Label(label="Game:"), False, False, 0)
     top_row.pack_start(game_combo, False, False, 0)
 
     seat_combos: List[Any] = []
     for s_idx in range(3):
         cb = Gtk.ComboBoxText()
+        cb.set_size_request(115, -1)
         for pid in avail_ids:
             cb.append(pid, get_profile(pid)["mascot_name"])
         if s_idx < len(defaults):
@@ -134,7 +199,7 @@ def open_game_night_dialog(ctx: dict) -> None:
 
     deal_btn = Gtk.Button(label="New Game / Deal")
     deal_btn.get_style_context().add_class("suggested-action")
-    llm_banter_cb = Gtk.CheckButton(label="Live LLM Banter")
+    llm_banter_cb = Gtk.CheckButton(label="LLM Banter")
     llm_banter_cb.set_tooltip_text("Off by default (0 API tokens). When on, calls your general model for occasional dramatic quips.")
     top_row.pack_start(deal_btn, False, False, 0)
     top_row.pack_start(llm_banter_cb, False, False, 0)
@@ -270,30 +335,45 @@ def open_game_night_dialog(ctx: dict) -> None:
                 hdr.pack_start(av, False, False, 0)
             name_txt = f"<b>{GLib.markup_escape_text(s['name'])}</b>"
             if s.get("is_dealer"):
-                name_txt += " [D]"
+                name_txt += " <span color='#ffd166'>[D]</span>"
             nlbl = Gtk.Label(xalign=0.0)
-            nlbl.set_markup(f"{name_txt}\n<small>{GLib.markup_escape_text(s.get('style_label', ''))}</small>")
+            nlbl.set_markup(
+                f"{name_txt}\n<span color='#b8cfc2'><small>{GLib.markup_escape_text(s.get('style_label', ''))}</small></span>"
+            )
             hdr.pack_start(nlbl, True, True, 0)
             card.pack_start(hdr, False, False, 0)
 
             if snap["game"] == "uno":
-                stat = f"{s['card_count']} card(s)"
+                stat_lbl = Gtk.Label(label=f"{s['card_count']} card(s)", xalign=0.0)
+                card.pack_start(stat_lbl, False, False, 0)
             else:
-                st_cards = " ".join(s.get("hole_cards") or [])
+                stat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                chip_txt = f"{s['chips']} chips"
+                if s.get("bet_round", 0) > 0:
+                    chip_txt += f" · <span color='#ffd166'>Bet {int(s['bet_round'])}</span>"
                 if s.get("folded"):
-                    stat = f"{s['chips']} chips · FOLDED"
-                else:
-                    stat = f"{s['chips']} chips · {st_cards}"
+                    chip_txt += " · <span color='#f59f9f'>FOLDED</span>"
+                cl_info = Gtk.Label(xalign=0.0)
+                cl_info.set_markup(chip_txt)
+                stat_row.pack_start(cl_info, False, False, 0)
+                if not s.get("folded"):
+                    for sc_txt in s.get("hole_cards") or []:
+                        is_hidden = sc_txt in ("??", "🂠", "?")
+                        bdg = Gtk.Label(label="?" if is_hidden else sc_txt)
+                        bdg.get_style_context().add_class(_card_css_class(sc_txt))
+                        bdg.get_style_context().add_class("gn-card-back-sm" if is_hidden else "gn-card-sm")
+                        stat_row.pack_start(bdg, False, False, 0)
+                card.pack_start(stat_row, False, False, 0)
                 if s.get("hand_label"):
-                    stat += f"\n{s['hand_label']}"
-            slbl = Gtk.Label(label=stat, xalign=0.0)
-            slbl.set_line_wrap(True)
-            card.pack_start(slbl, False, False, 0)
+                    hlbl = Gtk.Label(xalign=0.0)
+                    hlbl.set_markup(f"<span color='#ffe066'><small>{GLib.markup_escape_text(s['hand_label'])}</small></span>")
+                    hlbl.set_line_wrap(True)
+                    card.pack_start(hlbl, False, False, 0)
 
             quip = rt["banter_overrides"].get(s["seat"]) or s.get("banter") or ""
             if quip:
                 qlbl = Gtk.Label(xalign=0.0)
-                qlbl.set_markup(f"<small><i>“{GLib.markup_escape_text(quip[:90])}”</i></small>")
+                qlbl.set_markup(f"<span color='#d8e6de'><small><i>“{GLib.markup_escape_text(quip[:90])}”</i></small></span>")
                 qlbl.set_line_wrap(True)
                 card.pack_start(qlbl, False, False, 0)
             seats_box.pack_start(card, True, True, 0)
@@ -341,6 +421,7 @@ def open_game_night_dialog(ctx: dict) -> None:
                     rt["pending_wild_idx"] = None
                     res = game.play_card(0, cidx)
                     if res.get("ok"):
+                        _play_table_sfx("deal", state)
                         _render()
                         _schedule_ai()
 
@@ -378,8 +459,9 @@ def open_game_night_dialog(ctx: dict) -> None:
             center_box.pack_start(pot_lbl, False, False, 0)
             comm_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             comm_row.set_halign(Gtk.Align.CENTER)
-            for c_txt in snap["community"] or ["🂠", "🂠", "🂠"]:
-                cl = Gtk.Label(label=f" {c_txt} ")
+            for c_txt in snap["community"] or ["??", "??", "??"]:
+                is_hidden = c_txt in ("??", "🂠", "?")
+                cl = Gtk.Label(label=" ? " if is_hidden else f" {c_txt} ")
                 cl.get_style_context().add_class(_card_css_class(c_txt))
                 comm_row.pack_start(cl, False, False, 0)
             center_box.pack_start(comm_row, False, False, 0)
@@ -411,6 +493,7 @@ def open_game_night_dialog(ctx: dict) -> None:
                 def _do_act(act_name: str, r_by: int = 20):
                     res = game.act(0, act_name, raise_by=r_by)
                     if res.get("ok"):
+                        _play_table_sfx("deal", state)
                         _render()
                         _schedule_ai()
 
@@ -427,7 +510,11 @@ def open_game_night_dialog(ctx: dict) -> None:
                 b_r50 = Gtk.Button(label="Raise +50")
                 b_r50.set_sensitive(bool(leg["can_raise"] and leg["max_raise_by"] >= 50))
                 b_r50.connect("clicked", lambda _b: _do_act("raise", 50))
-                for ab in (b_fold, b_call, b_r20, b_r50):
+                all_in_amt = int(leg.get("all_in_amount") or 0)
+                b_allin = Gtk.Button(label=f"All-In ({all_in_amt})" if leg.get("can_all_in") else "All-In")
+                b_allin.set_sensitive(bool(leg.get("can_all_in")))
+                b_allin.connect("clicked", lambda _b: _do_act("all_in"))
+                for ab in (b_fold, b_call, b_r20, b_r50, b_allin):
                     action_row.pack_start(ab, False, False, 0)
 
         log_view.get_buffer().set_text("\n".join(snap.get("log") or []))
@@ -450,6 +537,7 @@ def open_game_night_dialog(ctx: dict) -> None:
                 return False
             res = rt["game"].step_companion_turn()
             if res.get("ok"):
+                _play_table_sfx("deal", state)
                 if res.get("dramatic"):
                     cur_snap = rt["game"].snapshot()
                     s_idx = int(res.get("seat", 1) if "seat" in res else 1)
@@ -477,6 +565,7 @@ def open_game_night_dialog(ctx: dict) -> None:
             rt["game"] = CorridorPokerGame(opps, human_name="You")
         else:
             rt["game"] = CorridorUnoGame(opps, human_name="You")
+        _play_table_sfx("shuffle", state)
         _render()
         _schedule_ai()
 
@@ -486,6 +575,7 @@ def open_game_night_dialog(ctx: dict) -> None:
         rt["banter_overrides"] = {}
         if isinstance(rt["game"], CorridorPokerGame):
             rt["game"].start_hand()
+            _play_table_sfx("shuffle", state)
             _render()
             _schedule_ai()
 

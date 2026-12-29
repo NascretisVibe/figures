@@ -439,6 +439,8 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "peggle_aim": "assisted",
         "peggle_fire": "assisted",
         "peggle_flippers": "assisted",
+        "peggle_play_turn": "assisted",
+        "peggle_auto_coop": "assisted",
     },
 }
 
@@ -469,7 +471,9 @@ def _build_app_bridge_tool_declaration(clean_app: str) -> Optional[Dict[str, Any
     if clean_app == "steam":
         desc_parts.append(
             "Stay focused on the user's active mode (Steam/Can-It-Run vs PortProton/TAS-chan handoff vs Decky/ES-DE Desktop Mode vs PegglePort Co-Op). "
-            "In PegglePort Co-Op, always call peggle_observe first, fire only when armed=true & available=true & phase='aim', and NEVER auto-retry peggle_fire after a timeout."
+            "Because PegglePort's C++ engine pauses whenever unfocused, prefer peggle_play_turn (wait_for_focus_s=12) so the user can click back onto PegglePort, "
+            "or peggle_auto_coop (bounded 5-10 shots while PegglePort stays focused, stopping instantly on F8 disarm). "
+            "NEVER auto-retry peggle_fire after a timeout."
         )
     return {
         "name": "app_bridge_action",

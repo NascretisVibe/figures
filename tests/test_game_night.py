@@ -152,6 +152,30 @@ class TestCorridorPokerAndBanter(unittest.TestCase):
         self.assertEqual(g.seats[0]["chips"], 200)
         self.assertEqual(g.seats[1]["chips"], 200)
 
+    def test_poker_no_tofu_card_back_and_all_in(self):
+        g = CorridorPokerGame(["cachyos", "steam", "firefox"], starting_chips=500, seed=7)
+        snap = g.snapshot()
+        # Ensure U+1F0A0 tofu card-back glyph never appears
+        for s in snap["seats"][1:]:
+            for hc in s.get("hole_cards") or []:
+                self.assertNotEqual(hc, "🂠")
+                self.assertEqual(hc, "??")
+        # Advance to human turn if needed
+        for _ in range(6):
+            if g.current_seat == 0 or g.stage == "showdown":
+                break
+            g.step_companion_turn()
+        self.assertEqual(g.current_seat, 0)
+        leg = g.legal_actions(0)
+        self.assertTrue(leg["can_all_in"])
+        self.assertEqual(leg["all_in_amount"], g.seats[0]["chips"])
+        res = g.act(0, "all_in")
+        self.assertTrue(res["ok"])
+        self.assertEqual(g.seats[0]["chips"], 0)
+        self.assertIn("ALL-IN", res["message"])
+        expected_total = 4 * g.starting_chips + g.rebuy_count * g.starting_chips
+        self.assertEqual(sum(s["chips"] for s in g.seats) + g.pot, expected_total)
+
     def test_personas_and_llm_banter_fallback(self):
         p = get_table_persona("cachyos")
         self.assertEqual(p["style_label"], "Aggressive Shark")

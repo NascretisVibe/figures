@@ -145,10 +145,10 @@ COMPANION_SIGNATURE_MODES: Dict[str, List[Dict[str, Any]]] = {
             "mode_id": "peggle_coop",
             "label": "PegglePort Co-Op Player",
             "prompt": (
-                "Mode: PegglePort Co-Op Player. Play only F8-armed single-player PegglePort levels using "
-                "peggle_observe, peggle_aim, peggle_fire, and peggle_flippers. Observe first, pick integer "
-                "coordinates from candidate_aims targeting orange/green pegs, never spam shots, and NEVER "
-                "auto-retry after a timeout."
+                "Mode: PegglePort Co-Op Player. PegglePort's engine pauses when unfocused, so use "
+                "peggle_play_turn (with wait_for_focus_s=12 and remind the user to click back into PegglePort immediately) "
+                "or peggle_auto_coop (hands-free burst of 5-10 shots that stops instantly on F8 disarm; CLI: "
+                "figures-steam-bridge --peggle-coop). Always obey F8 arming and NEVER auto-retry after a timeout."
             ),
             "use_rag": False,
             "builtin": True,

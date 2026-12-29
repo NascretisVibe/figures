@@ -28,6 +28,12 @@ from .audio import (
     list_sound_styles,
 )
 from .brain import ask_companion, format_app_state
+from .cc0_credits import (
+    discover_cc0_manifests,
+    format_cc0_credits_text,
+    import_cc0_image_to_room,
+    load_cc0_sources,
+)
 from .decor import (
     CHARM_CATALOG,
     FURNITURE_CATALOG,
@@ -284,7 +290,11 @@ __all__ = [
     "detect_firefox_private_window",
     "detect_running_companion_apps",
     "discover_bytebeat_files",
+    "discover_cc0_manifests",
     "discover_external_fonts",
+    "format_cc0_credits_text",
+    "import_cc0_image_to_room",
+    "load_cc0_sources",
     "discover_letter_bank",
     "discover_tracker_modules",
     "discover_utau_banks",

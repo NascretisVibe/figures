@@ -601,6 +601,17 @@ def export_private_pack_server(
             for fp in sorted(sub_dir.iterdir()):
                 if fp.is_file() and not fp.name.startswith(".") and fp.suffix.lower() in (".png", ".glb", ".obj", ".svg"):
                     decor_files.append((fp, f"assets/decor/{sub_name}/{fp.name}"))
+    # Bundle curated CC0 source assets, audio SFX & provenance manifests together
+    cc0_dir = decor_root / "cc0"
+    if cc0_dir.is_dir():
+        _cc0_exts = {".svg", ".png", ".mp3", ".wav", ".ogg", ".glb", ".obj"}
+        _cc0_names = {"SOURCES.md", "sources.json"}
+        for fp in sorted(cc0_dir.rglob("*")):
+            if not fp.is_file() or fp.name.startswith("."):
+                continue
+            if fp.suffix.lower() in _cc0_exts or fp.name in _cc0_names:
+                rel = fp.relative_to(decor_root).as_posix()
+                decor_files.append((fp, f"assets/decor/{rel}"))
     if app_ids is None and decor_files:
         decor_zip = dest / "room_decor_bundle.companionpack.zip"
         d_manifest = {
