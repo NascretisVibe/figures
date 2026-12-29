@@ -94,7 +94,10 @@ class TestModesRoomAwarenessJukeboxAndDoodles(unittest.TestCase):
             self.assertTrue(g_steam["use_rag"])
             # Signature modes are listed & resolved
             eff = list_effective_modes("steam", rooms_dir=rdir)
-            self.assertTrue(any(m["mode_id"] == "backlog_coach" for m in eff))
+            eff_ids = {m["mode_id"] for m in eff}
+            for want in ("backlog_coach", "portproton_ops", "deck_desktop", "peggle_coop"):
+                self.assertIn(want, eff_ids)
+                self.assertTrue(resolve_effective_mode("steam", want, rooms_dir=rdir)["is_custom"])
             # Core mode ID protection
             bad = save_room_mode("steam", "guide", "Fake Guide", "Nope", rooms_dir=rdir)
             self.assertFalse(bad["ok"])

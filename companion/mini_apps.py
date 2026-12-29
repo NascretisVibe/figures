@@ -289,7 +289,10 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "quick_actions": [
             {"id": "steam_launch", "label": "▶ Launch Steam", "kind": "launch_app", "payload": {"app_id": "steam"}},
             {"id": "steam_roulette", "label": "Backlog Roulette", "kind": "prompt", "payload": {"text": "Run backlog_roulette on my Steam library and pitch 3 games to play next!"}},
-            {"id": "steam_proton", "label": "Proton & Flags", "kind": "prompt", "payload": {"text": "Check my installed Proton tools and suggest useful Linux/CachyOS launch flags."}},
+            {"id": "steam_can_run", "label": "Can It Run?", "kind": "prompt", "payload": {"text": "Run hardware_info and ask which Steam game I want to check with can_it_run."}},
+            {"id": "steam_portproton", "label": "PortProton", "kind": "prompt", "payload": {"text": "Run portproton_status and summarize my runners, prefixes, and GPU setting."}},
+            {"id": "steam_deck_es", "label": "Decky / ES-DE", "kind": "prompt", "payload": {"text": "Inspect Decky Loader and EmulationStation-DE (including Symbian/EKA2L1 readiness) and summarize what's set up."}},
+            {"id": "steam_peggle", "label": "Peggle Co-Op", "kind": "prompt", "payload": {"text": "Check peggle_status and let me know if PegglePort's MCP Agent mod is installed and F8-armed!"}},
             {"id": "steam_workshop", "label": "Workshop Check", "kind": "prompt", "payload": {"text": "Run list_workshop_items and summarize which installed games have Workshop mods."}},
             {"id": "steam_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "steam_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},

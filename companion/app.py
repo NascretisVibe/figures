@@ -6179,6 +6179,16 @@ def run_companion_app(
             _append_chat("Wilber Demo", msg)
             _speak_in_bubble(lesson_note or f"Added {layer_name}!", mood="happy")
             return
+        if payload.get("event") == "steam_event":
+            s_msg = str(payload.get("message") or "").strip()[:220]
+            s_kind = str(payload.get("kind") or "info").strip().lower()
+            if s_msg:
+                silent_obs.add("steam", s_msg, kind=f"steam_{s_kind}")
+                status_lbl.set_text(f"Steam: {s_msg}")
+                if mascot_win.get_visible() and state.get("app_id") == "steam":
+                    mood = "happy" if s_kind in ("download_finished", "new_screenshot") else "idle"
+                    _speak_in_bubble(s_msg, mood=mood)
+            return
         if payload.get("event") == "furniture_delivered":
             d_app = str(payload.get("app") or state["app_id"]).strip().lower()
             item_name = str(payload.get("item_name") or payload.get("item_id") or "custom prop")

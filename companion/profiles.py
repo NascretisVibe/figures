@@ -1443,6 +1443,18 @@ APP_PROFILES = {
                 "title": "Steam Workshop & Safe Launching",
                 "text": "Use list_workshop_items to inspect appworkshop_*.acf subscribed item counts and disk size, or launch_steam (assisted, numeric appid validated) to launch a game or open its Workshop page.",
             },
+            {
+                "title": "Store Search, Can It Run? & Zero-Compute Watcher",
+                "text": "Use search_store and can_it_run to combine Steam Store specs, ProtonDB tier, and local hardware (RAM, GPU DX12/vkd3d limits, /dev/ntsync) into a clear verdict. Use watch_activity (or --watch --notify) to track game sessions, downloads, Workshop feeds, and new F12 screenshots from Steam logs with zero screen capture overhead.",
+            },
+            {
+                "title": "PortProton, TAS-chan Handoff & Decky / ES-DE (Desktop Mode)",
+                "text": "Switch to focused modes: portproton_ops manages PortProton runners/prefixes/allowlisted user.conf keys and sends Mach-bus determinism plans to TAS-chan (libtas); deck_desktop inspects Decky Loader plugins and generates ES-DE custom system XML (e.g. Symbian/EKA2L1, J2ME, PICO-8).",
+            },
+            {
+                "title": "PegglePort Official MCP Co-Op",
+                "text": "Switch to peggle_coop to play F8-armed single-player PegglePort boards via peggle_observe/peggle_aim/peggle_fire/peggle_flippers (fail-closed mtime freshness, integer bounds checking, zero auto-retry on timeout).",
+            },
         ],
     },
 }

@@ -119,6 +119,40 @@ COMPANION_SIGNATURE_MODES: Dict[str, List[Dict[str, Any]]] = {
             "use_rag": True,
             "builtin": True,
         },
+        {
+            "mode_id": "portproton_ops",
+            "label": "PortProton & TAS Handoff",
+            "prompt": (
+                "Mode: PortProton & TAS Handoff. Stay focused on PortProton runners, prefixes, safe GPU/shortcut "
+                "settings, and preparing Wine/Proton determinism handoffs to TAS-chan (libtas). "
+                "Always highlight when a native Linux ELF binary beats Wine for TASing."
+            ),
+            "use_rag": True,
+            "builtin": True,
+        },
+        {
+            "mode_id": "deck_desktop",
+            "label": "Decky & ES-DE (Desktop Mode)",
+            "prompt": (
+                "Mode: Decky & ES-DE (Desktop Mode). Manage Decky Loader plugins/logs and EmulationStation-DE "
+                "configs (including Symbian/EKA2L1 custom systems, firmware prerequisites, and ROM/BIOS checklists) "
+                "from Desktop Mode."
+            ),
+            "use_rag": True,
+            "builtin": True,
+        },
+        {
+            "mode_id": "peggle_coop",
+            "label": "PegglePort Co-Op Player",
+            "prompt": (
+                "Mode: PegglePort Co-Op Player. Play only F8-armed single-player PegglePort levels using "
+                "peggle_observe, peggle_aim, peggle_fire, and peggle_flippers. Observe first, pick integer "
+                "coordinates from candidate_aims targeting orange/green pegs, never spam shots, and NEVER "
+                "auto-retry after a timeout."
+            ),
+            "use_rag": False,
+            "builtin": True,
+        },
     ],
     "kdenlive": [
         {

@@ -420,7 +420,25 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "list_workshop_items": "read_only",
         "backlog_roulette": "read_only",
         "suggest_launch_options": "read_only",
+        "search_store": "read_only",
+        "can_it_run": "read_only",
+        "hardware_info": "read_only",
+        "watch_activity": "read_only",
+        "portproton_status": "read_only",
+        "inspect_decky": "read_only",
+        "inspect_emulationstation": "read_only",
+        "es_custom_system_snippet": "read_only",
+        "peggle_status": "read_only",
+        "peggle_observe": "read_only",
         "launch_steam": "assisted",
+        "portproton_set_option": "assisted",
+        "launch_portproton": "assisted",
+        "handoff_proton_to_libtas": "assisted",
+        "write_es_custom_system": "assisted",
+        "peggle_install_mod": "assisted",
+        "peggle_aim": "assisted",
+        "peggle_fire": "assisted",
+        "peggle_flippers": "assisted",
     },
 }
 
@@ -447,6 +465,11 @@ def _build_app_bridge_tool_declaration(clean_app: str) -> Optional[Dict[str, Any
         desc_parts.append(
             "Use search_effects/describe_effect to look up real installed effect IDs, categories, and keyframeable sliders instead of guessing. "
             "Whenever calling create_effect_group or create_title_clip, explain each effect, slider, and keyframe in plain language so the user learns how to tweak it in Kdenlive."
+        )
+    if clean_app == "steam":
+        desc_parts.append(
+            "Stay focused on the user's active mode (Steam/Can-It-Run vs PortProton/TAS-chan handoff vs Decky/ES-DE Desktop Mode vs PegglePort Co-Op). "
+            "In PegglePort Co-Op, always call peggle_observe first, fire only when armed=true & available=true & phase='aim', and NEVER auto-retry peggle_fire after a timeout."
         )
     return {
         "name": "app_bridge_action",
@@ -2074,7 +2097,7 @@ def execute_agent_tool(
                     return dispatch_bridge_action(
                         "steam", act, params=params, wait_for_result=True, timeout_s=wait_s, port=port_now
                     )
-                return execute_steam_action(act, params=params)
+                return execute_steam_action(act, params=params, rooms_dir=rooms_dir)
 
             if clean_app.startswith("kde_"):
                 ok, msg = run_bridge_sync_once(clean_app, port=port_now)
