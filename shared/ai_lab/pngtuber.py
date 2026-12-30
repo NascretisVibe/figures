@@ -597,6 +597,7 @@ class PngTuberStateMachine:
         self.float_amplitude = float(float_amplitude or 0.0)
         self.float_speed = float(float_speed or 2.0)
         self.motion_style = "smooth"
+        self.mood_decay_s = 0.0
         self.particles = []
 
     def set_motion_style(self, style):
@@ -803,12 +804,16 @@ class PngTuberStateMachine:
                 }
             )
 
-    def set_mood(self, mood, *, thinking_glow=None):
-        """Set resting mood, hop, and emit matching accent particles."""
+    def set_mood(self, mood, *, thinking_glow=None, duration_s=None):
+        """Set resting mood, hop, and emit matching accent particles (optional auto-decay)."""
         self.touch()
         self.auto_sleepy = False
         clean = (mood or "idle").strip().lower()
         target = clean if clean in VALID_MOODS else "idle"
+        if duration_s is not None and float(duration_s) > 0.0 and target not in ("idle", "sleepy", "asleep"):
+            self.mood_decay_s = float(duration_s)
+        else:
+            self.mood_decay_s = 0.0
         if target == "thinking":
             if self.mood != "thinking":
                 self.thinking_elapsed_s = 0.0
@@ -913,6 +918,13 @@ class PngTuberStateMachine:
                 self.stop_speaking()
         else:
             self.idle_seconds += dt
+            if self.mood_decay_s > 0.0:
+                self.mood_decay_s -= dt
+                if self.mood_decay_s <= 0.0:
+                    self.mood_decay_s = 0.0
+                    if self.mood not in ("idle", "sleepy", "asleep"):
+                        self.mood = "idle"
+                        self.bounce_vel = -28.0
             if self.mood == "idle":
                 self.fidget_timer_s -= dt
                 if self.fidget_timer_s <= 0.0:
@@ -1867,6 +1879,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
 
             self._sprite_engine = create_sprite_engine(getattr(sm, "motion_style", "smooth"))
             self._audio_monitor = None
+            self._bridge_live_states = None
+            self._last_mascot_head_rect = None
             self._load_pixbufs(initial_pack)
             self.add_events(
                 Gdk.EventMask.POINTER_MOTION_MASK
@@ -1876,6 +1890,12 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self.connect("motion-notify-event", self._on_pointer_motion)
             self.connect("button-release-event", self._on_pointer_release)
             self.connect("draw", self._on_draw)
+
+        def set_bridge_live_states(self, states_dict):
+            self._bridge_live_states = states_dict if isinstance(states_dict, dict) else None
+
+        def get_mascot_head_rect(self):
+            return self._last_mascot_head_rect
 
         def handle_room_press(self, x, y, shift_held=False):
             if self.room_stage is not None and self.room_stage.enabled:
@@ -2477,6 +2497,23 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self._mesh3d_cache[key] = mesh
             return mesh
 
+        def _draw_setup_warning_badge(self, cr, bx, by, radius=8.5):
+            cr.save()
+            cr.arc(bx, by, radius, 0, math.tau)
+            cr.set_source_rgba(0.88, 0.19, 0.19, 0.96)
+            cr.fill_preserve()
+            cr.set_line_width(1.8)
+            cr.set_source_rgba(1.0, 0.98, 0.96, 0.98)
+            cr.stroke()
+            cr.set_line_width(2.0)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.move_to(bx, by - radius * 0.48)
+            cr.line_to(bx, by + radius * 0.12)
+            cr.stroke()
+            cr.arc(bx, by + radius * 0.46, 1.35, 0, math.tau)
+            cr.fill()
+            cr.restore()
+
         def _draw_furniture(self, cr, item):
             fx, fy = item["x"], item["y"]
             sz = item["size"]
@@ -2502,6 +2539,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                     yaw=float(item.get("spin_angle", 0.0)),
                     pitch=0.22,
                 )
+                if item.get("needs_setup"):
+                    self._draw_setup_warning_badge(cr, fx + sz * 0.38, fy - sz * 0.88)
                 return
             fstyle = str(item.get("furniture_style") or "clean").strip().lower()
             pb = self._get_cached_styled_pixbuf(item.get("asset_path"), sz, fstyle)
@@ -2518,6 +2557,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
                 cr.paint()
                 cr.restore()
+                if item.get("needs_setup"):
+                    self._draw_setup_warning_badge(cr, fx + pb.get_width() * 0.42, fy - pb.get_height() + 6.0)
                 return
 
             fid = item["id"]
@@ -3364,6 +3405,25 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 cr.set_source_rgba(fr, fg, fb, 0.98)
                 cr.rectangle(rx, split_y + 2.0, rw, rh - (split_y - ry))
                 cr.fill()
+            # Subtle 2.5D perspective floor planks when enabled
+            fb = room_plan.get("floor_band") or {}
+            if room_plan.get("room_25d_enabled") and fb:
+                ft = float(fb.get("top_y", ry + rh * 0.69))
+                fbot = float(fb.get("bottom_y", ry + rh - 4.0))
+                cr.save()
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.09)
+                cr.set_line_width(1.0)
+                for frac in (0.28, 0.58, 0.85):
+                    ly = ft + (fbot - ft) * frac
+                    cr.move_to(rx, ly)
+                    cr.line_to(rx + rw, ly)
+                    cr.stroke()
+                cx_vp = rx + rw * 0.5
+                for dx_f in (-0.42, -0.22, 0.0, 0.22, 0.42):
+                    cr.move_to(cx_vp + rw * dx_f * 0.55, ft)
+                    cr.line_to(cx_vp + rw * dx_f * 1.15, fbot)
+                    cr.stroke()
+                cr.restore()
             # Circadian time-of-day glaze + subtle high-system-load amber tint
             ov = (bd.get("circadian") or {}).get("overlay_rgba") or (0.0, 0.0, 0.0, 0.0)
             if ov[3] > 0.005:
@@ -3549,156 +3609,230 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             stage_x = alloc.width / 2.0
             stage_y = alloc.height - 8.0 - amp
             walk_bob = (-abs(math.sin(self._roam_walk_phase)) * 4.0) if (self._roam_walk_phase > 0.0) else 0.0
-            anchor_x = stage_x + pose["shake_x"] + self._roam_offset_x
-            anchor_y = stage_y + pose["bounce_y"] + hover_y + self._roam_offset_y + walk_bob
-
             room_plan = None
+            m25 = None
             if self.room_stage is not None and self.room_stage.enabled:
                 room_plan = self.room_stage.compute_room_plan(
-                    alloc.width, alloc.height, stage_x, stage_y, pw, ph
+                    alloc.width,
+                    alloc.height,
+                    stage_x,
+                    stage_y,
+                    pw,
+                    ph,
+                    live_states=getattr(self, "_bridge_live_states", None),
+                    mascot_offset_x=self._roam_offset_x,
                 )
+                m25 = room_plan.get("mascot_25d") or {}
                 self._draw_room_backdrop(cr, room_plan, alloc)
+
+            if m25 is not None:
+                slide_dx = float(m25.get("slide_dx", 0.0) or 0.0)
+                d_scale = float(m25.get("depth_scale", 1.0) or 1.0)
+                eff_stage_y = float(m25.get("foot_y", stage_y))
+                mascot_visible = bool(m25.get("visible", True))
+                eff_facing = m25.get("facing_override")
+                if eff_facing is None:
+                    eff_facing = self._roam_facing
+                if m25.get("walking_override"):
+                    walk_bob = -abs(math.sin(self.sm.elapsed_s * 9.5)) * 5.0
+                anchor_x = stage_x + pose["shake_x"] + self._roam_offset_x + slide_dx
+                anchor_y = eff_stage_y + pose["bounce_y"] + hover_y + self._roam_offset_y + walk_bob
+            else:
+                d_scale = 1.0
+                eff_stage_y = stage_y
+                mascot_visible = True
+                eff_facing = self._roam_facing
+                anchor_x = stage_x + pose["shake_x"] + self._roam_offset_x
+                anchor_y = stage_y + pose["bounce_y"] + hover_y + self._roam_offset_y + walk_bob
+
+            # Record live head hitbox for tactile petting gestures
+            eff_pw = pw * d_scale
+            eff_ph = ph * d_scale
+            self._last_mascot_head_rect = (
+                anchor_x - eff_pw * 0.44,
+                anchor_y - eff_ph * 0.96,
+                anchor_x + eff_pw * 0.44,
+                anchor_y - eff_ph * 0.36,
+            )
+
+            # True Y-sorted painter's depth ordering in 2.5D Room Mode
+            behind_items = []
+            front_items = []
+            if room_plan is not None:
                 for b_furn in room_plan["back_furniture"]:
-                    self._draw_furniture(cr, b_furn)
+                    (behind_items if float(b_furn.get("sort_y", 0.0)) <= eff_stage_y else front_items).append(("furn", b_furn))
                 if room_plan.get("guest"):
-                    self._draw_room_guest(cr, room_plan["guest"])
+                    g = room_plan["guest"]
+                    (behind_items if float(g.get("sort_y", 0.0)) <= eff_stage_y else front_items).append(("guest", g))
+                for f_prop in room_plan["fore_props"]:
+                    (behind_items if float(f_prop.get("sort_y", eff_stage_y + 1.0)) <= eff_stage_y else front_items).append(("fore", f_prop))
+                behind_items.sort(key=lambda t: float(t[1].get("sort_y", 0.0)))
+                front_items.sort(key=lambda t: float(t[1].get("sort_y", 0.0)))
+                for kind_i, it_i in behind_items:
+                    if kind_i == "furn":
+                        self._draw_furniture(cr, it_i)
+                    elif kind_i == "guest":
+                        self._draw_room_guest(cr, it_i)
+                    else:
+                        self._draw_room_fore_prop(cr, it_i)
 
             self._draw_stage_back(cr, stage_x, stage_y, pw, ph)
 
             decor_plan = None
             if self.decor_stage is not None and self.decor_stage.has_active_decor():
                 decor_plan = self.decor_stage.compute_render_plan(
-                    anchor_x, anchor_y, pw, ph, stage_anchor=(stage_x, stage_y)
+                    anchor_x, anchor_y, eff_pw, eff_ph, stage_anchor=(stage_x, eff_stage_y)
                 )
                 for charm in decor_plan["behind"]:
                     self._draw_charm(cr, charm)
                 for furn in decor_plan["furniture"]:
                     self._draw_furniture(cr, furn)
 
-            if (self.sm.mood or "idle") == "thinking":
-                lvl = self.sm.thinking_intensity()
-                if lvl > 0.02:
-                    if lvl <= 0.5:
-                        t = lvl * 2.0
-                        r = 0.25 + (0.55 - 0.25) * t
-                        g = 0.85 + (0.45 - 0.85) * t
-                        b = 1.0
-                    else:
-                        t = (lvl - 0.5) * 2.0
-                        r = 0.55 + (0.95 - 0.55) * t
-                        g = 0.45 + (0.30 - 0.45) * t
-                        b = 1.0 + (0.90 - 1.0) * t
-                    pulse = 0.92 + 0.08 * math.sin(self.sm.elapsed_s * (2.5 + 3.0 * lvl))
-                    radius = max(pw, ph) * (0.36 + 0.24 * lvl) * pulse
-                    alpha = min(0.38, (0.14 + 0.24 * lvl) * pulse)
-                    cx = anchor_x
-                    cy = anchor_y - ph * 0.52
-                    grad = cairo.RadialGradient(cx, cy, radius * 0.08, cx, cy, radius)
-                    grad.add_color_stop_rgba(0.0, r, g, b, alpha)
-                    grad.add_color_stop_rgba(0.55, r, g, b, alpha * 0.45)
-                    grad.add_color_stop_rgba(1.0, r, g, b, 0.0)
+            if not mascot_visible:
+                # Empty Room ambiance: gentle floating sunbeam motes
+                cr.save()
+                for mi in range(6):
+                    mx = alloc.width * (0.20 + 0.12 * mi) + math.sin(self.sm.elapsed_s * 0.4 + mi * 1.3) * 14.0
+                    my = alloc.height * (0.28 + 0.07 * (mi % 3)) + math.cos(self.sm.elapsed_s * 0.35 + mi) * 10.0
+                    cr.set_source_rgba(1.0, 0.96, 0.82, 0.25 + 0.12 * math.sin(self.sm.elapsed_s * 1.2 + mi))
+                    cr.arc(mx, my, 2.2, 0, math.tau)
+                    cr.fill()
+                cr.restore()
+            else:
+                if room_plan is not None and room_plan.get("room_25d_enabled"):
                     cr.save()
-                    cr.set_source(grad)
-                    cr.arc(cx, cy, radius, 0, math.tau)
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.22)
+                    cr.translate(anchor_x, eff_stage_y + 2.0)
+                    cr.scale(1.0, 0.24)
+                    cr.arc(0, 0, eff_pw * 0.34, 0, math.tau)
                     cr.fill()
                     cr.restore()
 
-            cr.save()
-            if self.stage_frame == "portal":
-                cr.rectangle(0.0, 0.0, alloc.width, stage_y - 2.0)
-                cr.clip()
-            elif self.stage_frame == "desk":
-                cr.rectangle(0.0, 0.0, alloc.width, stage_y - 4.0)
-                cr.clip()
-            eng = getattr(self, "_sprite_engine", None)
-            use_rig = bool(eng is not None and getattr(eng, "uses_rig", False))
-            rig_drawn = False
-            if eng is not None and getattr(eng, "renders_procedural", False) and callable(getattr(eng, "draw_procedural", None)):
-                eng.draw_procedural(cr, self.sm, anchor_x, anchor_y, pw, ph)
-                rig_drawn = True
-            if not rig_drawn and use_rig:
-                rig, is_mem = self._ensure_in_memory_rig()
-                if rig is not None:
-                    transforms = eng.solve_rig(
-                        rig,
-                        self.sm,
-                        target_w=pw,
-                        target_h=ph,
-                        anchor_x=alloc.width / 2.0,
-                        anchor_y=alloc.height - 8.0 - amp + hover_y,
-                    )
-                    pins_to_draw = []
-                    for tr in transforms:
-                        part_pb = self._get_rig_part_pixbuf(tr, is_mem)
-                        if part_pb is None:
-                            continue
-                        part_pb = self._get_fx_pixbuf(f"rig_{tr['id']}_{tr['state_key']}_{part_pb.get_width()}x{part_pb.get_height()}", part_pb) if self.sprite_fx != "none" else part_pb
-                        if tr.get("wire_rod"):
-                            rx0, ry0, rx1, ry1 = tr["wire_rod"]
+                if (self.sm.mood or "idle") == "thinking":
+                    lvl = self.sm.thinking_intensity()
+                    if lvl > 0.02:
+                        if lvl <= 0.5:
+                            t = lvl * 2.0
+                            r = 0.25 + (0.55 - 0.25) * t
+                            g = 0.85 + (0.45 - 0.85) * t
+                            b = 1.0
+                        else:
+                            t = (lvl - 0.5) * 2.0
+                            r = 0.55 + (0.95 - 0.55) * t
+                            g = 0.45 + (0.30 - 0.45) * t
+                            b = 1.0 + (0.90 - 1.0) * t
+                        pulse = 0.92 + 0.08 * math.sin(self.sm.elapsed_s * (2.5 + 3.0 * lvl))
+                        radius = max(eff_pw, eff_ph) * (0.36 + 0.24 * lvl) * pulse
+                        alpha = min(0.38, (0.14 + 0.24 * lvl) * pulse)
+                        cx = anchor_x
+                        cy = anchor_y - eff_ph * 0.52
+                        grad = cairo.RadialGradient(cx, cy, radius * 0.08, cx, cy, radius)
+                        grad.add_color_stop_rgba(0.0, r, g, b, alpha)
+                        grad.add_color_stop_rgba(0.55, r, g, b, alpha * 0.45)
+                        grad.add_color_stop_rgba(1.0, r, g, b, 0.0)
+                        cr.save()
+                        cr.set_source(grad)
+                        cr.arc(cx, cy, radius, 0, math.tau)
+                        cr.fill()
+                        cr.restore()
+
+                cr.save()
+                if self.stage_frame == "portal":
+                    cr.rectangle(0.0, 0.0, alloc.width, stage_y - 2.0)
+                    cr.clip()
+                elif self.stage_frame == "desk":
+                    cr.rectangle(0.0, 0.0, alloc.width, stage_y - 4.0)
+                    cr.clip()
+                eng = getattr(self, "_sprite_engine", None)
+                use_rig = bool(eng is not None and getattr(eng, "uses_rig", False))
+                rig_drawn = False
+                if eng is not None and getattr(eng, "renders_procedural", False) and callable(getattr(eng, "draw_procedural", None)):
+                    eng.draw_procedural(cr, self.sm, anchor_x, anchor_y, eff_pw, eff_ph)
+                    rig_drawn = True
+                if not rig_drawn and use_rig:
+                    rig, is_mem = self._ensure_in_memory_rig()
+                    if rig is not None:
+                        transforms = eng.solve_rig(
+                            rig,
+                            self.sm,
+                            target_w=eff_pw,
+                            target_h=eff_ph,
+                            anchor_x=anchor_x,
+                            anchor_y=anchor_y,
+                        )
+                        pins_to_draw = []
+                        for tr in transforms:
+                            part_pb = self._get_rig_part_pixbuf(tr, is_mem)
+                            if part_pb is None:
+                                continue
+                            part_pb = self._get_fx_pixbuf(f"rig_{tr['id']}_{tr['state_key']}_{part_pb.get_width()}x{part_pb.get_height()}", part_pb) if self.sprite_fx != "none" else part_pb
+                            if tr.get("wire_rod"):
+                                rx0, ry0, rx1, ry1 = tr["wire_rod"]
+                                cr.save()
+                                cr.set_line_width(1.4)
+                                cr.set_source_rgba(0.68, 0.72, 0.78, 0.65)
+                                cr.move_to(rx0, ry0)
+                                cr.line_to(rx1, ry1)
+                                cr.stroke()
+                                cr.arc(rx1, ry1, 2.2, 0, math.tau)
+                                cr.stroke()
+                                cr.restore()
+                            if tr.get("linkage_bar"):
+                                lx0, ly0, lx1, ly1 = tr["linkage_bar"]
+                                cr.save()
+                                cr.set_line_width(2.2)
+                                cr.set_source_rgba(0.88, 0.82, 0.68, 0.72)
+                                cr.move_to(lx0, ly0)
+                                cr.line_to(lx1, ly1)
+                                cr.stroke()
+                                cr.restore()
+                            if tr.get("paper_shadow"):
+                                cr.save()
+                                cr.translate(tr["x"] + 3.0, tr["y"] + 4.0)
+                                cr.rotate(tr["angle_rad"])
+                                cr.scale(tr["scale_x"], tr["scale_y"])
+                                cr.translate(-tr["pivot_x"], -tr["pivot_y"])
+                                Gdk.cairo_set_source_pixbuf(cr, part_pb, 0, 0)
+                                cr.paint_with_alpha(0.22)
+                                cr.restore()
                             cr.save()
-                            cr.set_line_width(1.4)
-                            cr.set_source_rgba(0.68, 0.72, 0.78, 0.65)
-                            cr.move_to(rx0, ry0)
-                            cr.line_to(rx1, ry1)
-                            cr.stroke()
-                            cr.arc(rx1, ry1, 2.2, 0, math.tau)
-                            cr.stroke()
-                            cr.restore()
-                        if tr.get("linkage_bar"):
-                            lx0, ly0, lx1, ly1 = tr["linkage_bar"]
-                            cr.save()
-                            cr.set_line_width(2.2)
-                            cr.set_source_rgba(0.88, 0.82, 0.68, 0.72)
-                            cr.move_to(lx0, ly0)
-                            cr.line_to(lx1, ly1)
-                            cr.stroke()
-                            cr.restore()
-                        if tr.get("paper_shadow"):
-                            cr.save()
-                            cr.translate(tr["x"] + 3.0, tr["y"] + 4.0)
+                            cr.translate(tr["x"], tr["y"])
                             cr.rotate(tr["angle_rad"])
                             cr.scale(tr["scale_x"], tr["scale_y"])
                             cr.translate(-tr["pivot_x"], -tr["pivot_y"])
                             Gdk.cairo_set_source_pixbuf(cr, part_pb, 0, 0)
-                            cr.paint_with_alpha(0.22)
+                            cr.paint()
+                            if tr.get("paper_backface"):
+                                cr.set_source_rgba(0.95, 0.91, 0.82, 0.55)
+                                cr.paint_with_alpha(0.55)
+                            elif tr.get("paper_edge"):
+                                cr.set_source_rgba(0.98, 0.96, 0.92, 0.88)
+                                cr.set_line_width(3.0)
+                                cr.rectangle(0, 0, tr["w"], tr["h"])
+                                cr.stroke()
                             cr.restore()
-                        cr.save()
-                        cr.translate(tr["x"], tr["y"])
-                        cr.rotate(tr["angle_rad"])
-                        cr.scale(tr["scale_x"], tr["scale_y"])
-                        cr.translate(-tr["pivot_x"], -tr["pivot_y"])
-                        Gdk.cairo_set_source_pixbuf(cr, part_pb, 0, 0)
-                        cr.paint()
-                        if tr.get("paper_backface"):
-                            cr.set_source_rgba(0.95, 0.91, 0.82, 0.55)
-                            cr.paint_with_alpha(0.55)
-                        elif tr.get("paper_edge"):
-                            cr.set_source_rgba(0.98, 0.96, 0.92, 0.88)
-                            cr.set_line_width(3.0)
-                            cr.rectangle(0, 0, tr["w"], tr["h"])
-                            cr.stroke()
-                        cr.restore()
-                        if tr["joint_pin"] != "none":
-                            pins_to_draw.append((tr["pin_x"], tr["pin_y"], tr["joint_pin"], tr["angle_rad"]))
-                        rig_drawn = True
-                    for px_j, py_j, kind_j, ang_j in pins_to_draw:
-                        self._draw_joint_pin(cr, px_j, py_j, kind_j, ang_j)
-            if not rig_drawn:
-                cr.translate(anchor_x, anchor_y)
-                cr.rotate(pose["tilt_rad"])
-                if abs(pose.get("head_shear", 0.0)) > 1e-4:
-                    cr.transform(cairo.Matrix(1.0, 0.0, pose["head_shear"], 1.0, 0.0, 0.0))
-                flip_x = -1.0 if self._roam_facing < 0 else 1.0
-                cr.scale(pose["scale_x"] * flip_x, pose["scale_y"])
-                cr.translate(-pw / 2.0, -ph)
-                Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
-                cr.paint()
-            cr.restore()
+                            if tr["joint_pin"] != "none":
+                                pins_to_draw.append((tr["pin_x"], tr["pin_y"], tr["joint_pin"], tr["angle_rad"]))
+                            rig_drawn = True
+                        for px_j, py_j, kind_j, ang_j in pins_to_draw:
+                            self._draw_joint_pin(cr, px_j, py_j, kind_j, ang_j)
+                if not rig_drawn:
+                    cr.translate(anchor_x, anchor_y)
+                    cr.rotate(pose["tilt_rad"])
+                    if abs(pose.get("head_shear", 0.0)) > 1e-4:
+                        cr.transform(cairo.Matrix(1.0, 0.0, pose["head_shear"], 1.0, 0.0, 0.0))
+                    flip_x = -1.0 if eff_facing < 0 else 1.0
+                    cr.scale(pose["scale_x"] * flip_x * d_scale, pose["scale_y"] * d_scale)
+                    cr.translate(-pw / 2.0, -ph)
+                    Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+                    cr.paint()
+                cr.restore()
 
-            if eng is not None and callable(getattr(eng, "draw_overlay", None)):
-                eng.draw_overlay(cr, self.sm, anchor_x, anchor_y, pw, ph)
+                if eng is not None and callable(getattr(eng, "draw_overlay", None)):
+                    eng.draw_overlay(cr, self.sm, anchor_x, anchor_y, eff_pw, eff_ph)
 
-            self._draw_accessory_overlay(cr, anchor_x, anchor_y, pw, ph)
+                self._draw_accessory_overlay(cr, anchor_x, anchor_y, eff_pw, eff_ph)
+
             self._draw_stage_front(cr, stage_x, stage_y, pw, ph)
 
             if decor_plan is not None:
@@ -3707,10 +3841,16 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 self._draw_mini_agents(cr, decor_plan["mini_agents"])
 
             if room_plan is not None:
-                for f_prop in room_plan["fore_props"]:
-                    self._draw_room_fore_prop(cr, f_prop)
+                for kind_i, it_i in front_items:
+                    if kind_i == "furn":
+                        self._draw_furniture(cr, it_i)
+                    elif kind_i == "guest":
+                        self._draw_room_guest(cr, it_i)
+                    else:
+                        self._draw_room_fore_prop(cr, it_i)
 
-            self._draw_particles(cr, anchor_x, anchor_y)
+            if mascot_visible:
+                self._draw_particles(cr, anchor_x, anchor_y)
             return False
 
     return _PngTuberCanvas(pack, state_machine, stage=decor_stage, r_stage=room_stage)

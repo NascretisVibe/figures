@@ -677,3 +677,150 @@ class AutonomyScheduler:
         self._last_global_ts[clean_id] = now
         self._last_item_ts[(clean_id, found["id"])] = now
         return self._materialize(found, rng or random, available_states=available_states, rooms_dir=rooms_dir, base_only=base_only)
+
+
+COMPANION_PET_REACTIONS: Dict[str, List[str]] = {
+    "firefox": [
+        "*ears perk & tail curls* Mrrp~! Careful, that almost un-tabs my composure.",
+        "*tiny happy fox chirp* Hehe, okay, browser tabs can wait two seconds for headpats.",
+        "*blinks lazily* Oh—we're doing cozy pats now? I'm not complaining.",
+    ],
+    "cachyos": [
+        "H-hey! Hands off the cooling vents! ...Okay maybe one more second.",
+        "*smirks* Fine, fine, I'll let you pet the kernel mascot. Don't tell systemd.",
+    ],
+    "pepako_puppet": [
+        "Careful of the cardstock crease! ...Okay that actually feels really nice.",
+        "*happy paper rustle* Certified headpat received—core remains 100% modular!",
+    ],
+    "lmms": [
+        "*headphones tilt* Mmm, nice steady tempo~ right on the beat!",
+        "*hums a soft warm chord* Instant mood reverb!",
+    ],
+    "gimp": [
+        "*tail wag* Careful, wet brush! ...Alright, you win, that's cozy.",
+        "Hehe, brushing off the stray layer dust!",
+    ],
+    "krita": [
+        "*happy squeak* Don't smudge the lineart—actually okay, keep going!",
+        "Ooh, warm-up sketch energy boosted!",
+    ],
+    "steam": [
+        "*tips courier cap* Delivery bonus accepted! Backlog feels 10% lighter.",
+        "Calico cat says it's my turn for pats!",
+    ],
+    "audacity": [
+        "Soft pats—peaks staying comfortably below -1 dBTP.",
+    ],
+    "obsidian": [
+        "*quiet owl blink* Noted softly in the margin. Warm.",
+    ],
+    "godot": [
+        "*signal emitted: headpat_received* +1 cozy frame!",
+    ],
+    "github_copilot": [
+        "*gentle pearl shimmer* Merge approved: headpats -> main.",
+    ],
+    "antigravity_tan": [
+        "Hehe, thanks! Just checking in on the crew feels even nicer now.",
+    ],
+    "default": [
+        "*leans into the headpat happily* Cozy~",
+        "*smiles softly* Thanks, I needed a tiny breather too.",
+    ],
+}
+
+_BONK_FORGIVE_LINES: List[str] = [
+    "Mrrp~! Okay, okay, I forgive you for bonking me—don't stop though.",
+    "Hmph... alright, that makes up for dropping the tool on my head.",
+    "*flattens ruffled ears* Truce accepted! Gentle pats beat flying props.",
+]
+
+
+def pick_pet_reaction(
+    app_id: str,
+    was_bonked: bool = False,
+    rng: Optional[random.Random] = None,
+) -> str:
+    """Return a personality-rich zero-token petting reaction (with bonk forgiveness)."""
+    r = rng or random
+    if was_bonked:
+        return r.choice(_BONK_FORGIVE_LINES)
+    key = sanitize_room_id(app_id)
+    pool = COMPANION_PET_REACTIONS.get(key) or COMPANION_PET_REACTIONS["default"]
+    return r.choice(pool)
+
+
+class PettingGestureTracker:
+    """Detects gentle back-and-forth mouse strokes over a companion's head hitbox."""
+
+    def __init__(
+        self,
+        min_stroke_px: float = 90.0,
+        min_reversals: int = 2,
+        window_s: float = 1.5,
+        cooldown_s: float = 4.5,
+    ) -> None:
+        self.min_stroke_px = float(min_stroke_px)
+        self.min_reversals = int(min_reversals)
+        self.window_s = float(window_s)
+        self.cooldown_s = float(cooldown_s)
+        self._last_x: Optional[float] = None
+        self._last_t: float = 0.0
+        self._last_dir: int = 0
+        self._last_trigger_t: float = -1e9
+        self._events: List[tuple[float, float, int]] = []  # (t, abs_dx, rev_flag)
+
+    def reset(self) -> None:
+        self._last_x = None
+        self._last_dir = 0
+        self._events.clear()
+
+    def feed(
+        self,
+        x: float,
+        y: float,
+        now_s: float,
+        head_rect: tuple[float, float, float, float],
+    ) -> Dict[str, Any]:
+        fx, fy, t = float(x), float(y), float(now_s)
+        x0, y0, x1, y1 = head_rect
+        if not (x0 <= fx <= x1 and y0 <= fy <= y1):
+            self.reset()
+            return {"triggered": False, "progress": 0.0}
+
+        if self._last_x is None or (t - self._last_t) > self.window_s:
+            self._last_x = fx
+            self._last_t = t
+            self._last_dir = 0
+            self._events.clear()
+            return {"triggered": False, "progress": 0.0}
+
+        dx = fx - self._last_x
+        self._last_x = fx
+        self._last_t = t
+        abs_dx = abs(dx)
+        rev = 0
+        if abs_dx >= 6.0:
+            cur_dir = 1 if dx > 0 else -1
+            if self._last_dir != 0 and cur_dir != self._last_dir:
+                rev = 1
+            self._last_dir = cur_dir
+        if abs_dx > 0.5:
+            self._events.append((t, abs_dx, rev))
+
+        cutoff = t - self.window_s
+        self._events = [ev for ev in self._events if ev[0] >= cutoff]
+        stroke = sum(ev[1] for ev in self._events)
+        revs = sum(ev[2] for ev in self._events)
+        prog = min(1.0, min(stroke / max(1.0, self.min_stroke_px), revs / max(1.0, float(self.min_reversals))))
+
+        if (
+            stroke >= self.min_stroke_px
+            and revs >= self.min_reversals
+            and (t - self._last_trigger_t) >= self.cooldown_s
+        ):
+            self._last_trigger_t = t
+            self.reset()
+            return {"triggered": True, "stroke_px": round(stroke, 1), "reversals": revs, "progress": 1.0}
+        return {"triggered": False, "progress": round(prog, 2)}

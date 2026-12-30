@@ -167,7 +167,8 @@ from .history import (  # noqa: E402
     rewind_chat_history,
     rollforward_chat_history,
 )
-from .interactions import AutonomyScheduler  # noqa: E402
+from .commissions import claim_daily_pet_xp  # noqa: E402
+from .interactions import AutonomyScheduler, PettingGestureTracker, pick_pet_reaction  # noqa: E402
 from .media import (  # noqa: E402
     AUDIO_MIME_MAP,
     IMAGE_MIME_MAP,
@@ -375,6 +376,7 @@ from .speech import (  # noqa: E402
     VOICE_MODE_LABELS,
     VOICE_MODES,
     TypewriterSpeechController,
+    format_collapsible_bubble_text,
     list_animalese_banks,
 )
 from .voice_engines import (  # noqa: E402
@@ -745,19 +747,26 @@ def run_companion_app(
     mascot_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     mascot_vbox.set_border_width(8)
 
-    bubble_box = Gtk.Box()
+    bubble_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     bubble_box.get_style_context().add_class("companion-bubble")
     bubble_scroll = Gtk.ScrolledWindow()
     bubble_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     bubble_scroll.set_propagate_natural_height(True)
-    bubble_scroll.set_max_content_height(180)
+    bubble_scroll.set_max_content_height(135)
     bubble_scroll.set_shadow_type(Gtk.ShadowType.NONE)
     bubble_lbl = Gtk.Label(xalign=0.5)
     bubble_lbl.set_line_wrap(True)
     bubble_lbl.set_width_chars(28)
     bubble_lbl.set_max_width_chars(28)
     bubble_scroll.add(bubble_lbl)
+    bubble_toggle_btn = Gtk.Button(label="▾ Show more")
+    bubble_toggle_btn.set_relief(Gtk.ReliefStyle.NONE)
+    bubble_toggle_btn.set_halign(Gtk.Align.CENTER)
+    bubble_toggle_btn.get_style_context().add_class("companion-quick-btn")
+    bubble_toggle_btn.set_no_show_all(True)
+    bubble_toggle_btn.hide()
     bubble_box.pack_start(bubble_scroll, True, True, 0)
+    bubble_box.pack_start(bubble_toggle_btn, False, False, 0)
     bubble_event_box = Gtk.EventBox()
     bubble_event_box.set_visible_window(False)
     bubble_event_box.set_above_child(False)
@@ -767,6 +776,12 @@ def run_companion_app(
     bubble_box.hide()
 
     canvas = create_pngtuber_canvas(pack, sm, decor_stage=decor_stage, room_stage=room_stage)
+    if hasattr(canvas, "set_bridge_live_states"):
+        canvas.set_bridge_live_states(state["app_states"])
+    pet_tracker = PettingGestureTracker()
+    state["bubble_expanded"] = False
+    state["bubble_full_text"] = ""
+    state["bubble_collapsible"] = False
     _init_fx_p = resolve_engine_params("fx", state["sprite_fx"], state.get("fx_params"))
     canvas.set_sprite_fx(
         state["sprite_fx"],
@@ -778,7 +793,7 @@ def run_companion_app(
     canvas.configure_motion_engine(resolve_engine_params("motion", state["motion_style"], state.get("motion_params")))
     if hasattr(canvas, "set_audio_monitor"):
         canvas.set_audio_monitor(sound_engine.scope_monitor)
-    canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
 
     quick_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
     quick_box.get_style_context().add_class("companion-quickbar")
@@ -802,16 +817,46 @@ def run_companion_app(
     quick_box.pack_start(quick_menu_btn, False, False, 0)
     quick_box.set_no_show_all(True)
 
+    stage_overlay = Gtk.Overlay()
+    stage_overlay.add(canvas)
     mascot_vbox.pack_start(bubble_event_box, False, False, 0)
-    mascot_vbox.pack_start(canvas, True, True, 0)
+    mascot_vbox.pack_start(stage_overlay, True, True, 0)
     mascot_vbox.pack_start(quick_box, False, False, 0)
 
+    def _sync_bubble_host():
+        parent = bubble_event_box.get_parent()
+        if room_stage.enabled:
+            if parent is not stage_overlay:
+                if parent is not None:
+                    parent.remove(bubble_event_box)
+                bubble_event_box.set_halign(Gtk.Align.CENTER)
+                bubble_event_box.set_valign(Gtk.Align.START)
+                bubble_event_box.set_margin_top(6)
+                bubble_event_box.set_margin_start(10)
+                bubble_event_box.set_margin_end(10)
+                stage_overlay.add_overlay(bubble_event_box)
+            mascot_win.set_resizable(True)
+        else:
+            if parent is not mascot_vbox:
+                if parent is not None:
+                    parent.remove(bubble_event_box)
+                bubble_event_box.set_halign(Gtk.Align.FILL)
+                bubble_event_box.set_valign(Gtk.Align.FILL)
+                bubble_event_box.set_margin_top(0)
+                bubble_event_box.set_margin_start(0)
+                bubble_event_box.set_margin_end(0)
+                mascot_vbox.pack_start(bubble_event_box, False, False, 0)
+                mascot_vbox.reorder_child(bubble_event_box, 0)
+            mascot_win.set_resizable(False)
+
+    _sync_bubble_host()
     mascot_win.add(mascot_vbox)
 
     # --- Companion Chat & Control Window ---
     chat_win = Gtk.Window(
         title="Figures — AI Desktop Companion [SAFE MODE]" if safe_mode else "Figures — AI Desktop Companion"
     )
+    chat_win.get_style_context().add_class("figures-chat-window")
     chat_win.set_default_size(780, 640)
     chat_win.set_size_request(440, 360)
     if app_icon_path.is_file():
@@ -2710,8 +2755,35 @@ def run_companion_app(
     def _is_animalese_effective(app_id, voice_mode):
         return _effective_sentence_mode(app_id, voice_mode) == "animalese"
 
+    def _update_bubble_display(full_text, force_full=False):
+        meta = format_collapsible_bubble_text(full_text)
+        state["bubble_full_text"] = meta["full"]
+        state["bubble_collapsible"] = bool(meta["collapsible"])
+        if meta["collapsible"] and not (force_full or state.get("bubble_expanded")):
+            bubble_lbl.set_text(meta["preview"])
+            bubble_toggle_btn.set_label(f"▾ Show more (+{meta['hidden_lines']})")
+            bubble_toggle_btn.show()
+        else:
+            bubble_lbl.set_text(meta["full"])
+            if meta["collapsible"]:
+                bubble_toggle_btn.set_label("▴ Collapse")
+                bubble_toggle_btn.show()
+            else:
+                bubble_toggle_btn.hide()
+
+    def _on_bubble_toggle_clicked(_b):
+        state["bubble_expanded"] = not bool(state.get("bubble_expanded"))
+        _update_bubble_display(state.get("bubble_full_text") or "")
+
+    bubble_toggle_btn.connect("clicked", _on_bubble_toggle_clicked)
+
     def _speak_in_bubble(text, mood="idle", *, thinking_glow=False, silent=False):
         sm.set_mood(mood, thinking_glow=thinking_glow)
+        state["bubble_expanded"] = False
+        meta_init = format_collapsible_bubble_text(text)
+        state["bubble_full_text"] = meta_init["full"]
+        state["bubble_collapsible"] = bool(meta_init["collapsible"])
+        bubble_toggle_btn.hide()
         state["sentence_audio_active"] = False
         state["tts_req_seq"] += 1
         req_seq = state["tts_req_seq"]
@@ -2862,11 +2934,12 @@ def run_companion_app(
         sound_engine.stop_voice()
         if typewriter.active and typewriter.revealing:
             full = typewriter.skip_to_end()
-            bubble_lbl.set_text(full)
+            _update_bubble_display(full)
             sm.stop_speaking()
         else:
             typewriter.stop()
             sm.stop_speaking()
+            bubble_toggle_btn.hide()
             bubble_box.hide()
         return True
 
@@ -2994,9 +3067,11 @@ def run_companion_app(
 
     def _on_room_prop_bonk(_target, _prop_id, line):
         canvas.poke_puppet(fx=42.0, fy=-115.0)
-        sm.set_mood("alert")
+        state["roam_pause_until"] = time.monotonic() + 5.0
+        sm.set_mood("alert", duration_s=5.0)
         if mascot_win.get_visible():
             _speak_in_bubble(line, mood="alert")
+            sm.mood_decay_s = 5.0
 
     def _on_room_guest_clicked(_guest_app_id, line):
         room_stage.award_bond_xp(1, reason="guest_banter", enforce_exam_cap=True)
@@ -3692,6 +3767,7 @@ def run_companion_app(
             "open_game_night": _open_game_night_dialog,
             "open_commissions": _open_commissions_dialog,
             "open_theme_creator": _open_theme_creator_dialog,
+            "sync_bubble_host": _sync_bubble_host,
             "refresh_theme_combo": _refresh_theme_combo,
             "apply_theme": _apply_theme,
             "apply_theme_doc": _apply_theme_doc,
@@ -4235,6 +4311,8 @@ def run_companion_app(
             typewriter.stop()
             bubble_lbl.set_text("...")
             _show_widget_tree(bubble_box)
+        if room_stage.enabled and room_stage.presence_phase == "empty":
+            room_stage.walk_in_companion()
         chosen_model = (
             cur_cfg["companion_escalate_model"]
             if (state["require_paid_model"] or escalate or (has_media and not force_general_model))
@@ -5186,8 +5264,11 @@ def run_companion_app(
         _sync_voice_ui_from_room(clean_app)
         _sync_room_privacy_ui(clean_app)
         _refresh_app_specific_ui()
+        _sync_bubble_host()
         _refresh_mascot_visibility()
         _refresh_snapshot_controls()
+        if room_stage.enabled and room_stage.empty_room_walkin and room_stage.presence_phase == "empty":
+            room_stage.walk_in_companion()
         try:
             _life_res = simulate_offscreen_activity(clean_app)
             if _life_res.get("whisper") and mascot_win.get_visible():
@@ -7291,6 +7372,42 @@ def run_companion_app(
     def _on_mascot_leave(_widget, event):
         if getattr(event, "detail", None) != Gdk.NotifyType.INFERIOR:
             state["pointer_over_mascot"] = False
+            pet_tracker.reset()
+        return False
+
+    def _on_canvas_pet_motion(_widget, event):
+        if event.state & (Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON3_MASK):
+            pet_tracker.reset()
+            return False
+        if room_stage.enabled and (room_stage.dragging_prop_id or room_stage.dragging_back_id or room_stage.presence_phase != "present"):
+            pet_tracker.reset()
+            return False
+        hr = canvas.get_mascot_head_rect() if hasattr(canvas, "get_mascot_head_rect") else None
+        if not hr:
+            return False
+        res_p = pet_tracker.feed(event.x, event.y, time.monotonic(), hr)
+        if res_p.get("triggered"):
+            was_bonked = (sm.mood == "alert")
+            line = pick_pet_reaction(state["app_id"], was_bonked=was_bonked)
+            state["roam_pause_until"] = time.monotonic() + 5.0
+            canvas.poke_puppet(fx=0.0, fy=-55.0)
+            if sound_engine.enabled:
+                try:
+                    sound_engine.play_blip(state["app_id"])
+                except Exception:
+                    pass
+            _speak_in_bubble(line, mood="happy")
+            sm.mood_decay_s = 6.0
+            try:
+                pet_daily = claim_daily_pet_xp(xp=1)
+                if pet_daily.get("awarded"):
+                    room_stage.award_bond_xp(1, reason="pet", enforce_exam_cap=True)
+                    _save_voice_decor()
+                    status_lbl.set_text(f"Headpat! (+1 Daily Bond XP)")
+                else:
+                    status_lbl.set_text("Headpat! ♥")
+            except Exception:
+                pass
         return False
 
     def _on_mascot_size_allocate(_widget, alloc):
@@ -7302,6 +7419,7 @@ def run_companion_app(
             and mascot_win.get_visible()
             and not state["walked_out"]
             and not state["suppress_anchor"]
+            and not room_stage.enabled
         ):
             try:
                 dh = new_h - old_h
@@ -9123,6 +9241,7 @@ def run_companion_app(
     clear_snap_btn.connect("clicked", _on_clear_snap)
     bubble_event_box.connect("button-press-event", _on_bubble_click)
     canvas.connect("button-press-event", _on_mascot_click)
+    canvas.connect("motion-notify-event", _on_canvas_pet_motion)
     canvas.drag_dest_set(Gtk.DestDefaults.ALL, _uri_targets, Gdk.DragAction.COPY)
     canvas.connect("drag-data-received", _on_mascot_drag_data)
     stop_btn.connect("clicked", _on_stop_clicked)
@@ -9530,6 +9649,8 @@ def run_companion_app(
         ev = typewriter.tick(dt)
         if ev["changed"]:
             bubble_lbl.set_text(ev["visible_text"])
+            if ev.get("done_revealing"):
+                _update_bubble_display(ev["visible_text"])
         if ev["trigger_char"] and sound_engine.enabled and not state["sentence_audio_active"]:
             sound_engine.play_speech_char(
                 state["app_id"],
@@ -9541,6 +9662,7 @@ def run_companion_app(
         if not typewriter.revealing and sm.speaking:
             sm.stop_speaking()
         if not typewriter.active and bubble_box.get_visible():
+            bubble_toggle_btn.hide()
             bubble_box.hide()
 
         sm.tick(dt)
@@ -9571,6 +9693,8 @@ def run_companion_app(
                 or quick_entry.has_focus()
                 or state["busy"]
                 or sm.speaking
+                or sm.mood in ("sleepy", "asleep", "alert")
+                or (room_stage.enabled and room_stage.presence_phase != "present")
                 or typewriter.active
                 or (now < state["roam_pause_until"])
                 or menu_open
@@ -9580,6 +9704,7 @@ def run_companion_app(
                     if not state["roam_synced"]:
                         roamer.sync_position(0.0, 0.0, pause_s=0.0)
                         state["roam_synced"] = True
+                    was_mv = bool(roamer.is_moving)
                     span_x = 140.0 if room_stage.enabled else float(getattr(canvas, "_roam_stage_span_x", 280.0) or 280.0)
                     span_y = 26.0 if roamer.fairy_mode else 0.0
                     in_bounds = (-span_x * 0.5, -span_y, span_x, max(1.0, span_y))
@@ -9589,6 +9714,8 @@ def run_companion_app(
                         roamer.tick(dt, in_bounds, (0, 0), paused=False)
                     finally:
                         roamer.margin = prev_m
+                    if room_stage.enabled and room_stage.room_25d_enabled and roamer.is_moving and not was_mv:
+                        room_stage.set_mascot_depth_target(0.28 + ((now * 0.6180339) % 1.0) * 0.60)
                     canvas.set_roam_offset(
                         roamer.x or 0.0,
                         roamer.y or 0.0,
@@ -9668,11 +9795,19 @@ def run_companion_app(
 
         target = res.get("switch_to")
         if target and target in APP_PROFILES or (target and target in list_profile_ids()):
-            _switch_app(target, sync_combo=True)
-            t_prof = get_profile(target)
-            action_history.record_event(f"Auto-linked to {t_prof['display_name']}")
-            _refresh_history_view()
-            _speak_in_bubble(f"Linked to {t_prof['display_name']}!", mood="happy")
+            def _finish_autolink_switch(t=target):
+                _switch_app(t, sync_combo=True)
+                t_prof = get_profile(t)
+                action_history.record_event(f"Auto-linked to {t_prof['display_name']}")
+                _refresh_history_view()
+                if room_stage.enabled and room_stage.empty_room_walkin:
+                    room_stage.walk_in_companion()
+                _speak_in_bubble(f"Linked to {t_prof['display_name']}!", mood="happy")
+
+            if room_stage.enabled and room_stage.empty_room_walkin and room_stage.presence_phase == "present":
+                room_stage.walk_out_and_then(_finish_autolink_switch)
+            else:
+                _finish_autolink_switch()
         elif res.get("event") == "app_closed" and res.get("closed"):
             closed_lbl = ", ".join(res["closed"])
             action_history.record_event(f"App closed: {closed_lbl}")

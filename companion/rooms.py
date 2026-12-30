@@ -115,6 +115,8 @@ DEFAULT_DECOR = {
     "ambient_hallway_banter": False,
     "edge_peek_on_hold": True,
     "room_mode_enabled": False,
+    "room_25d_enabled": True,
+    "empty_room_walkin": False,
     "room_wallpaper": "auto",
     "room_playful_interrupt": False,
     "room_bond_xp": 0,

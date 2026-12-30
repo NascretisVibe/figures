@@ -610,13 +610,34 @@ def open_decor_dialog(ctx: dict) -> None:
     r_top.pack_start(bond_lbl, False, False, 0)
     room_box.pack_start(r_top, False, False, 0)
 
-    r_opts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    r_opts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     pi_cb = Gtk.CheckButton(label="Playful Interrupt (snatching active tool prop pauses action)")
     pi_cb.set_active(bool(room_stage.playful_interrupt))
     r_opts.pack_start(pi_cb, False, False, 0)
     gv_cb = Gtk.CheckButton(label="Allow guest visits")
     gv_cb.set_active(bool(room_stage.guest_visits_enabled))
     r_opts.pack_start(gv_cb, False, False, 0)
+    room_25d_cb = Gtk.CheckButton(label="2.5D Depth Floor")
+    room_25d_cb.set_active(bool(getattr(room_stage, "room_25d_enabled", True)))
+    r_opts.pack_start(room_25d_cb, False, False, 0)
+    empty_walkin_cb = Gtk.CheckButton(label="Empty Room Walk-In")
+    empty_walkin_cb.set_active(bool(getattr(room_stage, "empty_room_walkin", False)))
+    empty_walkin_cb.set_tooltip_text("Keep the room cozy & empty until a companion gently walks in on cue")
+    r_opts.pack_start(empty_walkin_cb, False, False, 0)
+    step_out_btn = Gtk.Button(label="Step Out / Invite In")
+    def _on_step_out(_b):
+        if room_stage.presence_phase in ("empty", "leaving"):
+            room_stage.walk_in_companion()
+            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} is walking in!")
+        else:
+            room_stage.enter_empty_room(instant=False)
+            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} stepped out (Empty Room).")
+        canvas.queue_draw()
+    step_out_btn.connect("clicked", _on_step_out)
+    r_opts.pack_start(step_out_btn, False, False, 0)
+    room_box.pack_start(r_opts, False, False, 0)
+
+    r_opts2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     scope_tap_cb = Gtk.CheckButton(label="Live desktop audio scope (PipeWire/Pulse)")
     scope_tap_cb.set_active(bool(sound_engine.scope_monitor.desktop_tap_active))
 
@@ -631,7 +652,7 @@ def open_decor_dialog(ctx: dict) -> None:
             status_lbl.set_text("Live desktop audio scope stopped.")
 
     scope_tap_cb.connect("toggled", _on_scope_tap_toggled)
-    r_opts.pack_start(scope_tap_cb, False, False, 0)
+    r_opts2.pack_start(scope_tap_cb, False, False, 0)
     jukebox_btn = Gtk.Button(label="Boombox: Play/Pause")
     jukebox_btn.connect(
         "clicked",
@@ -643,8 +664,8 @@ def open_decor_dialog(ctx: dict) -> None:
             )[1]
         ),
     )
-    r_opts.pack_start(jukebox_btn, False, False, 0)
-    room_box.pack_start(r_opts, False, False, 0)
+    r_opts2.pack_start(jukebox_btn, False, False, 0)
+    room_box.pack_start(r_opts2, False, False, 0)
     room_frame.add(room_box)
     area.pack_start(room_frame, False, False, 0)
 
@@ -907,6 +928,8 @@ def open_decor_dialog(ctx: dict) -> None:
         decor_stage.pinned_agents = [aid for aid, cb in agent_checks.items() if cb.get_active()]
         decor_stage.auto_hook_agents = auto_cb.get_active()
         room_stage.enabled = room_en_cb.get_active()
+        room_stage.room_25d_enabled = room_25d_cb.get_active()
+        room_stage.empty_room_walkin = empty_walkin_cb.get_active()
         sel_wp = wp_combo.get_active_id() or "auto"
         if sel_wp in unlocked_now["wallpapers"]:
             room_stage.wallpaper_id = sel_wp
@@ -929,6 +952,8 @@ def open_decor_dialog(ctx: dict) -> None:
         ctx["save_voice_decor"]()
         if hasattr(canvas, "clear_furniture_style_cache"):
             canvas.clear_furniture_style_cache()
+        if callable(ctx.get("sync_bubble_host")):
+            ctx["sync_bubble_host"]()
         if canvas.refresh_canvas_size():
             state["last_mascot_h"] = None
             mascot_win.resize(1, 1)
@@ -942,7 +967,7 @@ def open_decor_dialog(ctx: dict) -> None:
         + list(custom_back_checks.values())
         + list(custom_fore_checks.values())
         + list(agent_checks.values())
-        + [auto_cb, room_en_cb, pi_cb, gv_cb]
+        + [auto_cb, room_en_cb, pi_cb, gv_cb, room_25d_cb, empty_walkin_cb]
     ):
         cb.connect("toggled", _apply_decor_changes)
     wp_combo.connect("changed", _apply_decor_changes)

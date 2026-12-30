@@ -242,6 +242,7 @@ DEFAULT_SANCTUARY: Dict[str, Any] = {
     "partial_checkins": 0,
     "total_commission_xp": 0,
     "last_game_night_xp_date": "",
+    "last_pet_xp_date": "",
     "passed_exams": {},
     "unlocked_rewards": [],
 }
@@ -378,6 +379,7 @@ def _normalize_sanctuary(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     out["partial_checkins"] = max(0, int(src.get("partial_checkins", 0) or 0))
     out["total_commission_xp"] = max(0, int(src.get("total_commission_xp", 0) or 0))
     out["last_game_night_xp_date"] = str(src.get("last_game_night_xp_date") or "").strip()[:10]
+    out["last_pet_xp_date"] = str(src.get("last_pet_xp_date") or "").strip()[:10]
 
     raw_exams = src.get("passed_exams")
     passed_exams: Dict[str, List[str]] = {}
@@ -579,6 +581,31 @@ def claim_daily_game_night_xp(
             "already_claimed_today": True,
         }
     sanc["last_game_night_xp_date"] = day
+    save_player_sanctuary(sanc, rooms_dir=rooms_dir)
+    return {
+        "awarded": True,
+        "xp": max(0, int(xp or 0)),
+        "date": day,
+        "already_claimed_today": False,
+    }
+
+
+def claim_daily_pet_xp(
+    today_str: Optional[str] = None,
+    xp: int = 1,
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Allow tactile petting Bond XP once per calendar day."""
+    day = str(today_str or date.today().isoformat()).strip()[:10]
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    if sanc.get("last_pet_xp_date") == day:
+        return {
+            "awarded": False,
+            "xp": 0,
+            "date": day,
+            "already_claimed_today": True,
+        }
+    sanc["last_pet_xp_date"] = day
     save_player_sanctuary(sanc, rooms_dir=rooms_dir)
     return {
         "awarded": True,

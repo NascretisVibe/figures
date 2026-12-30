@@ -260,6 +260,56 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
         }}
         .figures-themed {{
             border-color: {accent_border};
+        }}
+        window.figures-chat-window {{
+            background-color: {bg};
+            color: {text};
+        }}
+        .figures-chat-window label,
+        .figures-chat-window checkbutton,
+        .figures-chat-window frame > label {{
+            color: {text};
+        }}
+        .figures-chat-window textview,
+        .figures-chat-window textview text {{
+            background-color: {surface};
+            color: {text};
+        }}
+        .figures-chat-window entry,
+        .figures-chat-window spinbutton,
+        .figures-chat-window combobox button {{
+            background-color: {surface};
+            color: {text};
+            border: 1px solid {accent_border};
+            border-radius: {entry_radius}px;
+        }}
+        .figures-chat-window button {{
+            background-color: {accent_soft};
+            color: {text};
+            border: 1px solid {accent_border};
+            border-radius: {btn_radius}px;
+        }}
+        .figures-chat-window button:hover,
+        .figures-chat-window button:checked {{
+            background-color: {accent_border};
+        }}
+        .figures-chat-window button.suggested-action {{
+            background-color: {accent};
+            border-color: {accent};
+        }}
+        .figures-chat-window frame > border {{
+            border-color: {accent_border};
+            border-radius: {btn_radius}px;
+        }}
+        .figures-chat-window notebook > header {{
+            background-color: {surface};
+        }}
+        .figures-chat-window notebook tab:checked {{
+            border-bottom: 2px solid {accent};
+        }}
+        .figures-chat-window scrollbar slider {{
+            background-color: {accent_border};
+            border-radius: 6px;
         }}{extra_block}
     """
 

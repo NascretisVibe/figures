@@ -119,6 +119,43 @@ def apply_cadence_to_speech_text(text: str, cadence: str = "syllable") -> str:
             out_parts.append("".join(nuc[:3]))
     return " ".join(out_parts)
 
+
+def format_collapsible_bubble_text(
+    text: str,
+    max_chars: int = 160,
+    max_lines: int = 3,
+) -> Dict[str, object]:
+    """Return preview & full text metadata so long bubbles stay compact & collapsible."""
+    clean = str(text or "").strip()
+    if not clean:
+        return {"collapsible": False, "preview": "", "full": "", "hidden_lines": 0}
+    lines = [ln for ln in clean.splitlines() if ln.strip()]
+    too_many_lines = len(lines) > max(1, int(max_lines))
+    too_long = len(clean) > max(40, int(max_chars))
+    if not too_many_lines and not too_long:
+        return {"collapsible": False, "preview": clean, "full": clean, "hidden_lines": 0}
+    if too_many_lines:
+        head_lines = lines[: max(1, int(max_lines))]
+        preview = "\n".join(head_lines)
+        if len(preview) > int(max_chars):
+            preview = preview[: int(max_chars) - 1].rstrip() + "…"
+        else:
+            preview = preview + "…"
+        hidden = max(1, len(lines) - len(head_lines))
+    else:
+        cut = clean[: int(max_chars) - 1]
+        sp = cut.rfind(" ")
+        if sp > int(max_chars) * 0.55:
+            cut = cut[:sp]
+        preview = cut.rstrip() + "…"
+        hidden = 1
+    return {
+        "collapsible": True,
+        "preview": preview,
+        "full": clean,
+        "hidden_lines": hidden,
+    }
+
 DEFAULT_EXTERNAL_AUDIO_ROOT = Path.home() / "Desktop" / "other stuff"
 _DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ai_gimp_addons" / "config.json"
 

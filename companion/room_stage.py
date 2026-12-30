@@ -17,6 +17,64 @@ import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .commissions import active_xp_cap_for, load_player_sanctuary
+
+# Bridge-backed props that show a small top-right warning badge until setup/live.
+PROP_BRIDGE_MAP: Dict[str, str] = {
+    "mini_browser": "firefox",
+    "jd_tray": "jdownloader",
+    "tas_stopwatch": "libtas",
+    "blender_monkey": "blender",
+    "godot_gear": "godot",
+    "scratch_blocks": "scratch",
+    "audio_scope": "audacity",
+    "synth_deck": "lmms",
+    "cachy_fan": "cachyos",
+    "vector_nib": "inkscape",
+    "easel": "gimp",
+    "palette_tray": "krita",
+    "git_terminal_desk": "github_copilot",
+    "obsidian_crystal_shelf": "obsidian",
+    "film_reel_rack": "video_player",
+    "pixel_tablet": "libresprite",
+    "kdenlive_clapper": "kdenlive",
+    "steam_parcel_box": "steam",
+    "steam_deck_dock": "steam",
+}
+
+
+def prop_needs_setup(
+    prop_id: str,
+    live_states: Optional[Dict[str, Any]] = None,
+    cache: Optional[Dict[str, Any]] = None,
+    now_s: float = 0.0,
+    ttl_s: float = 20.0,
+) -> Tuple[bool, str]:
+    """Return ``(needs_setup, status)`` for bridge-backed room props (cached cleanly)."""
+    target_app = PROP_BRIDGE_MAP.get(str(prop_id or "").strip().lower())
+    if not target_app:
+        return False, ""
+    live = (live_states or {}).get(target_app) if isinstance(live_states, dict) else None
+    has_live = isinstance(live, dict) and bool(live)
+    if has_live:
+        if isinstance(cache, dict):
+            cache[target_app] = (float(now_s), False, "live")
+        return False, "live"
+    if isinstance(cache, dict) and target_app in cache:
+        ts_c, need_c, st_c = cache[target_app]
+        if (float(now_s) - float(ts_c)) < float(ttl_s):
+            return bool(need_c), str(st_c)
+    try:
+        from .bridge_setup import inspect_bridge_setup
+
+        info = inspect_bridge_setup(target_app, live_state=live)
+        has_br = bool(info.get("has_bridge", False))
+        st = str(info.get("status") or "")
+        need = bool(has_br and st not in ("live", "installed", "not_required"))
+    except Exception:
+        need, st = False, ""
+    if isinstance(cache, dict):
+        cache[target_app] = (float(now_s), need, st)
+    return need, st
 from .decor import (
     DEFAULT_ASSETS_DIR,
     DEFAULT_ROOMS_DIR,
@@ -156,6 +214,15 @@ class InteractiveRoomStage:
         self.on_guest_clicked = on_guest_clicked
 
         self.enabled: bool = False
+        self.room_25d_enabled: bool = True
+        self.empty_room_walkin: bool = False
+        self.mascot_depth_z: float = 0.58
+        self.mascot_target_z: float = 0.58
+        self.presence_phase: str = "present"  # empty | entering | present | leaving
+        self.presence_progress: float = 1.0
+        self.presence_side: int = -1
+        self.on_presence_left: Optional[Callable[[], None]] = None
+        self._bridge_setup_cache: Dict[str, Any] = {}
         self.wallpaper_id: str = "auto"
         self.furniture_style: str = "auto"
         self.playful_interrupt: bool = False
@@ -208,6 +275,8 @@ class InteractiveRoomStage:
         d = decor if isinstance(decor, dict) else {}
         furn_map = self._furn_lookup()
         self.enabled = bool(d.get("room_mode_enabled", False))
+        self.room_25d_enabled = bool(d.get("room_25d_enabled", True))
+        self.empty_room_walkin = bool(d.get("empty_room_walkin", False))
         wp = str(d.get("room_wallpaper") or "auto").strip().lower()
         self.wallpaper_id = wp if wp in _WP_MAP else "auto"
         fs = str(d.get("room_furniture_style") or "auto").strip().lower()
@@ -240,6 +309,8 @@ class InteractiveRoomStage:
     def export_to_decor(self) -> Dict[str, Any]:
         return {
             "room_mode_enabled": bool(self.enabled),
+            "room_25d_enabled": bool(self.room_25d_enabled),
+            "empty_room_walkin": bool(self.empty_room_walkin),
             "room_wallpaper": self.wallpaper_id,
             "room_furniture_style": self.furniture_style,
             "room_playful_interrupt": bool(self.playful_interrupt),
@@ -260,6 +331,46 @@ class InteractiveRoomStage:
 
     def _floor_y(self) -> float:
         return max(40.0, self.stage_h - 10.0)
+
+    def floor_band(self) -> Tuple[float, float]:
+        """Return ``(top_y, bottom_y)`` walkable 2.5D floor strip coordinates."""
+        top_y = max(36.0, self.stage_h * 0.69)
+        bot_y = max(top_y + 18.0, self.stage_h - 8.0)
+        return top_y, bot_y
+
+    def project_floor_depth(self, z_norm: float) -> Tuple[float, float]:
+        """Map normalized depth ``z`` (0=back wall, 1=front edge) to ``(foot_y, depth_scale)``."""
+        z = max(0.0, min(1.0, float(z_norm)))
+        top_y, bot_y = self.floor_band()
+        foot_y = top_y + (bot_y - top_y) * z
+        depth_scale = 0.78 + 0.28 * z
+        return foot_y, depth_scale
+
+    def set_mascot_depth_target(self, z_norm: float) -> None:
+        self.mascot_target_z = max(0.12, min(0.94, float(z_norm)))
+
+    def enter_empty_room(self, instant: bool = False) -> None:
+        self.on_presence_left = None
+        if instant:
+            self.presence_phase = "empty"
+            self.presence_progress = 0.0
+        elif self.presence_phase != "empty":
+            self.presence_phase = "leaving"
+
+    def walk_in_companion(self, side: int = -1) -> None:
+        self.on_presence_left = None
+        self.presence_side = -1 if int(side or -1) < 0 else 1
+        self.presence_phase = "entering"
+        self.presence_progress = 0.0
+
+    def walk_out_and_then(self, on_left_cb: Optional[Callable[[], None]] = None, side: int = 1) -> None:
+        self.presence_side = -1 if int(side or 1) < 0 else 1
+        if self.presence_phase == "empty":
+            if callable(on_left_cb):
+                on_left_cb()
+            return
+        self.on_presence_left = on_left_cb
+        self.presence_phase = "leaving"
 
     def _home_pos_for(self, prop_id: str) -> Tuple[float, float]:
         info = self._furn_lookup().get(prop_id) or {}
@@ -487,6 +598,25 @@ class InteractiveRoomStage:
         self.elapsed_s += dt
         floor_y = self._floor_y()
 
+        # Smooth 2.5D depth interpolation
+        dz = self.mascot_target_z - self.mascot_depth_z
+        if abs(dz) > 0.002:
+            self.mascot_depth_z += dz * min(1.0, dt * 2.2)
+
+        # Empty-room walk-in / walk-out doorway state machine
+        if self.presence_phase == "entering":
+            self.presence_progress = min(1.0, self.presence_progress + dt * 1.65)
+            if self.presence_progress >= 1.0:
+                self.presence_phase = "present"
+        elif self.presence_phase == "leaving":
+            self.presence_progress = max(0.0, self.presence_progress - dt * 2.0)
+            if self.presence_progress <= 0.0:
+                self.presence_phase = "empty"
+                cb = self.on_presence_left
+                self.on_presence_left = None
+                if callable(cb):
+                    cb()
+
         # Update visiting guest timer & cheerful idle hop
         if self.guest is not None:
             self.guest["remaining_s"] = max(0.0, float(self.guest["remaining_s"]) - dt)
@@ -673,8 +803,10 @@ class InteractiveRoomStage:
         mascot_w: float,
         mascot_h: float,
         hour: Optional[int] = None,
+        live_states: Optional[Dict[str, Any]] = None,
+        mascot_offset_x: float = 0.0,
     ) -> Dict[str, Any]:
-        """Compute all 4 diorama layers cleanly without any GUI dependencies."""
+        """Compute all 4 diorama layers + 2.5D depth sorting & setup badges without GUI deps."""
         self.set_geometry(width, height, anchor_x, anchor_y, mascot_w, mascot_h)
         resolved_wp = default_wallpaper_for_app(self.app_id) if self.wallpaper_id == "auto" else self.wallpaper_id
         wp_meta = _WP_MAP.get(resolved_wp) or _WP_MAP["studio_loft"]
@@ -686,6 +818,7 @@ class InteractiveRoomStage:
         )
         circ = circadian_phase_for_hour(hour=hour)
         floor_y = self._floor_y()
+        top_y, bot_y = self.floor_band()
         style_hint = style_hint_for_app(self.app_id)
         resolved_fstyle = resolve_furniture_style(self.furniture_style, self.app_id)
         furn_map = self._furn_lookup()
@@ -699,14 +832,20 @@ class InteractiveRoomStage:
             if info.get("category") != "custom" and fid not in unlocked:
                 continue
             bx, by, bsz = self._back_item_pos(fid, idx)
+            need_s, st_s = prop_needs_setup(
+                fid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s
+            )
             back_furniture.append(
                 {
                     "id": fid,
                     "x": bx,
                     "y": by,
+                    "sort_y": by,
                     "size": bsz,
                     "style_hint": style_hint,
                     "furniture_style": resolved_fstyle,
+                    "needs_setup": need_s,
+                    "setup_status": st_s,
                     "asset_path": resolve_decor_asset_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "mesh_path": resolve_decor_mesh_path("furniture", fid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "spin_angle": self.elapsed_s * 1.1,
@@ -722,6 +861,7 @@ class InteractiveRoomStage:
                 "sprite_path": self.guest.get("sprite_path"),
                 "x": max(38.0, anchor_x - mascot_w * 0.56),
                 "y": floor_y - 4.0 - hop,
+                "sort_y": floor_y - 4.0,
                 "size": min(86.0, mascot_h * 0.46),
                 "bubble_text": self.guest.get("bubble_text", ""),
                 "remaining_s": self.guest["remaining_s"],
@@ -732,11 +872,15 @@ class InteractiveRoomStage:
             glow = 0.0
             if body.get("active_tool"):
                 glow = 0.65 + 0.30 * math.sin(self.elapsed_s * 5.0)
+            need_s, st_s = prop_needs_setup(
+                pid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s
+            )
             fore_props.append(
                 {
                     "id": pid,
                     "x": body["x"],
                     "y": body["y"],
+                    "sort_y": body["y"],
                     "size": body["size"],
                     "angle": body["angle"],
                     "active_tool": bool(body.get("active_tool")),
@@ -746,15 +890,52 @@ class InteractiveRoomStage:
                     "glow_alpha": glow,
                     "style_hint": style_hint,
                     "furniture_style": resolved_fstyle,
+                    "needs_setup": need_s,
+                    "setup_status": st_s,
                     "asset_path": resolve_decor_asset_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "mesh_path": resolve_decor_mesh_path("furniture", pid, self.app_id, assets_dir=self.assets_dir, rooms_dir=self.rooms_dir),
                     "spin_angle": self.elapsed_s * 1.25,
                 }
             )
 
+        # 2.5D companion floor depth & doorway slide-in/out offset
+        if self.room_25d_enabled:
+            foot_y, d_scale = self.project_floor_depth(self.mascot_depth_z)
+        else:
+            foot_y, d_scale = float(anchor_y), 1.0
+        span_slide = self.stage_w * 0.62 + mascot_w * 0.45
+        p_ease = 1.0 - (1.0 - self.presence_progress) ** 2
+        if self.presence_phase == "empty":
+            slide_dx = self.presence_side * span_slide
+            facing_ov = None
+        elif self.presence_phase == "entering":
+            slide_dx = self.presence_side * (1.0 - p_ease) * span_slide
+            facing_ov = 1 if self.presence_side < 0 else -1
+        elif self.presence_phase == "leaving":
+            slide_dx = self.presence_side * (1.0 - p_ease) * span_slide
+            facing_ov = -1 if self.presence_side < 0 else 1
+        else:
+            slide_dx = 0.0
+            facing_ov = None
+
+        mascot_25d = {
+            "visible": self.presence_phase != "empty",
+            "phase": self.presence_phase,
+            "offset_x": slide_dx + float(mascot_offset_x or 0.0),
+            "slide_dx": slide_dx,
+            "foot_y": foot_y,
+            "depth_z": self.mascot_depth_z,
+            "depth_scale": d_scale,
+            "facing_override": facing_ov,
+            "walking_override": self.presence_phase in ("entering", "leaving"),
+        }
+
         lvl, cur_in_lvl, span = _bond_level(self.bond_xp)
         return {
             "enabled": self.enabled,
+            "room_25d_enabled": self.room_25d_enabled,
+            "floor_band": {"top_y": top_y, "bottom_y": bot_y},
+            "mascot_25d": mascot_25d,
             "bond": {"xp": self.bond_xp, "level": lvl, "xp_in_level": cur_in_lvl, "xp_span": span},
             "backdrop": {
                 "wallpaper_id": resolved_wp,

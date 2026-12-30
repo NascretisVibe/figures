@@ -416,16 +416,34 @@ def build_mascot_context_menu(ctx: dict):
     def _on_quick_room_toggle(item):
         room_stage.enabled = bool(item.get_active())
         ctx["save_voice_decor"]()
+        if callable(ctx.get("sync_bubble_host")):
+            ctx["sync_bubble_host"]()
         if canvas.refresh_canvas_size():
             state["last_mascot_h"] = None
             mascot_win.resize(1, 1)
         canvas.queue_draw()
 
     m_room_mode.connect("toggled", _on_quick_room_toggle)
+    m_step_out = Gtk.MenuItem(
+        label="Invite Companion Into Room" if room_stage.presence_phase in ("empty", "leaving") else "Step Out (Empty Room)"
+    )
+    def _on_step_out_menu(_i):
+        if not room_stage.enabled:
+            room_stage.enabled = True
+            if callable(ctx.get("sync_bubble_host")):
+                ctx["sync_bubble_host"]()
+        if room_stage.presence_phase in ("empty", "leaving"):
+            room_stage.walk_in_companion()
+            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} is walking in!")
+        else:
+            room_stage.enter_empty_room(instant=False)
+            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} stepped out (Empty Room).")
+        canvas.queue_draw()
+    m_step_out.connect("activate", _on_step_out_menu)
     m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
     m_decor.connect("activate", lambda _i: ctx["open_decor"]())
     _pmode_menu = get_practice_mode(state["app_id"])
-    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_commissions, m_hub, m_room_mode, m_decor]
+    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_commissions, m_hub, m_room_mode, m_step_out, m_decor]
     if _pmode_menu != "hidden":
         m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
         m_practice.connect("activate", lambda _i: ctx["open_practice"]())
