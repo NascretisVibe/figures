@@ -220,6 +220,28 @@ COMPANION_SIGNATURE_MODES: Dict[str, List[Dict[str, Any]]] = {
             "builtin": True,
         },
     ],
+    "lmms": [
+        {
+            "mode_id": "beat_coach",
+            "label": "Beginner Beat & Groove Coach",
+            "prompt": (
+                "Mode: Beginner Beat & Groove Coach. Keep every tip bite-sized around Beat+Bassline patterns, "
+                "Piano Roll scale highlighting, kick/snare placement, and starter .mmp templates."
+            ),
+            "use_rag": True,
+            "builtin": True,
+        },
+        {
+            "mode_id": "synth_lab",
+            "label": "Synth & FX Mixing Lab",
+            "prompt": (
+                "Mode: Synth & FX Mixing Lab. Help shape TripleOscillator/NEScaline patches, FX Mixer channel routing, "
+                "headroom/Limiter chains, and PipeWire/EasyEffects stability."
+            ),
+            "use_rag": True,
+            "builtin": True,
+        },
+    ],
     "libresprite": [
         {
             "mode_id": "art_coach",

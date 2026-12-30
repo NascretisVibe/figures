@@ -61,6 +61,13 @@ from .room_life import (
     load_room_life,
     simulate_offscreen_activity,
 )
+from .narrators import (
+    analyze_audio_dsp,
+    capture_desktop_audio_wav,
+    run_audio_narrator,
+    run_visual_narrator,
+)
+from .voice_engines import render_purple_trombone_beatbox_wav
 from .game_night import (
     CorridorPokerGame,
     CorridorUnoGame,
@@ -385,6 +392,11 @@ __all__ = [
     "resolve_character_style_dir",
     "resolve_decor_asset_path",
     "resolve_voice_for_mood",
+    "render_purple_trombone_beatbox_wav",
+    "analyze_audio_dsp",
+    "capture_desktop_audio_wav",
+    "run_audio_narrator",
+    "run_visual_narrator",
     "retrieve_scoped_context",
     "rollback_kameleon_latest",
     "save_kameleon_profile",

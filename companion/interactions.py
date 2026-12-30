@@ -18,9 +18,9 @@ BUILTIN_INTERACTIONS: List[Dict[str, Any]] = [
         "cooldown_s": 240.0,
         "mood": "sleepy",
         "speech_lines": [
-            "*stretches* Good moment to save your work.",
-            "Quick breather—grab a sip of water if you've been locked in.",
-            "*yawn* Still hanging out here whenever you need a hand.",
+            "*stretches quietly* Take your time—no rush at all.",
+            "*tiny yawn* Grab a sip of water whenever you hit a good pause.",
+            "*adjusts desk chair* Cozy quiet session so far.",
         ],
         "motion_trigger": "poke",
         "particles": "z",
@@ -35,8 +35,8 @@ BUILTIN_INTERACTIONS: List[Dict[str, Any]] = [
         "cooldown_s": 180.0,
         "mood": "thinking",
         "speech_lines": [
-            "Still vibing over here.",
-            "Checking what you're cooking up...",
+            "*tinkers with a tiny doodle in the corner*",
+            "*hums softly while looking around*",
         ],
         "motion_trigger": "spin_gaze",
         "particles": "question",
@@ -218,6 +218,22 @@ BUILTIN_INTERACTIONS: List[Dict[str, Any]] = [
         ],
         "motion_trigger": "poke",
         "particles": "sparkle",
+        "sound_event": "",
+    },
+    {
+        "id": "lmms_groove_check",
+        "app_ids": ["lmms"],
+        "label": "Groove & Mixer Check",
+        "description": "Quick low-key beatmaking or headroom tip while LMMS is open.",
+        "intrusive": False,
+        "cooldown_s": 300.0,
+        "mood": "happy",
+        "speech_lines": [
+            "Right-click a Piano Roll key -> 'Mark current scale' so stray notes never fight your groove.",
+            "Route drums into one FX channel (`F9`) with a gentle Limiter so the Master stays crisp.",
+        ],
+        "motion_trigger": "happy_dance",
+        "particles": "pixel_note",
         "sound_event": "",
     },
     {
@@ -412,25 +428,42 @@ class AutonomyScheduler:
         decor: Optional[Dict[str, Any]],
         rooms_dir=None,
         rng: Optional[random.Random] = None,
-        min_global_interval_s: float = 110.0,
+        min_global_interval_s: Optional[float] = None,
         available_states=None,
+        app_active: Optional[bool] = None,
+        force: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Pick an eligible unprompted interaction respecting global/per-item cooldowns and intrusive lock."""
+        """Pick an eligible unprompted interaction respecting idle chatter mode, cooldowns, and intrusive lock."""
         clean_id = sanitize_room_id(app_id)
         now = float(now_s)
-        last_g = self._last_global_ts.get(clean_id)
-        if last_g is not None and (now - last_g) < float(min_global_interval_s):
-            return None
+        chatter_mode = str((decor or {}).get("idle_chatter_mode") or "contextual").strip().lower()
+        if not force:
+            if chatter_mode == "quiet":
+                return None
+            if chatter_mode == "contextual" and app_active is False:
+                return None
+            if min_global_interval_s is not None and float(min_global_interval_s) != 110.0:
+                eff_interval = float(min_global_interval_s)
+            else:
+                eff_interval = {
+                    "contextual": 420.0,
+                    "relaxed": 600.0,
+                    "lively": 150.0,
+                }.get(chatter_mode, 420.0)
+            last_g = self._last_global_ts.get(clean_id)
+            if last_g is not None and (now - last_g) < eff_interval:
+                return None
 
         r = rng or random
         eligible = []
         for item in self.list_interactions(clean_id, rooms_dir=rooms_dir):
             if not self.is_allowed(item, decor):
                 continue
-            key = (clean_id, item["id"])
-            last_i = self._last_item_ts.get(key)
-            if last_i is not None and (now - last_i) < float(item["cooldown_s"]):
-                continue
+            if not force:
+                key = (clean_id, item["id"])
+                last_i = self._last_item_ts.get(key)
+                if last_i is not None and (now - last_i) < float(item["cooldown_s"]):
+                    continue
             eligible.append(item)
         if not eligible:
             return None

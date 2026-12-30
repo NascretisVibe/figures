@@ -268,6 +268,12 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "get_labels": "read_only",
         "get_clips": "read_only",
         "get_boxes": "read_only",
+        "search_plugins": "read_only",
+        "describe_plugin": "read_only",
+        "list_nyquist_plugins": "read_only",
+        "list_macro_packs": "read_only",
+        "analyze_wav": "read_only",
+        "search_assets": "read_only",
         "play": "assisted",
         "pause": "assisted",
         "stop": "assisted",
@@ -277,6 +283,13 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "add_label": "assisted",
         "mute_track": "assisted",
         "solo_track": "assisted",
+        "install_nyquist_plugin": "assisted",
+        "install_nyquist_pack": "assisted",
+        "create_macro": "assisted",
+        "install_macro_pack": "assisted",
+        "mark_diagnostic_labels": "assisted",
+        "import_audio": "assisted",
+        "labels_to_kdenlive_guides": "assisted",
         "record_start": "user_mode",
         "normalize": "user_mode",
         "amplify": "user_mode",
@@ -292,7 +305,12 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
     "lmms": {
         "inspect_project": "read_only",
         "list_tracks": "read_only",
+        "check_audio_backend": "read_only",
+        "list_lmms_samples": "read_only",
+        "explain_project_structure": "read_only",
         "render_wav": "assisted",
+        "launch_lmms": "assisted",
+        "create_starter_project": "assisted",
         "set_bpm": "user_mode",
         "toggle_track_mute": "user_mode",
     },
@@ -350,10 +368,12 @@ _BRIDGE_ACTION_TIERS: Dict[str, Dict[str, str]] = {
         "list_starter_recipes": "read_only",
         "list_recipe_packs": "read_only",
         "list_eas_fonts": "read_only",
+        "search_assets": "read_only",
         "create_effect_group": "assisted",
         "install_recipe_pack": "assisted",
         "create_title_clip": "assisted",
         "add_guides_copy": "assisted",
+        "import_audacity_labels": "assisted",
         "launch_kdenlive": "assisted",
     },
     "github_copilot": {
@@ -467,6 +487,11 @@ def _build_app_bridge_tool_declaration(clean_app: str) -> Optional[Dict[str, Any
         desc_parts.append(
             "Use search_effects/describe_effect to look up real installed effect IDs, categories, and keyframeable sliders instead of guessing. "
             "Whenever calling create_effect_group or create_title_clip, explain each effect, slider, and keyframe in plain language so the user learns how to tweak it in Kdenlive."
+        )
+    if clean_app == "audacity":
+        desc_parts.append(
+            "Use search_plugins/describe_plugin to look up real installed Audacity effects, generators, analyzers, and macros instead of guessing. "
+            "Whenever creating Macros or installing Nyquist plugins, explain every step/slider clearly and remind the user to keep a Limiter (-1 to -2 dB) at the end for ear safety."
         )
     if clean_app == "steam":
         desc_parts.append(
@@ -1956,7 +1981,7 @@ def execute_agent_tool(
                     }
 
             if clean_app == "lmms":
-                if act == "render_wav" and params.get("output_path"):
+                if act in ("render_wav", "create_starter_project") and params.get("output_path"):
                     safe_out, p_err = _validate_bridge_file_path(
                         str(params["output_path"]), clean_app, allowed_roots, rooms_dir=rooms_dir
                     )

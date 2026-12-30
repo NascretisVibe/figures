@@ -14,7 +14,8 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 from .rooms import sanitize_room_id
 
 QUICK_GESTURES: Tuple[Tuple[str, str, str], ...] = (
-    ("peek", "👀 Peek", "Auto-grab tab screenshot / snapshot and ask companion to peek"),
+    ("peek", "👀 Peek", "Capture your actual desktop screen and narrate what's on display"),
+    ("listen", "👂 Listen", "Listen to 3s of live desktop audio via Audio Narrator (DSP + optional audio model)"),
     ("interact", "🤝 Interact", "Trigger a fun companion interaction right now (0 API tokens)"),
     ("thanks", "👍 Thanks", "Quick thanks & happy reaction (0 API tokens)"),
     ("wait", "⏳ Wait", "Pause check-ins for 5 min while you work/type (0 API tokens)"),

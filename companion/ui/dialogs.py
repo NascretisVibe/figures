@@ -1379,3 +1379,432 @@ def open_kdenlive_effects_dialog(ctx: dict) -> None:
     _run_search()
     dlg.connect("response", lambda d, _r: d.destroy())
     dlg.show_all()
+
+
+def open_audacity_finder_dialog(ctx: dict) -> None:
+    """Offline Audacity Plugin, Generator, Analyzer & Macro Finder + Starter Pack Installer."""
+    try:
+        from bridges.audacity.audacity_catalog import (
+            describe_audacity_plugin,
+            install_audacity_macro_pack,
+            install_nyquist_pack,
+            search_audacity_plugins,
+        )
+    except ImportError:
+        status_lbl = ctx.get("status_lbl")
+        if status_lbl is not None:
+            status_lbl.set_text("Audacity Audio Finder requires the optional Audacity bridge pack.")
+        return
+
+    Gtk = ctx["Gtk"]
+    chat_win = ctx["chat_win"]
+
+    dlg = Gtk.Dialog(
+        title="Audacity Guide — Audio Finder, Nyquist & Macro Packs",
+        transient_for=chat_win,
+        flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(780, 560)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_spacing(8)
+    area.set_border_width(10)
+
+    search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    query_entry = Gtk.Entry()
+    query_entry.set_placeholder_text("Describe what you want (e.g. 'weather radio', 'fix clipping', 'elemental sweep', 'stutter')...")
+    query_entry.set_hexpand(True)
+
+    type_combo = Gtk.ComboBoxText()
+    for tid, tlbl in (("all", "All"), ("Process", "Process"), ("Generate", "Generate"), ("Analyze", "Analyze"), ("Tool", "Tool"), ("Macro", "Macro")):
+        type_combo.append(tid, tlbl)
+    type_combo.set_active_id("all")
+
+    search_btn = Gtk.Button(label="Search")
+    search_btn.get_style_context().add_class("suggested-action")
+    search_row.pack_start(query_entry, True, True, 0)
+    search_row.pack_start(type_combo, False, False, 0)
+    search_row.pack_start(search_btn, False, False, 0)
+    area.pack_start(search_row, False, False, 0)
+
+    paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    paned.set_position(370)
+    paned.set_vexpand(True)
+
+    res_scroll = Gtk.ScrolledWindow()
+    res_scroll.set_min_content_width(300)
+    res_list = Gtk.ListBox()
+    res_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    res_scroll.add(res_list)
+    paned.add1(res_scroll)
+
+    detail_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    detail_box.set_border_width(4)
+    detail_view = Gtk.TextView()
+    detail_view.set_editable(False)
+    detail_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    detail_scroll = Gtk.ScrolledWindow()
+    detail_scroll.set_vexpand(True)
+    detail_scroll.add(detail_view)
+    detail_box.pack_start(detail_scroll, True, True, 0)
+
+    ask_btn = Gtk.Button(label="Ask Audacity Guide to Coach / Build")
+    detail_box.pack_start(ask_btn, False, False, 0)
+    paned.add2(detail_box)
+    area.pack_start(paned, True, True, 0)
+
+    pack_frame = Gtk.Frame(label="Starter Packs (Install to ~/.local/share/audacity/)")
+    pack_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    pack_row.set_border_width(6)
+    status_lbl = Gtk.Label(label="Ready — offline search covers installed Audacity plugins, Nyquist scripts & Macros.", xalign=0.0)
+    status_lbl.set_ellipsize(2)
+
+    ny_btn = Gtk.Button(label="Install Nyquist Pack (4)")
+    eas_m_btn = Gtk.Button(label="Install EAS Macros (3)")
+    voice_m_btn = Gtk.Button(label="Install Voice Macros (2)")
+
+    def _on_install_ny(_btn):
+        res = install_nyquist_pack(overwrite=True)
+        if res.get("ok"):
+            paths = "\n".join(f"- {it['name']} ({it['type']}): {it['path']}" for it in res.get("items") or [])
+            status_lbl.set_text(f"Installed {res['installed_count']} Nyquist plugins! Enable once via Tools -> Plugin Manager.")
+            detail_view.get_buffer().set_text(f"Installed Nyquist v4 Pack:\n{paths}\n\n{res.get('hint', '')}")
+        else:
+            status_lbl.set_text(f"Nyquist install failed: {res.get('error')}")
+
+    def _install_macro_pack_ui(pack_id: str):
+        res = install_audacity_macro_pack(pack_id, overwrite=True)
+        if res.get("ok"):
+            paths = "\n".join(f"- {it['name']}: {it['path']}" for it in res.get("items") or [])
+            status_lbl.set_text(f"Installed {res['installed_count']} macros from {res['name']}.")
+            detail_view.get_buffer().set_text(f"Installed {res['name']}:\n{paths}\n\n{res.get('hint', '')}")
+        else:
+            status_lbl.set_text(f"Macro install failed: {res.get('error')}")
+
+    ny_btn.connect("clicked", _on_install_ny)
+    eas_m_btn.connect("clicked", lambda _b: _install_macro_pack_ui("eas_audio_pack"))
+    voice_m_btn.connect("clicked", lambda _b: _install_macro_pack_ui("voice_cleanup_pack"))
+    for btn in (ny_btn, eas_m_btn, voice_m_btn):
+        pack_row.pack_start(btn, False, False, 0)
+    pack_frame.add(pack_row)
+    area.pack_start(pack_frame, False, False, 0)
+    area.pack_start(status_lbl, False, False, 0)
+
+    selected_state = {"name": ""}
+
+    def _show_detail(name: str):
+        info = describe_audacity_plugin(name)
+        if not info.get("ok"):
+            detail_view.get_buffer().set_text(str(info.get("error") or "No details."))
+            return
+        pl = info["plugin"]
+        selected_state["name"] = pl["name"]
+        rt = "Yes" if pl.get("realtime") else "No"
+        lines = [
+            f"{pl['name']}  [{pl['effect_type']}]",
+            f"Menu: {pl.get('menu_path')}",
+            f"Realtime preview: {rt}  |  Provider: {pl.get('provider')}",
+        ]
+        if pl.get("description"):
+            lines.append(f"\n{pl['description']}")
+        ctrls = pl.get("controls") or []
+        if ctrls:
+            lines.append("\nControls / Steps:")
+            for c in ctrls[:24]:
+                rng = f" ({c['min']}..{c['max']})" if (c.get("min") != "" or c.get("max") != "") else ""
+                dflt = f" default={c['default']}" if c.get("default") != "" else ""
+                lines.append(f"  • {c['label']} [{c['type']}]{rng}{dflt}")
+        if info.get("workflow_tip"):
+            lines.append(f"\n{info['workflow_tip']}")
+        detail_view.get_buffer().set_text("\n".join(lines))
+
+    def _run_search(*_args):
+        q = query_entry.get_text().strip()
+        et = type_combo.get_active_id() or "all"
+        out = search_audacity_plugins(q, effect_type=et, top_k=25)
+        for ch in list(res_list.get_children()):
+            res_list.remove(ch)
+        results = out.get("results") or []
+        status_lbl.set_text(f"Showing {len(results)} match(es) out of {out.get('total_indexed', 0)} indexed Audacity items.")
+        if not results:
+            row = Gtk.ListBoxRow()
+            row.add(Gtk.Label(label="(No matches — try noise, radio, clip, sweep, stutter, lufs)", xalign=0.0))
+            row.set_selectable(False)
+            res_list.add(row)
+            detail_view.get_buffer().set_text(out.get("workflow_tip") or "")
+        else:
+            for item in results:
+                rt_mark = " ⚡RT" if item.get("realtime") else ""
+                lbl = Gtk.Label(
+                    label=f"{item['name']}\n[{item['effect_type']} · {item['category']}{rt_mark}]",
+                    xalign=0.0,
+                )
+                lbl.set_margin_start(6)
+                lbl.set_margin_end(6)
+                lbl.set_margin_top(4)
+                lbl.set_margin_bottom(4)
+                row = Gtk.ListBoxRow()
+                row._plugin_name = item["name"]  # type: ignore[attr-defined]
+                row.add(lbl)
+                res_list.add(row)
+        res_list.show_all()
+        if results:
+            first_row = res_list.get_row_at_index(0)
+            if first_row is not None:
+                res_list.select_row(first_row)
+
+    def _on_row_selected(_lb, row):
+        if row is None:
+            return
+        pname = getattr(row, "_plugin_name", "")
+        if pname:
+            _show_detail(pname)
+
+    def _on_ask(_btn):
+        send_fn = ctx.get("send_prompt")
+        if not callable(send_fn):
+            status_lbl.set_text("Chat prompt hook unavailable in this context.")
+            return
+        q = query_entry.get_text().strip()
+        if selected_state["name"]:
+            prompt = (
+                f"Coach me on Audacity tool '{selected_state['name']}'"
+                + (f" for '{q}'" if q else "")
+                + ": explain the key sliders, a safe effect order (with ear-safe limiting), and offer a custom Macro or Nyquist tweak if useful."
+            )
+        else:
+            prompt = f"Help me design or pick Audacity effects/generators for: {q or 'radio/EAS voice and elemental sound effects'}"
+        send_fn(prompt)
+        status_lbl.set_text("Sent coaching request to Audacity Guide!")
+
+    res_list.connect("row-selected", _on_row_selected)
+    search_btn.connect("clicked", _run_search)
+    query_entry.connect("activate", _run_search)
+    type_combo.connect("changed", _run_search)
+    ask_btn.connect("clicked", _on_ask)
+
+    _run_search()
+    dlg.connect("response", lambda d, _r: d.destroy())
+    dlg.show_all()
+
+
+def open_asset_finder_dialog(ctx: dict) -> None:
+    """Shared offline cross-app Asset Finder (EASyKIT, Kdenlive titles/effects, Audacity macros/plugins & custom dirs)."""
+    from companion.asset_finder import (
+        add_asset_root,
+        build_audio_preview_cmd,
+        load_asset_roots,
+        open_asset_in_app,
+        search_assets,
+    )
+
+    Gtk = ctx["Gtk"]
+    chat_win = ctx["chat_win"]
+    proc_holder = {"proc": None}
+
+    def _stop_preview():
+        pr = proc_holder.get("proc")
+        if pr is not None and pr.poll() is None:
+            try:
+                pr.terminate()
+            except OSError:
+                pass
+        proc_holder["proc"] = None
+
+    dlg = Gtk.Dialog(
+        title="Figures — Shared Asset Finder (EASyKIT · Kdenlive · Audacity)",
+        transient_for=chat_win,
+        flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(820, 560)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_spacing(8)
+    area.set_border_width(10)
+
+    filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    query_entry = Gtk.Entry()
+    query_entry.set_placeholder_text("Search assets (e.g. 'weather', 'hum', 'dasdec', 'crawl', 'emnet', 'vhs')...")
+    query_entry.set_hexpand(True)
+
+    cat_combo = Gtk.ComboBoxText()
+    for cid, clbl in (
+        ("all", "All"),
+        ("audio", "Audio"),
+        ("title", "Titles"),
+        ("effect", "Effects"),
+        ("image_psd", "Images/PSD"),
+        ("macro", "Macros"),
+        ("plugin", "Nyquist"),
+        ("font", "Fonts"),
+    ):
+        cat_combo.append(cid, clbl)
+    cat_combo.set_active_id("all")
+
+    root_combo = Gtk.ComboBoxText()
+
+    def _refresh_root_combo(keep_active="all"):
+        root_combo.remove_all()
+        root_combo.append("all", "All Roots")
+        for rt in load_asset_roots():
+            root_combo.append(rt["label"], rt["label"])
+        if not root_combo.set_active_id(keep_active):
+            root_combo.set_active_id("all")
+
+    _refresh_root_combo()
+    search_btn = Gtk.Button(label="Search")
+    search_btn.get_style_context().add_class("suggested-action")
+
+    filter_row.pack_start(query_entry, True, True, 0)
+    filter_row.pack_start(cat_combo, False, False, 0)
+    filter_row.pack_start(root_combo, False, False, 0)
+    filter_row.pack_start(search_btn, False, False, 0)
+    area.pack_start(filter_row, False, False, 0)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_vexpand(True)
+    res_list = Gtk.ListBox()
+    res_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    scroll.add(res_list)
+    area.pack_start(scroll, True, True, 0)
+
+    btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    preview_btn = Gtk.Button(label="▶ Preview Audio")
+    stop_btn = Gtk.Button(label="■ Stop")
+    import_aud_btn = Gtk.Button(label="Import to Audacity")
+    copy_btn = Gtk.Button(label="Copy Path")
+    open_dir_btn = Gtk.Button(label="Open Folder")
+    add_root_btn = Gtk.Button(label="Add Folder...")
+    for b in (preview_btn, stop_btn, import_aud_btn, copy_btn, open_dir_btn):
+        btn_row.pack_start(b, False, False, 0)
+    btn_row.pack_end(add_root_btn, False, False, 0)
+    area.pack_start(btn_row, False, False, 0)
+
+    status_lbl = Gtk.Label(label="Ready.", xalign=0.0)
+    status_lbl.set_ellipsize(2)
+    area.pack_start(status_lbl, False, False, 0)
+
+    selected_item = {"item": None}
+
+    def _run_search(*_args):
+        q = query_entry.get_text().strip()
+        cat = cat_combo.get_active_id() or "all"
+        rlbl = root_combo.get_active_id() or "all"
+        out = search_assets(q, category=cat, root_label="" if rlbl == "all" else rlbl, limit=60)
+        for ch in list(res_list.get_children()):
+            res_list.remove(ch)
+        results = out.get("results") or []
+        status_lbl.set_text(f"Found {len(results)} shown / {out.get('total_indexed', 0)} indexed across {len(out.get('roots_checked', []))} root(s).")
+        if not results:
+            row = Gtk.ListBoxRow()
+            row.add(Gtk.Label(label="(No matching assets found)", xalign=0.0))
+            row.set_selectable(False)
+            res_list.add(row)
+        else:
+            for item in results:
+                lbl = Gtk.Label(
+                    label=f"[{item['category']} · {item['root_label']}]  {item['name']}\n    {item['rel_path']}",
+                    xalign=0.0,
+                )
+                lbl.set_margin_start(6)
+                lbl.set_margin_end(6)
+                lbl.set_margin_top(3)
+                lbl.set_margin_bottom(3)
+                row = Gtk.ListBoxRow()
+                row._asset_item = item  # type: ignore[attr-defined]
+                row.add(lbl)
+                res_list.add(row)
+        res_list.show_all()
+
+    def _on_select(_lb, row):
+        selected_item["item"] = getattr(row, "_asset_item", None) if row is not None else None
+        it = selected_item["item"]
+        if it:
+            status_lbl.set_text(f"Selected: {it['path']}")
+
+    def _on_preview(_btn):
+        it = selected_item["item"]
+        if not it or it.get("category") != "audio":
+            status_lbl.set_text("Select an audio asset to preview.")
+            return
+        _stop_preview()
+        cmd = build_audio_preview_cmd(it["path"])
+        if not cmd:
+            status_lbl.set_text("No audio preview player (ffplay/paplay/aplay) found on PATH.")
+            return
+        try:
+            proc_holder["proc"] = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            status_lbl.set_text(f"Previewing: {it['name']}")
+        except OSError as exc:
+            status_lbl.set_text(f"Preview failed: {exc}")
+
+    def _on_import_audacity(_btn):
+        it = selected_item["item"]
+        if not it or it.get("category") != "audio":
+            status_lbl.set_text("Select an audio asset to import into Audacity.")
+            return
+        try:
+            from bridges.audacity.figures_audacity_bridge import execute_audacity_action
+            res = execute_audacity_action("import_audio", {"path": it["path"]})
+            status_lbl.set_text(
+                f"Imported to Audacity: {it['name']}" if res.get("ok") else f"Audacity import failed: {res.get('error')}"
+            )
+        except Exception as exc:
+            status_lbl.set_text(f"Audacity import error: {exc}")
+
+    def _on_copy(_btn):
+        it = selected_item["item"]
+        if not it:
+            return
+        try:
+            from gi.repository import Gdk
+            cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            cb.set_text(it["path"], -1)
+            status_lbl.set_text(f"Copied path: {it['path']}")
+        except Exception as exc:
+            status_lbl.set_text(f"Copy failed: {exc}")
+
+    def _on_open_folder(_btn):
+        it = selected_item["item"]
+        if not it:
+            return
+        res = open_asset_in_app(it["path"], mode="folder")
+        status_lbl.set_text("Opened folder." if res.get("ok") else f"Open failed: {res.get('error')}")
+
+    def _on_add_root(_btn):
+        fc = Gtk.FileChooserDialog(
+            title="Add Asset Folder",
+            parent=dlg,
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        fc.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK:
+            chosen = fc.get_filename()
+            if chosen:
+                r = add_asset_root(chosen)
+                if r.get("ok"):
+                    _refresh_root_combo()
+                    _run_search()
+                    status_lbl.set_text(f"Added root: {chosen}")
+                else:
+                    status_lbl.set_text(f"Could not add root: {r.get('error')}")
+        fc.destroy()
+
+    res_list.connect("row-selected", _on_select)
+    search_btn.connect("clicked", _run_search)
+    query_entry.connect("activate", _run_search)
+    cat_combo.connect("changed", _run_search)
+    root_combo.connect("changed", _run_search)
+    preview_btn.connect("clicked", _on_preview)
+    stop_btn.connect("clicked", lambda _b: (_stop_preview(), status_lbl.set_text("Preview stopped.")))
+    import_aud_btn.connect("clicked", _on_import_audacity)
+    copy_btn.connect("clicked", _on_copy)
+    open_dir_btn.connect("clicked", _on_open_folder)
+    add_root_btn.connect("clicked", _on_add_root)
+
+    _run_search()
+    dlg.connect("response", lambda d, _r: (_stop_preview(), d.destroy()))
+    dlg.connect("destroy", lambda _d: _stop_preview())
+    dlg.show_all()

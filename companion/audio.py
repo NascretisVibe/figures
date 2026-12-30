@@ -42,6 +42,7 @@ from .voice_engines import (
     render_gibberlink_sentence_wav,
     render_klatt_vocoder_sentence_wav,
     render_oscilloscope_vocal_wav,
+    render_purple_trombone_beatbox_wav,
     render_samuel_sentence_wav,
     render_tracker_sentence_wav,
     render_tracker_snippet_wav,
@@ -65,6 +66,7 @@ SENTENCE_VOICE_MODES = (
     "oscilloscope_synth",
     "fm_chiptune",
     "klatt_vocoder",
+    "purple_beatbox",
     "wavetable",
     "microchop",
     "synth",
@@ -1140,7 +1142,7 @@ class SoundEngine:
                 return hit
             return self._wav_for(clean, variant=var), "synth"
 
-        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod", "fm_chiptune", "klatt_vocoder"):
+        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod", "fm_chiptune", "klatt_vocoder", "purple_beatbox"):
             out_path = self.cache_dir / f"char_{mode}_{clean}_{ord(ch) % 8}.wav"
             if not out_path.is_file():
                 try:
@@ -1160,6 +1162,8 @@ class SoundEngine:
                         render_fm_chiptune_sentence_wav(ch + "a", out_path)
                     elif mode == "klatt_vocoder":
                         render_klatt_vocoder_sentence_wav(ch + "a", out_path)
+                    elif mode == "purple_beatbox":
+                        render_purple_trombone_beatbox_wav(ch + "t", out_path)
                 except Exception:
                     pass
             if out_path.is_file():
@@ -1660,6 +1664,23 @@ class SoundEngine:
                 robot_mix=float(k_cfg.get("robot_mix", 0.75) if k_cfg.get("robot_mix") is not None else 0.75),
                 carrier_hz=float(k_cfg.get("carrier_hz", 135.0) or 135.0),
                 use_ipa=True if use_ipa else True,
+            )
+            if res is not None:
+                wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
+
+        elif mode == "purple_beatbox":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            pb_cfg = vparams.get("purple_beatbox") if isinstance(vparams.get("purple_beatbox"), dict) else {}
+            res = render_purple_trombone_beatbox_wav(
+                text,
+                out_path,
+                pitch=pitch_mult,
+                speed=speed_mult,
+                mood=mood,
+                tempo_bpm=float(pb_cfg.get("tempo_bpm", 116.0) or 116.0),
+                bass_depth=float(pb_cfg.get("bass_depth", 0.85) if pb_cfg.get("bass_depth") is not None else 0.85),
+                tract_wobble=float(pb_cfg.get("tract_wobble", 0.65) if pb_cfg.get("tract_wobble") is not None else 0.65),
+                groove_swing=float(pb_cfg.get("groove_swing", 0.15) if pb_cfg.get("groove_swing") is not None else 0.15),
             )
             if res is not None:
                 wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]

@@ -53,12 +53,14 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
     },
     "audacity": {
         "title": "Audacity · Audio Desk",
-        "description": "Noise reduction, EQ, headroom, and LUFS loudness checks.",
+        "description": "Search plugins, install Nyquist/Macro packs, browse EASyKIT/Kdenlive assets, and sync labels to Kdenlive.",
         "default_engine": "",
         "quick_actions": [
-            {"id": "aud_lufs", "label": "LUFS Check", "kind": "interaction", "payload": {"interaction_id": "audacity_lufs_check"}},
             {"id": "audacity_launch", "label": "▶ Launch Audacity", "kind": "launch_app", "payload": {"app_id": "audacity"}},
-            {"id": "aud_chain", "label": "FX Chain", "kind": "prompt", "payload": {"text": "Suggest a clean non-destructive voice mastering order in Audacity (HPF, noise reduction, compression, limiter, LUFS)."}},
+            {"id": "aud_finder", "label": "Audio Finder", "kind": "open_dialog", "payload": {"dialog": "audacity_finder"}},
+            {"id": "aud_assets", "label": "Asset Finder", "kind": "open_dialog", "payload": {"dialog": "asset_finder"}},
+            {"id": "aud_lufs", "label": "LUFS Check", "kind": "interaction", "payload": {"interaction_id": "audacity_lufs_check"}},
+            {"id": "aud_chain", "label": "FX / Nyquist", "kind": "prompt", "payload": {"text": "Show my available Audacity Nyquist plugins and Macro packs, and suggest what to try for either broadcast/EAS voice or elemental sound design."}},
             {"id": "aud_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "aud_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
             {"id": "aud_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
@@ -181,11 +183,15 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         ],
     },
     "lmms": {
-        "title": "LMMS · Synth Bench",
-        "description": "Launch LMMS (native/AppImage/Flatpak) and inspect .mmp/.mmpz tracks.",
+        "title": "Melodi · LMMS Synth Bench",
+        "description": "Launch LMMS (PipeWire/pw-jack safe), generate playable starter beats, browse samples, and inspect .mmp/.mmpz tracks.",
         "default_engine": "oscilloscope_crt",
         "quick_actions": [
             {"id": "lmms_launch", "label": "▶ Launch LMMS", "kind": "launch_app", "payload": {"app_id": "lmms"}},
+            {"id": "lmms_starter", "label": "Starter Beat", "kind": "prompt", "payload": {"text": "Ask which genre I want (lofi_hiphop, synthwave, chiptune_8bit, house_four_on_floor, dnb_jungle), then create a playable starter .mmp beat project with create_starter_project."}},
+            {"id": "lmms_audio_fix", "label": "PipeWire Audio Fix", "kind": "prompt", "payload": {"text": "Run check_audio_backend and tell me the cleanest LMMS audio setting alongside PipeWire and EasyEffects."}},
+            {"id": "lmms_inspect", "label": "Inspect .mmp", "kind": "prompt", "payload": {"text": "Run explain_project_structure on my latest LMMS project and suggest 1 next step."}},
+            {"id": "lmms_samples", "label": "Samples", "kind": "prompt", "payload": {"text": "Run list_lmms_samples to show a few fun drum and synth samples I can drag in."}},
             {"id": "lmms_bridge", "label": "Bridge Setup", "kind": "open_dialog", "payload": {"dialog": "bridge_setup"}},
             {"id": "lmms_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},
             {"id": "lmms_room", "label": "Room Hub", "kind": "open_dialog", "payload": {"dialog": "room_hub"}},
@@ -223,6 +229,7 @@ BUILTIN_MINI_APPS: Dict[str, Dict[str, Any]] = {
         "quick_actions": [
             {"id": "kdenlive_launch", "label": "▶ Launch Kdenlive", "kind": "launch_app", "payload": {"app_id": "kdenlive"}},
             {"id": "kdenlive_effects", "label": "Effect Finder", "kind": "open_dialog", "payload": {"dialog": "kdenlive_effects"}},
+            {"id": "kdenlive_assets", "label": "Asset Finder", "kind": "open_dialog", "payload": {"dialog": "asset_finder"}},
             {"id": "kdenlive_inspect", "label": "Inspect Project", "kind": "prompt", "payload": {"text": "Check my recent .kdenlive projects and inspect the newest timeline for tracks, missing clips, guides, and active effects."}},
             {"id": "kdenlive_preset", "label": "EAS / YTP Preset", "kind": "prompt", "payload": {"text": "List my Kdenlive starter recipes and installed EASyKIT fonts, then ask what custom effect stack or scrolling EAS title I want to build."}},
             {"id": "kdenlive_practice", "label": "Practice", "kind": "open_dialog", "payload": {"dialog": "practice"}},

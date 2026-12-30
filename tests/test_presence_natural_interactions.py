@@ -129,7 +129,7 @@ class TestPresenceAndNaturalInteractions(unittest.TestCase):
         self.assertFalse(buf.has_pending())
 
         gids = [g[0] for g in QUICK_GESTURES]
-        self.assertEqual(gids, ["peek", "interact", "thanks", "wait", "quiet", "brb"])
+        self.assertEqual(gids, ["peek", "listen", "interact", "thanks", "wait", "quiet", "brb"])
 
     def test_sleep_conditions_cachyos_resume_and_drowsy_fallback(self):
         from PIL import Image

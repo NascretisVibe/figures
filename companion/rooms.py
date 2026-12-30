@@ -87,6 +87,7 @@ DEFAULT_DECOR = {
     "proactive_enabled": False,
     "proactive_idle_s": 180,
     "narrator_interval_s": 0,
+    "idle_chatter_mode": "contextual",
     "corridor_partner": "",
     "voice_ipa_enabled": False,
     "voice_fx_layer": "none",

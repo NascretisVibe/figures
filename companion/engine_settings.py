@@ -157,6 +157,18 @@ def _register_builtins() -> None:
     )
     register_engine_settings(
         "voice",
+        "purple_beatbox",
+        "Purple Trombone Beatbox",
+        [
+            {"key": "tempo_bpm", "label": "Tempo (BPM)", "kind": "float", "default": 116.0, "min": 70.0, "max": 185.0, "step": 2.0},
+            {"key": "bass_depth", "label": "Sub-Bass Depth", "kind": "float", "default": 0.85, "min": 0.2, "max": 1.5, "step": 0.05},
+            {"key": "tract_wobble", "label": "Formant Wobble", "kind": "float", "default": 0.65, "min": 0.0, "max": 1.0, "step": 0.05},
+            {"key": "groove_swing", "label": "Groove Swing", "kind": "float", "default": 0.15, "min": 0.0, "max": 0.4, "step": 0.02},
+        ],
+        "Rhythmic vocal-tract beatbox synth (kicks, snares, hi-hats & trombone bass wubs).",
+    )
+    register_engine_settings(
+        "voice",
         "utau",
         "OpenUTAU / CV Voicebank",
         [],

@@ -243,11 +243,11 @@ BRIDGE_GUIDES: Dict[str, Dict[str, Any]] = {
         "manifest_rel": "figures_audacity_bridge.py",
         "helper_url": "",
         "auto_installable": True,
-        "summary": "Installs ~/.local/bin/figures-audacity-bridge (uses mod-script-pipe with .aup3 fallback).",
+        "summary": "Installs ~/.local/bin/figures-audacity-bridge (mod-script-pipe + .aup3 fallback, Audio Finder, Nyquist v4 & Macro starter packs, WAV diagnostics, Shared Asset Finder, and Audacity Labels -> Kdenlive Guides bridge).",
         "manual_steps": [
             "Click 'Auto-Install Bridge' (or run scripts/install_bridges.py --install audacity).",
             "In Audacity: Edit -> Preferences -> Modules -> enable mod-script-pipe, then restart Audacity.",
-            "Run figures-audacity-bridge to stream track status to Figures.",
+            "Enable installed Nyquist plugins once via Tools -> Plugin Manager -> Rescan, and inspect Macros in Tools -> Macro Manager.",
         ],
     },
     "kde": {

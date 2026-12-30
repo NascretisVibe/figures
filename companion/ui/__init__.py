@@ -1,6 +1,8 @@
 """Modular GTK3 UI components extracted from companion.app for cleaner core updates."""
 
 from .dialogs import (
+    open_asset_finder_dialog,
+    open_audacity_finder_dialog,
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_kami_hub_dialog,
@@ -17,6 +19,8 @@ __all__ = [
     "QUICK_LOOK_PRESETS",
     "build_mascot_context_menu",
     "build_schema_grid",
+    "open_asset_finder_dialog",
+    "open_audacity_finder_dialog",
     "open_companion_studio_dialog",
     "open_decor_dialog",
     "open_fx_motion_opts_dialog",

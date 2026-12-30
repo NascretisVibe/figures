@@ -124,6 +124,15 @@ AUDACITY_TRACK: List[Dict[str, Any]] = [
     {"id": "aud_t6_lufs", "tier": 6, "title": "Target Loudness Master Export", "goal": "Normalize integrated loudness cleanly and export tagged WAV/OGG.", "hint": "Effect -> Loudness Normalization (-14 LUFS web / -16 pod)."},
 ]
 
+AUDACITY_SOUND_DESIGN_TRACK: List[Dict[str, Any]] = [
+    {"id": "asd_1_elemental", "tier": 1, "title": "Elemental Noise & Filter Sculpting", "goal": "Generate a filtered noise texture or pitch sweep in Elemental Sound Lab and shape its tone with resonance.", "hint": "Generate -> Elemental Sound Lab; start at -6 dB peak so ears stay comfortable."},
+    {"id": "asd_2_radio_dac", "tier": 1, "title": "Broadcast Radio & Faux-DAC Voice Chain", "goal": "Process a spoken or TTS clip through Faux Analog Broadcast DAC and compare before/after with Ctrl+Z.", "hint": "Try Band 300-3400 Hz, Grit 25%, Warmth 30%, Wow 15%, and subtle 60 Hz hum."},
+    {"id": "asd_3_texture_layer", "tier": 2, "title": "Radio Texture, Hum & Squelch Layering", "goal": "Layer a quiet squelch tail, VHS hiss bed, and faint mains hum underneath a fictional announcement track.", "hint": "Generate -> Radio & Broadcast SFX Generator on a second stereo track and pull track gain down -18 to -24 dB."},
+    {"id": "asd_4_stutter_chop", "tier": 2, "title": "Rhythmic Stutter & Glitch Micro-Slicing", "goal": "Duplicate a short syllable and run Stutter & Glitch Chopper across Straight, Pitch-Step, and Alternating Reverse styles.", "hint": "Keep Slice Length around 80-160 ms so repeats feel snappy instead of muddy."},
+    {"id": "asd_5_macros_safety", "tier": 3, "title": "Inspectable Macro Authoring & Headroom Safety", "goal": "Open Tools -> Macro Manager, inspect an EAS or Voice Lab macro step-by-step, and verify a Limiter caps peaks below -1 dB.", "hint": "Run analyze_wav on your export to confirm 0 clipping bursts and healthy RMS."},
+    {"id": "asd_6_labels_bridge", "tier": 3, "title": "Audacity Labels -> Kdenlive Guides Handoff", "goal": "Place cue labels (or run Auto Label Sounds), export labels.txt, and convert them into frame-accurate Kdenlive Guides.", "hint": "Use Audacity Guide's labels_to_kdenlive_guides (always writes to a safe *_guided.kdenlive copy)."},
+]
+
 LMMS_TRACK: List[Dict[str, Any]] = [
     {"id": "lmms_t1_layout", "tier": 1, "title": "Tour the 3 Main LMMS Windows", "goal": "Open Song Editor, Beat+Bassline Editor, and Piano Roll side by side and play one demo note.", "hint": "Toolbar icons toggle each window cleanly (F5 Song, F6 Beat+Bassline, F7 Piano Roll)."},
     {"id": "lmms_t1_beat", "tier": 1, "title": "Build an 8-Step Kick & Snare Groove", "goal": "Place a kick on beats 1/3 and snare on 2/4 inside Beat+Bassline Editor at 110-128 BPM.", "hint": "Add Kicker or drop a drum WAV into AudioFileProcessor."},
@@ -168,6 +177,7 @@ TRACK_LABELS: Tuple[Tuple[str, str], ...] = (
     ("krita", "Krita Digital Painting (6 drills)"),
     ("inkscape", "Inkscape Vector Craft (6 drills)"),
     ("audacity", "Audacity Audio Lab (6 drills)"),
+    ("audacity_sound_design", "Audacity Sound Design & Signal Craft (6 drills)"),
     ("lmms", "LMMS Music Production (8 drills)"),
     ("snap", "Snap! Visual Programming (6 drills)"),
     ("libtas", "LibTAS Frame-Exact Basics (6 drills)"),
@@ -277,6 +287,7 @@ CURRICULA: Dict[str, List[Dict[str, Any]]] = {
     "krita": KRITA_TRACK,
     "inkscape": INKSCAPE_TRACK,
     "audacity": AUDACITY_TRACK,
+    "audacity_sound_design": AUDACITY_SOUND_DESIGN_TRACK,
     "lmms": LMMS_TRACK,
     "snap": SNAP_TRACK,
     "scratch": SNAP_TRACK,
@@ -368,6 +379,10 @@ POST_GRAD_CURRICULA: Dict[str, List[Dict[str, Any]]] = {
         {"id": "aud_pg_t8_macro", "tier": 8, "title": "Studio: Custom Batch Macro Processor", "goal": "Write and save a reusable Audacity Macro that cleans, trims, normalizes, and exports a folder of clips.", "hint": "Tools -> Macro Manager -> New -> Apply to Files."},
         {"id": "aud_pg_t8_nyquist", "tier": 8, "title": "Studio: Nyquist Prompt Micro-Effect", "goal": "Prototype a tiny custom DSP transform (tremolo, bitcrush, or chirp) directly in Nyquist Prompt.", "hint": "Tools -> Nyquist Prompt; test on a duplicated mono clip."},
         {"id": "aud_pg_t8_master", "tier": 8, "title": "Studio: Dual-Target Master (-14 & -16 LUFS)", "goal": "Produce clean web and podcast masters with safe true-peak ceiling (-1.0 dBTP) and verified metadata.", "hint": "Check waveform peaks and silence tails on both exports."},
+    ],
+    "audacity_sound_design": [
+        {"id": "asd_pg_t4_elemental_stack", "tier": 4, "title": "Studio: Elemental Signal Layering Composition", "goal": "Combine noise textures, FM/ring-mod tones, fictional FSK telemetry bursts, and sub-thumps into one 20s sound design piece.", "hint": "Pan secondary layers lightly and keep master peaks under -1.5 dBFS."},
+        {"id": "asd_pg_t5_custom_nyquist", "tier": 5, "title": "Studio: Custom Nyquist Micro-Effect", "goal": "Modify a copy of faux-analog-dac.ny or elemental-sound-lab.ny with one new control slider and verify clean rescan in Audacity.", "hint": "Check balanced parentheses and keep clipping guards intact."},
     ],
     "pepako_puppet": [
         {"id": "fig_pg_t5_cairo", "tier": 5, "title": "Studio: Author a Procedural Cairo Sprite Engine", "goal": "Build a zero-image SpriteEngineBase subclass with renders_procedural=True reacting to voice & mood.", "hint": "Inspect OscilloscopeCrtEngine in shared/ai_lab/sprite_engines.py."},

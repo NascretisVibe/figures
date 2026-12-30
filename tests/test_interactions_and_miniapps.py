@@ -83,7 +83,7 @@ class TestInteractionsAndMiniApps(unittest.TestCase):
                 sched.pick_unprompted("pepako_puppet", 120.0, decor_safe, rooms_dir=rooms_dir, rng=rng)
             )
             # Unprompted picks non-intrusive once cooldown expires
-            picked = sched.pick_unprompted("pepako_puppet", 500.0, decor_safe, rooms_dir=rooms_dir, rng=rng)
+            picked = sched.pick_unprompted("pepako_puppet", 560.0, decor_safe, rooms_dir=rooms_dir, rng=rng)
             self.assertIsNotNone(picked)
             self.assertFalse(picked["intrusive"])
             # Intrusive allowed via per-ID allowlist or room toggle

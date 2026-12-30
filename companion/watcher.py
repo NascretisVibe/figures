@@ -763,6 +763,43 @@ def capture_active_window_image(tmp_dir=None, timeout=6):
             pass
 
 
+def capture_desktop_screen_image(tmp_dir=None, timeout=6):
+    """Capture the full desktop screen silently via KDE spectacle (-f) or ImageMagick import."""
+    spectacle_bin = shutil.which("spectacle")
+    import_bin = shutil.which("import")
+    if not spectacle_bin and not import_bin:
+        return None
+
+    base_dir = Path(tmp_dir) if tmp_dir else Path(tempfile.gettempdir())
+    fd, tmp_path_str = tempfile.mkstemp(prefix="companion_peek_", suffix=".png", dir=str(base_dir))
+    os.close(fd)
+    tmp_path = Path(tmp_path_str)
+
+    try:
+        if spectacle_bin:
+            cmd = [spectacle_bin, "-b", "-n", "-f", "-o", str(tmp_path)]
+        else:
+            cmd = [import_bin, "-window", "root", str(tmp_path)]
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size == 0:
+            return None
+        with Image.open(tmp_path) as im:
+            return im.convert("RGB")
+    except Exception:
+        return None
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 class VisualChangeWatcher:
     """Gate periodic screenshots locally so vision LLM only fires on real changes."""
 

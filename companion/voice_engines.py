@@ -2721,3 +2721,124 @@ def render_klatt_vocoder_sentence_wav(
         "engine": "klatt_vocoder_ipa" if use_ipa else "klatt_vocoder",
         "frames": len(frames),
     }
+
+
+def render_purple_trombone_beatbox_wav(
+    text: str,
+    out_path: Path,
+    pitch: float = 1.0,
+    speed: float = 1.0,
+    mood: str = "idle",
+    tempo_bpm: float = 116.0,
+    bass_depth: float = 0.85,
+    tract_wobble: float = 0.65,
+    groove_swing: float = 0.15,
+    sample_rate: int = SAMPLE_RATE,
+) -> Dict[str, Any]:
+    """Synthesize a funky Pink/Purple-Trombone vocal-tract beatbox cadence mapped from text."""
+    clean = " ".join((text or "").split())
+    if not clean:
+        clean = "boom tss kaa woo"
+    sr = max(16000, int(sample_rate))
+    pitch_f = max(0.55, min(2.0, float(pitch or 1.0)))
+    speed_f = max(0.55, min(2.2, float(speed or 1.0)))
+    bpm = max(70.0, min(185.0, float(tempo_bpm or 116.0)))
+    b_depth = max(0.2, min(1.5, float(bass_depth if bass_depth is not None else 0.85)))
+    wob = max(0.0, min(1.0, float(tract_wobble if tract_wobble is not None else 0.65)))
+    swing = max(0.0, min(0.4, float(groove_swing if groove_swing is not None else 0.15)))
+
+    # Convert text characters into compact beatbox tokens keeping strong rhythmic spacing
+    tokens: List[Tuple[str, str]] = []
+    low = clean.lower()[:72]
+    for i, ch in enumerate(low):
+        if ch in "bpd":
+            tokens.append(("kick", ch))
+        elif ch in "kfgxc":
+            tokens.append(("snare", ch))
+        elif ch in "stzh":
+            is_open = ch == "z" or (i + 1 < len(low) and low[i + 1] == ch) or (i + 1 < len(low) and low[i + 1] in "!?.,")
+            tokens.append(("open_hat" if is_open else "hat", ch))
+        elif ch in "aeiouwrlmnvyjq":
+            tokens.append(("wub", ch))
+        elif ch in " ,.!?;:":
+            tokens.append(("rest", ch))
+    if not tokens:
+        tokens = [("kick", "b"), ("hat", "t"), ("snare", "k"), ("wub", "o")]
+    tokens = tokens[:36]
+
+    eighth_s = (60.0 / bpm) * 0.5 / speed_f
+    mood_mul = {"happy": 1.08, "excited": 1.15, "alert": 1.12, "sleepy": 0.82, "asleep": 0.78}.get(
+        str(mood or "idle").lower(), 1.0
+    )
+    rng = np.random.default_rng(sum(ord(c) for c in low) % 65531 + 17)
+    chunks: List[np.ndarray] = []
+
+    for idx, (kind, ch) in enumerate(tokens):
+        sw_mult = (1.0 + swing) if (idx % 2 == 0) else max(0.55, 1.0 - swing)
+        step_s = max(0.065, min(0.28, eighth_s * sw_mult))
+        n_samp = max(128, int(round(step_s * sr)))
+        t = np.arange(n_samp, dtype=np.float32) / float(sr)
+
+        if kind == "rest":
+            chunks.append(np.zeros(max(96, int(n_samp * 0.65)), dtype=np.float32))
+            continue
+
+        if kind == "kick":
+            # Bilabial 'B/P' lip thump + deep exponential sub-bass drop (155 -> 46 Hz)
+            f_inst = 46.0 + 112.0 * np.exp(-t * 36.0) * pitch_f
+            ph = np.cumsum(f_inst / float(sr))
+            sub = np.sin(2.0 * math.pi * ph) * np.exp(-t * 14.0) * (0.95 * b_depth)
+            lip_noise = rng.normal(0.0, 0.35, size=n_samp).astype(np.float32) * np.exp(-t * 95.0)
+            seg = sub + _biquad_bandpass_resonate(lip_noise, 260.0, 180.0, sr) * 0.7
+        elif kind == "snare":
+            # Plosive crack + resonant mid-high vocal rimshot/snare burst
+            nz = rng.normal(0.0, 0.85, size=n_samp).astype(np.float32)
+            body = _biquad_bandpass_resonate(nz, 1450.0, 700.0, sr) * np.exp(-t * 28.0)
+            snap = _biquad_bandpass_resonate(nz, 3400.0, 1500.0, sr) * np.exp(-t * 42.0)
+            bark = np.sin(2.0 * math.pi * (195.0 * pitch_f) * t) * np.exp(-t * 36.0) * 0.42
+            seg = 0.65 * body + 0.55 * snap + bark
+        elif kind in ("hat", "open_hat"):
+            decay = 16.0 if kind == "open_hat" else 58.0
+            nz = rng.normal(0.0, 0.72, size=n_samp).astype(np.float32)
+            hp = nz - np.convolve(nz, np.array([0.2, 0.6, 0.2], dtype=np.float32), mode="same")
+            shimmer = _biquad_bandpass_resonate(hp, 5200.0 if kind == "open_hat" else 6400.0, 2600.0, sr)
+            seg = shimmer * np.exp(-t * decay) * 0.85
+        else:
+            # Purple Trombone throat-bass FOF formant wobble ("wub / yoh / brr")
+            base_notes = (82.41, 98.0, 110.0, 123.47, 130.81, 146.83)
+            f0 = base_notes[(ord(ch) + idx) % len(base_notes)] * pitch_f * mood_mul
+            f0_curve = f0 * (1.0 + (0.14 * wob) * np.sin(2.0 * math.pi * 6.5 * t))
+            f0_curve = np.clip(f0_curve, 55.0, 420.0)
+            glottal_phase = np.cumsum(f0_curve / float(sr)) % 1.0
+            age = glottal_phase / np.maximum(40.0, f0_curve)
+
+            tgt = _SAMUEL_TARGETS.get(ch, (460.0, 1280.0, 2400.0, 0.85, 0.08, 0.22))
+            sweep = np.sin(math.pi * np.clip(t / max(step_s, 1e-4), 0.0, 1.0))
+            f1 = np.clip(tgt[0] * (0.85 + 0.55 * wob * sweep), 220.0, 980.0)
+            f2 = np.clip(tgt[1] * (0.72 + 0.85 * wob * sweep), 620.0, 3100.0)
+            atk = 1.0 - np.exp(-age / 0.0014)
+            w1 = np.exp(-math.pi * 72.0 * age) * np.sin(2.0 * math.pi * f1 * age) * atk
+            w2 = np.exp(-math.pi * 105.0 * age) * np.sin(2.0 * math.pi * f2 * age) * atk
+            sub_hum = np.sin(2.0 * math.pi * np.cumsum(f0_curve / float(sr))) * 0.34 * b_depth
+            env = np.sin(math.pi * np.clip(t / max(step_s, 1e-4), 0.0, 1.0)) ** 0.55
+            seg = (0.62 * w1 + 0.38 * w2 + sub_hum) * env
+
+        # Soft purple-brass saturation + click-free fades
+        seg = np.tanh(seg * 1.35).astype(np.float32)
+        fade = min(n_samp // 6, int(sr * 0.006))
+        if fade > 2:
+            seg[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            seg[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        chunks.append(seg)
+
+    out = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > 0.0:
+        out = out * (0.82 / peak)
+    wav_file = _write_wav_mono_16bit(out.astype(np.float32), out_path, sample_rate=sr)
+    return {
+        "wav_path": wav_file,
+        "duration_s": _read_wav_duration_s(wav_file),
+        "engine": "purple_beatbox",
+        "beats": len(tokens),
+    }

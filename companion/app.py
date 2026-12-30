@@ -96,6 +96,8 @@ from .vision_opt import get_default_vision_session  # noqa: E402
 from .ui import (  # noqa: E402
     build_mascot_context_menu,
     build_schema_grid,
+    open_asset_finder_dialog,
+    open_audacity_finder_dialog,
     open_companion_studio_dialog,
     open_decor_dialog,
     open_fx_motion_opts_dialog,
@@ -381,6 +383,10 @@ from .voice_engines import (  # noqa: E402
     resolve_voice_for_mood,
     validate_bytebeat_formula,
 )
+from .narrators import (  # noqa: E402
+    run_audio_narrator,
+    run_visual_narrator,
+)
 from .watcher import (  # noqa: E402
     ActionHistory,
     AppAutoLinker,
@@ -389,6 +395,7 @@ from .watcher import (  # noqa: E402
     analyze_image_heuristics,
     build_process_patterns,
     capture_active_window_image,
+    capture_desktop_screen_image,
     detect_active_window_app,
     detect_firefox_private_window,
     is_target_app_running,
@@ -1285,6 +1292,16 @@ def run_companion_app(
     esc_model_entry.set_text(cfg.get("companion_escalate_model") or "gemini-helium")
     esc_model_entry.set_hexpand(True)
 
+    vis_narr_entry = Gtk.Entry()
+    vis_narr_entry.set_text(cfg.get("companion_visual_narrator_model") or "gemma-4-31b-it")
+    vis_narr_entry.set_tooltip_text("Model used for 👀 Peek Visual Narrator ('local_only' for 0-token offline summary)")
+    vis_narr_entry.set_hexpand(True)
+
+    aud_narr_entry = Gtk.Entry()
+    aud_narr_entry.set_text(cfg.get("companion_audio_narrator_model") or "gemini-2.5-flash")
+    aud_narr_entry.set_tooltip_text("Model used for 👂 Listen Audio Narrator ('local_dsp' for 0-token local DSP only)")
+    aud_narr_entry.set_hexpand(True)
+
     api_key_lbl = Gtk.Label(label="Provider API Key:", xalign=1.0)
     api_key_entry = Gtk.Entry()
     api_key_entry.set_visibility(False)
@@ -1658,6 +1675,20 @@ def run_companion_app(
     narrator_box.pack_start(Gtk.Label(label="Narrator (s):"), False, False, 0)
     narrator_box.pack_start(narrator_spin, False, False, 0)
 
+    idle_chatter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    idle_chatter_combo = _compact_combo(Gtk.ComboBoxText())
+    for _ic_id, _ic_lbl in (
+        ("contextual", "Contextual (App Active)"),
+        ("relaxed", "Relaxed (~10m)"),
+        ("lively", "Lively (~2.5m)"),
+        ("quiet", "Quiet (No Idle Speech)"),
+    ):
+        idle_chatter_combo.append(_ic_id, _ic_lbl)
+    idle_chatter_combo.set_active_id(str(initial_decor.get("idle_chatter_mode") or "contextual"))
+    idle_chatter_combo.set_tooltip_text("Controls how often companions initiate unprompted idle chatter")
+    idle_chatter_box.pack_start(Gtk.Label(label="Idle Chatter:"), False, False, 0)
+    idle_chatter_box.pack_start(idle_chatter_combo, True, True, 0)
+
     ipa_check = Gtk.CheckButton(label="IPA Phoneme Layer")
     ipa_check.set_active(bool(initial_decor.get("voice_ipa_enabled", False)))
     ipa_check.set_tooltip_text("Run speech text through the composable rule-based IPA/phoneme front-end layer")
@@ -1712,8 +1743,10 @@ def run_companion_app(
         ([(api_key_lbl, 0, 1), (api_key_entry, 1, 1), (key_src_lbl, 2, 1)], g_models_grid, 1),
         ([(Gtk.Label(label="General Model:", xalign=1.0), 0, 1), (gen_model_entry, 1, 2)], g_models_grid, 2),
         ([(Gtk.Label(label="Escalate / Vision Model:", xalign=1.0), 0, 1), (esc_model_entry, 1, 2)], g_models_grid, 3),
-        ([(Gtk.Label(label="Custom Base URL:", xalign=1.0), 0, 1), (base_url_entry, 1, 2)], g_models_grid, 4),
-        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], g_models_grid, 5),
+        ([(Gtk.Label(label="Visual Narrator Model:", xalign=1.0), 0, 1), (vis_narr_entry, 1, 2)], g_models_grid, 4),
+        ([(Gtk.Label(label="Audio Narrator Model:", xalign=1.0), 0, 1), (aud_narr_entry, 1, 2)], g_models_grid, 5),
+        ([(Gtk.Label(label="Custom Base URL:", xalign=1.0), 0, 1), (base_url_entry, 1, 2)], g_models_grid, 6),
+        ([(Gtk.Label(label="Max Tool Steps:", xalign=1.0), 0, 1), (steps_box, 1, 1), (save_cfg_btn, 2, 1)], g_models_grid, 7),
         ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], g_beh_grid, 0),
         ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], g_beh_grid, 1),
         ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], g_beh_grid, 2),
@@ -2002,7 +2035,8 @@ def run_companion_app(
         (auto_title_check, 1, 4, 1),
         (ambient_banter_check, 0, 5, 1),
         (edge_peek_check, 1, 5, 1),
-        (refresh_phrases_btn, 0, 6, 2),
+        (idle_chatter_box, 0, 6, 2),
+        (refresh_phrases_btn, 0, 7, 2),
     ):
         _detach(_w)
         sensor_grid.attach(_w, _col, _r, _span, 1)
@@ -2484,6 +2518,7 @@ def run_companion_app(
             "oscilloscope_synth",
             "fm_chiptune",
             "klatt_vocoder",
+            "purple_beatbox",
             "wavetable",
             "microchop",
             "synth",
@@ -2810,6 +2845,7 @@ def run_companion_app(
         decor["auto_tone_lean"] = str(tone_lean_combo.get_active_id() or "balanced")
         decor["proactive_enabled"] = bool(proactive_check.get_active())
         decor["narrator_interval_s"] = int(narrator_spin.get_value())
+        decor["idle_chatter_mode"] = str(idle_chatter_combo.get_active_id() or "contextual")
         decor["voice_ipa_enabled"] = bool(ipa_check.get_active())
         decor["voice_fx_layer"] = str(state.get("voice_fx_layer") or "none")
         decor["fresh_maturity_mode"] = bool(fresh_maturity_check.get_active())
@@ -3008,6 +3044,7 @@ def run_companion_app(
             tone_lean_combo.set_active_id(str(decor.get("auto_tone_lean") or "balanced"))
             proactive_check.set_active(bool(decor.get("proactive_enabled", False)))
             narrator_spin.set_value(int(decor.get("narrator_interval_s", 0) or 0))
+            idle_chatter_combo.set_active_id(str(decor.get("idle_chatter_mode") or "contextual"))
             ipa_check.set_active(bool(decor.get("voice_ipa_enabled", False)))
             state["voice_fx_layer"] = str(decor.get("voice_fx_layer") or "none")
             fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
@@ -3265,6 +3302,10 @@ def run_companion_app(
                 _open_fx_motion_opts_dialog()
             elif dlg_name == "kdenlive_effects":
                 _open_kdenlive_effects_dialog()
+            elif dlg_name == "audacity_finder":
+                _open_audacity_finder_dialog()
+            elif dlg_name == "asset_finder":
+                _open_asset_finder_dialog()
             elif dlg_name == "game_night":
                 _open_game_night_dialog()
 
@@ -3405,6 +3446,8 @@ def run_companion_app(
             "open_bridge_setup": _open_bridge_setup_dialog,
             "open_fx_motion_opts": _open_fx_motion_opts_dialog,
             "open_kdenlive_effects": _open_kdenlive_effects_dialog,
+            "open_audacity_finder": _open_audacity_finder_dialog,
+            "open_asset_finder": _open_asset_finder_dialog,
             "open_game_night": _open_game_night_dialog,
             "open_voice_opts": _open_voice_opts_dialog,
             "open_settings": _open_settings_window,
@@ -3451,6 +3494,12 @@ def run_companion_app(
 
     def _open_kdenlive_effects_dialog():
         open_kdenlive_effects_dialog(_make_ui_ctx())
+
+    def _open_audacity_finder_dialog():
+        open_audacity_finder_dialog(_make_ui_ctx())
+
+    def _open_asset_finder_dialog():
+        open_asset_finder_dialog(_make_ui_ctx())
 
     def _open_game_night_dialog():
         open_game_night_dialog(_make_ui_ctx())
@@ -3670,6 +3719,12 @@ def run_companion_app(
         cfg["companion_escalate_model"] = (
             esc_model_entry.get_text().strip() or "gemini-helium"
         )
+        cfg["companion_visual_narrator_model"] = (
+            vis_narr_entry.get_text().strip() or "gemma-4-31b-it"
+        )
+        cfg["companion_audio_narrator_model"] = (
+            aud_narr_entry.get_text().strip() or "gemini-2.5-flash"
+        )
         cfg["companion_mode"] = mode_combo.get_active_id() or "auto"
         cfg["companion_auto_react"] = auto_react_check.get_active()
         cfg["companion_auto_link"] = auto_link_check.get_active()
@@ -3758,6 +3813,8 @@ def run_companion_app(
                     state["active_key_provider"] = pv
                     gen_model_entry.set_text(cfg.get("companion_general_model") or "gemma-4-31b-it")
                     esc_model_entry.set_text(cfg.get("companion_escalate_model") or "gemini-helium")
+                    vis_narr_entry.set_text(cfg.get("companion_visual_narrator_model") or "gemma-4-31b-it")
+                    aud_narr_entry.set_text(cfg.get("companion_audio_narrator_model") or "gemini-2.5-flash")
                     orch_model_entry.set_text(cfg.get("companion_orchestrator_model") or "gemini-4-neon")
                     thinking_combo.set_active_id(str(cfg.get("companion_thinking_level") or "auto").lower())
                     decision_router_check.set_active(bool(cfg.get("companion_use_decision_router", False)))
@@ -3814,6 +3871,10 @@ def run_companion_app(
                     _open_fx_motion_opts_dialog()
                 elif dn == "kdenlive_effects":
                     _open_kdenlive_effects_dialog()
+                elif dn == "audacity_finder":
+                    _open_audacity_finder_dialog()
+                elif dn == "asset_finder":
+                    _open_asset_finder_dialog()
                 elif dn == "game_night":
                     _open_game_night_dialog()
                 note = f"Opened {dn}"
@@ -8888,36 +8949,114 @@ def run_companion_app(
 
     def _on_peek_gesture(_b=None):
         cur_app = state["app_id"]
+        cur_cfg = dict(_sync_cfg_from_ui())
         silent_obs.add(cur_app, "User tapped 👀 Peek", kind="gesture")
+
+        def _desktop_peek_worker(fallback_note=""):
+            pil_rgb = capture_desktop_screen_image() or capture_active_window_image()
+            if pil_rgb is None:
+                GLib.idle_add(
+                    lambda: (
+                        status_lbl.set_text("Peek couldn't capture screen (spectacle/import unavailable?)."),
+                        _run_llm_turn(
+                            fallback_note or "Take a quick peek at what I have open right now.",
+                            escalate=escalate_check.get_active(),
+                            use_snapshot=bool(state["snapshots"].get(cur_app)),
+                        ),
+                        False,
+                    )[-1]
+                )
+                return
+            vn = run_visual_narrator(pil_rgb, app_id=cur_app, config=cur_cfg)
+            b64 = vn.get("b64") or ""
+            scene = str(vn.get("scene") or "").strip()
+            app_hint = str(vn.get("app_hint") or "").strip()
+            if scene:
+                silent_obs.add(cur_app, f"Visual Narrator saw: {scene[:140]}", kind="vision")
+
+            def _after_peek():
+                if b64:
+                    state["snapshots"][cur_app] = b64
+                    _refresh_snapshot_controls()
+                tag = f" ({vn.get('model')})" if vn.get("used_llm") else " (offline)"
+                status_lbl.set_text(f"👀 Peek captured{tag}: {scene[:72]}")
+                narr_hint = f"Visual Narrator saw: {scene}" if scene else "Fresh desktop screenshot attached."
+                if app_hint:
+                    narr_hint += f" [Focus hint: {app_hint}]"
+                _run_llm_turn(
+                    f"Take a genuine quick peek at what is actually on my display right now (ignore the Figures chat window). {narr_hint}",
+                    escalate=escalate_check.get_active(),
+                    override_snap_b64=b64 or None,
+                    use_snapshot=bool(b64),
+                )
+                return False
+
+            GLib.idle_add(_after_peek)
+
         if cur_app == "firefox":
             tgt = state.get("firefox_target_instance") or "auto"
+            prev_snap = state["snapshots"].get(cur_app)
             ipc_server.queue_bridge_action(
                 "firefox",
                 "capture_screenshot",
                 instance_id="" if tgt == "auto" else tgt,
             )
-            status_lbl.set_text("Peeking — capturing live Firefox screenshot...")
+            status_lbl.set_text("Peeking — capturing live Firefox tab (with desktop fallback)...")
 
             def _wait_and_peek():
                 time.sleep(2.4)
-                GLib.idle_add(
-                    lambda: (
-                        _run_llm_turn(
-                            "Take a quick peek at what's on my tab right now.",
-                            escalate=escalate_check.get_active(),
-                            use_snapshot=bool(state["snapshots"].get(cur_app)),
-                        ),
-                        False,
-                    )[1]
-                )
+                new_snap = state["snapshots"].get(cur_app)
+                if new_snap and new_snap != prev_snap:
+                    GLib.idle_add(
+                        lambda: (
+                            _run_llm_turn(
+                                "Take a quick peek at what's on my Firefox tab right now.",
+                                escalate=escalate_check.get_active(),
+                                use_snapshot=True,
+                            ),
+                            False,
+                        )[1]
+                    )
+                else:
+                    _desktop_peek_worker("Take a quick peek at what's on my Firefox tab right now.")
 
             threading.Thread(target=_wait_and_peek, daemon=True).start()
             return
-        _run_llm_turn(
-            "Take a quick peek at what I have open right now.",
-            escalate=escalate_check.get_active(),
-            use_snapshot=bool(state["snapshots"].get(cur_app)),
-        )
+
+        status_lbl.set_text("👀 Peeking at your desktop display...")
+        threading.Thread(target=_desktop_peek_worker, daemon=True).start()
+
+    def _on_listen_gesture(_b=None):
+        cur_app = state["app_id"]
+        cur_cfg = dict(_sync_cfg_from_ui())
+        silent_obs.add(cur_app, "User tapped 👂 Listen", kind="gesture")
+        status_lbl.set_text("👂 Listening to 3s of live desktop audio...")
+
+        def _listen_worker():
+            ar = run_audio_narrator(app_id=cur_app, config=cur_cfg, duration_s=3.0)
+
+            def _after_listen():
+                if not ar.get("ok"):
+                    err_m = str(ar.get("error") or "Audio capture unavailable.")
+                    status_lbl.set_text(f"👂 Listen failed: {err_m[:80]}")
+                    return False
+                desc = str(ar.get("description") or "").strip()
+                tip = str(ar.get("mix_tip") or "").strip()
+                dsp_line = str((ar.get("dsp") or {}).get("dsp_summary") or "")
+                silent_obs.add(cur_app, f"Audio Narrator heard: {desc[:140]}", kind="audio")
+                tag = f" ({ar.get('model')})" if ar.get("used_llm") else " (local DSP)"
+                status_lbl.set_text(f"👂 Heard{tag}: {desc[:72]}")
+                note = f"I just let you listen to 3 seconds of live desktop audio. Audio Narrator heard: {desc}"
+                if dsp_line and dsp_line not in desc:
+                    note += f" [DSP: {dsp_line}]"
+                if tip:
+                    note += f" [Mix tip: {tip}]"
+                _run_llm_turn(note, escalate=False)
+                return False
+
+            GLib.idle_add(_after_listen)
+
+        threading.Thread(target=_listen_worker, daemon=True).start()
 
     def _on_interact_gesture(_b=None):
         silent_obs.add(state["app_id"], "User tapped 🤝 Interact / poked companion", kind="gesture")
@@ -8937,6 +9076,7 @@ def run_companion_app(
             status_lbl.set_text("Poked companion (0 API cost).")
 
     gesture_btns["peek"].connect("clicked", _on_peek_gesture)
+    gesture_btns["listen"].connect("clicked", _on_listen_gesture)
     gesture_btns["interact"].connect("clicked", _on_interact_gesture)
     gesture_btns["thanks"].connect(
         "clicked",
@@ -9008,6 +9148,7 @@ def run_companion_app(
     ):
         _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    idle_chatter_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     music_genre_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     corridor_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     narrator_spin.connect("value-changed", lambda _s: None if state.get("syncing_ui") else _save_voice_decor())
@@ -9475,11 +9616,18 @@ def run_companion_app(
 
                     threading.Thread(target=_narr_worker, daemon=True).start()
                     return True
+            _host_always_on = state["app_id"] in ("pepako_puppet", "cachyos", "antigravity_tan", "antigravity")
+            _app_active_now = (
+                is_target_app_running(state["app_id"])
+                or bool(state["app_states"].get(state["app_id"]))
+                or (_host_always_on and idle_now < 600.0)
+            )
             picked = autonomy.pick_unprompted(
                 state["app_id"],
                 now_m,
                 decor,
                 available_states=(state.get("pack") or {}).get("available_states"),
+                app_active=_app_active_now,
             )
             if picked:
                 _execute_special_interaction(picked)

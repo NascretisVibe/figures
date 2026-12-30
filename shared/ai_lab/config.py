@@ -40,6 +40,8 @@ DEFAULT_CONFIG = {
     "layer_edit_model": "gemini-nano-banana-3",
     "companion_general_model": "gemma-4-31b-it",
     "companion_escalate_model": "gemini-helium",
+    "companion_visual_narrator_model": "gemma-4-31b-it",
+    "companion_audio_narrator_model": "gemini-2.5-flash",
     "companion_provider": "gemini",
     "companion_orchestrator_provider": "gemini",
     "companion_orchestrator_model": "gemini-4-neon",

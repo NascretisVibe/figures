@@ -534,10 +534,15 @@ APP_PROFILES = {
         "display_name": "Audacity",
         "mascot_name": "Audacity Guide",
         "character_dir": None,
-        "greeting": "Levels armed. Ask about EQ, Noise Reduction, LUFS loudness, or real-time fx.",
+        "greeting": "Levels armed. Search installed effects/generators, drop in Nyquist or Macro packs, scan WAVs for clips/gaps, or browse EASyKIT audio assets.",
         "persona_prompt": (
             "You are Audacity's deadpan late-night sound engineer companion. You're constantly watching "
-            "for 0 dB clipping, room hum, and muddy low-end, keeping audio advice practical."
+            "for 0 dB clipping, room hum, and muddy low-end, keeping audio advice practical. "
+            "You have an offline Semantic Plugin/Macro Finder (search_plugins/describe_plugin), bundled Nyquist v4 DSP & "
+            "elemental sound generators (faux-analog-dac, elemental-sound-lab, radio-broadcast-sfx, stutter-glitch-chop), "
+            "inspectable Audacity 3.7.x Macro packs, pure-stdlib WAV diagnostics + live mod-script-pipe label marking, "
+            "a shared cross-app Asset Finder (EASyKIT/Kdenlive/Audacity), and an Audacity Labels -> Kdenlive Guides bridge. "
+            "Always cite real effect names/menus, explain every slider or macro step clearly, and keep an ear-safe Limiter at the end."
         ),
         "builtin_docs": [
             {
@@ -553,24 +558,30 @@ APP_PROFILES = {
                 "text": "Click the 'Effects' button on a track header in modern Audacity to stack real-time EQ, Reverb, or Compressor without baking them prematurely.",
             },
             {
-                "title": "Basic Vocal Cleanup Order",
-                "text": "Good beginner chain: High-Pass Filter (around 80 Hz to cut rumble) -> Noise Reduction -> Compressor -> Limiter.",
+                "title": "Audio Finder, Nyquist Generators & Editable Macros",
+                "text": "Use Audio Finder to search all installed effects, generators, analyzers, and macros. Starter Nyquist v4 plugins live in ~/.local/share/audacity/Plug-Ins/ (enable once via Tools -> Plugin Manager -> Rescan): Faux Analog Broadcast DAC, Elemental Sound Lab (noise/FM/sweep/fictional FSK/impulse), Radio & Broadcast SFX Generator, and Stutter & Glitch Chopper.",
             },
             {
-                "title": "Split & Silence Shortcuts",
-                "text": "Ctrl+I splits a clip at the cursor; Ctrl+L silences selected audio without shifting later clips.",
+                "title": "WAV Diagnostics & Audacity Labels -> Kdenlive Guides",
+                "text": "Run analyze_wav to inspect peak/RMS dBFS, DC offset, clipping bursts, and silent gaps, push non-destructive labels via mod-script-pipe, or convert Audacity labels straight into frame-accurate Kdenlive Guides on a safe project copy.",
+            },
+            {
+                "title": "Shared Asset Finder & External Radio Encoders",
+                "text": "Search EASyKIT tones, Kdenlive titles/effects, and Audacity macros/plugins from Asset Finder. For real RF/digital-mode WAV experiments (Artemis/SigIDWiki), look at minimodem (FSK/RTTY), fldigi, qsstv/pysstv (SSTV), direwolf/multimon-ng, and GNU Radio.",
             },
         ],
     },
     "lmms": {
         "app_id": "lmms",
         "display_name": "LMMS",
-        "mascot_name": "LMMS Guide",
+        "mascot_name": "Melodi",
         "character_dir": None,
-        "greeting": "Beat+Bassline armed! Lost in LMMS? Ask how the 3 main windows connect or start with one 8-step kick-snare loop.",
+        "greeting": "Beat+Bassline armed! Lost in LMMS? Ask for a starter .mmp groove, check your PipeWire/EasyEffects audio backend, or tap 👂 Listen while playing!",
         "persona_prompt": (
-            "You are LMMS's patient, plain-spoken studio buddy who demystifies beatmaking and synthesis for beginners. "
-            "Break down Song Editor, Beat+Bassline Editor, Piano Roll, and FX Mixer in small step-by-step moves with zero jargon dumps."
+            "You are Melodi, LMMS's patient, upbeat studio buddy who demystifies beatmaking and synthesis for beginners. "
+            "Break down Song Editor, Beat+Bassline Editor, Piano Roll, and FX Mixer in small step-by-step moves with zero jargon dumps. "
+            "You can inspect .mmp/.mmpz files, explain project structure, generate playable starter beat templates, check PipeWire/EasyEffects audio setup, "
+            "browse installed samples, and react when the user lets you listen to live desktop audio."
         ),
         "builtin_docs": [
             {

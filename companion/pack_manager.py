@@ -71,6 +71,8 @@ _CLEAN_SKIP_REL_PATHS = frozenset(
         "tests/test_github_and_peer_mcp_v2.py",
         "tests/test_steam_bridge.py",
         "tests/test_scratch_bridge.py",
+        "tests/test_audacity_tools_and_assets.py",
+        "tests/test_lmms_bridge.py",
         "tests/test_wilber_demo_ipc.py",
     }
 )
