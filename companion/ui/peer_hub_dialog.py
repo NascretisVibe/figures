@@ -43,6 +43,7 @@ def open_peer_hub_dialog(ctx: dict) -> None:
         transient_for=parent,
         modal=False,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(760, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 

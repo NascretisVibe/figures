@@ -1904,6 +1904,19 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                     return True
             return False
 
+        def handle_room_double_click(self, x, y):
+            if self.room_stage is not None and self.room_stage.enabled and self.room_stage.design_mode:
+                res = self.room_stage.on_pointer_double_click(x, y)
+                if res is not None:
+                    self.queue_draw()
+                return res
+            return None
+
+        def clear_room_hover(self):
+            if self.room_stage is not None and hasattr(self.room_stage, "clear_hover"):
+                if self.room_stage.clear_hover():
+                    self.queue_draw()
+
         def handle_room_motion(self, x, y):
             if self.room_stage is not None and self.room_stage.enabled:
                 if self.room_stage.on_pointer_motion(x, y):
@@ -1926,6 +1939,14 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
         def _on_pointer_motion(self, _widget, event):
             if self.handle_room_motion(event.x, event.y):
                 return True
+            if self.room_stage is not None and self.room_stage.enabled and hasattr(self.room_stage, "on_hover"):
+                prev_h = self.room_stage.hovered_prop
+                prev_e = self.room_stage.hovering_empty
+                new_h = self.room_stage.on_hover(
+                    event.x, event.y, live_states=getattr(self, "_bridge_live_states", None)
+                )
+                if (new_h != prev_h) or (self.room_stage.hovering_empty != prev_e):
+                    self.queue_draw()
             alloc = self.get_allocation()
             if alloc.width > 2 and alloc.height > 2:
                 nx = (event.x - alloc.width * 0.5) / max(1.0, alloc.width * 0.5)
@@ -2514,6 +2535,49 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             cr.fill()
             cr.restore()
 
+        def _draw_nail_pin_badge(self, cr, bx, by):
+            cr.save()
+            cr.arc(bx, by, 5.2, 0, math.tau)
+            cr.set_source_rgba(0.96, 0.78, 0.24, 0.96)
+            cr.fill_preserve()
+            cr.set_line_width(1.4)
+            cr.set_source_rgba(0.18, 0.14, 0.10, 0.95)
+            cr.stroke()
+            cr.arc(bx - 1.4, by - 1.4, 1.5, 0, math.tau)
+            cr.set_source_rgba(1.0, 0.98, 0.85, 0.85)
+            cr.fill()
+            cr.restore()
+
+        def _draw_room_hover_tooltip(self, cr, room_plan, alloc):
+            hp = room_plan.get("hovered_prop")
+            if hp:
+                txt = f"{hp['label']} · {hp['hint']}"
+                tx_anchor = float(hp.get("x", alloc.width * 0.5))
+                ty_anchor = max(18.0, float(hp.get("y", 40.0)) - 10.0)
+            elif room_plan.get("hovering_empty"):
+                txt = "Room is quiet — click or type below to invite a companion in"
+                tx_anchor = alloc.width * 0.5
+                ty_anchor = alloc.height * 0.52
+            else:
+                return
+            cr.save()
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(9.5)
+            ext = cr.text_extents(txt)
+            pw_t, ph_t = ext.width + 14.0, 19.0
+            bx = max(8.0, min(alloc.width - pw_t - 8.0, tx_anchor - pw_t * 0.5))
+            by = max(8.0, min(alloc.height - ph_t - 8.0, ty_anchor - ph_t))
+            self._draw_rounded_rect(cr, bx, by, pw_t, ph_t, 7.0)
+            cr.set_source_rgba(0.08, 0.10, 0.15, 0.90)
+            cr.fill_preserve()
+            cr.set_line_width(1.2)
+            cr.set_source_rgba(0.95, 0.42, 0.36, 0.92) if (hp and hp.get("needs_setup")) else cr.set_source_rgba(0.45, 0.85, 1.0, 0.78)
+            cr.stroke()
+            cr.set_source_rgba(0.96, 0.98, 1.0, 0.98)
+            cr.move_to(bx + 7.0 - ext.x_bearing, by + (ph_t - ext.height) / 2.0 - ext.y_bearing)
+            cr.show_text(txt)
+            cr.restore()
+
         def _draw_furniture(self, cr, item):
             fx, fy = item["x"], item["y"]
             sz = item["size"]
@@ -2541,6 +2605,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 )
                 if item.get("needs_setup"):
                     self._draw_setup_warning_badge(cr, fx + sz * 0.38, fy - sz * 0.88)
+                if item.get("nailed") and (item.get("hovered") or getattr(self.room_stage, "design_mode", False)):
+                    self._draw_nail_pin_badge(cr, fx - sz * 0.36, fy - sz * 0.86)
                 return
             fstyle = str(item.get("furniture_style") or "clean").strip().lower()
             pb = self._get_cached_styled_pixbuf(item.get("asset_path"), sz, fstyle)
@@ -2559,6 +2625,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 cr.restore()
                 if item.get("needs_setup"):
                     self._draw_setup_warning_badge(cr, fx + pb.get_width() * 0.42, fy - pb.get_height() + 6.0)
+                if item.get("nailed") and (item.get("hovered") or getattr(self.room_stage, "design_mode", False)):
+                    self._draw_nail_pin_badge(cr, fx - pb.get_width() * 0.40, fy - pb.get_height() + 6.0)
                 return
 
             fid = item["id"]
@@ -3424,6 +3492,28 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                     cr.line_to(cx_vp + rw * dx_f * 1.15, fbot)
                     cr.stroke()
                 cr.restore()
+            # Subtle Design Mode dashed floor grid + helper banner
+            if room_plan.get("design_mode"):
+                ft_d = float((room_plan.get("floor_band") or {}).get("top_y", ry + rh * 0.69))
+                fb_d = float((room_plan.get("floor_band") or {}).get("bottom_y", ry + rh - 4.0))
+                cr.save()
+                cr.set_dash([5.0, 4.0])
+                cr.set_line_width(1.2)
+                cr.set_source_rgba(0.30, 0.85, 1.0, 0.52)
+                cr.rectangle(rx + 6.0, ft_d, rw - 12.0, max(12.0, fb_d - ft_d))
+                cr.stroke()
+                cr.set_dash([])
+                tag_d = "DESIGN MODE · drag in 2.5D · dbl-click to nail"
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(8.5)
+                ext_d = cr.text_extents(tag_d)
+                self._draw_rounded_rect(cr, rx + 8.0, ry + 8.0, ext_d.width + 12.0, 16.0, 5.0)
+                cr.set_source_rgba(0.08, 0.12, 0.18, 0.84)
+                cr.fill()
+                cr.set_source_rgba(0.45, 0.90, 1.0, 0.96)
+                cr.move_to(rx + 14.0, ry + 19.0)
+                cr.show_text(tag_d)
+                cr.restore()
             # Circadian time-of-day glaze + subtle high-system-load amber tint
             ov = (bd.get("circadian") or {}).get("overlay_rgba") or (0.0, 0.0, 0.0, 0.0)
             if ov[3] > 0.005:
@@ -3851,6 +3941,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
 
             if mascot_visible:
                 self._draw_particles(cr, anchor_x, anchor_y)
+            if room_plan is not None:
+                self._draw_room_hover_tooltip(cr, room_plan, alloc)
             return False
 
     return _PngTuberCanvas(pack, state_machine, stage=decor_stage, r_stage=room_stage)

@@ -1365,6 +1365,7 @@ def run_companion_app(
 
     # Separate scrollable Memory, Models & Sensor Settings window (keeps chat_win compact on FHD monitors)
     settings_win = Gtk.Window(title="Figures — Memory, Models & Sensor Settings")
+    settings_win.get_style_context().add_class("figures-themed-dialog")
     settings_win.set_default_size(1040, 740)
     if app_icon_path.is_file():
         try:
@@ -7114,6 +7115,17 @@ def run_companion_app(
                     hold_btn.set_active(False)
                 return True
             if event.type == Gdk.EventType._2BUTTON_PRESS:
+                if room_stage.enabled and room_stage.design_mode:
+                    nail_res = canvas.handle_room_double_click(event.x, event.y)
+                    if nail_res is not None:
+                        n_pid, is_nailed = nail_res
+                        _save_voice_decor()
+                        status_lbl.set_text(
+                            f"Nailed '{n_pid.replace('_', ' ')}' in place!"
+                            if is_nailed
+                            else f"Un-nailed '{n_pid.replace('_', ' ')}'."
+                        )
+                        return True
                 _toggle_chat()
                 return True
             shift_held = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
@@ -7373,6 +7385,8 @@ def run_companion_app(
         if getattr(event, "detail", None) != Gdk.NotifyType.INFERIOR:
             state["pointer_over_mascot"] = False
             pet_tracker.reset()
+            if hasattr(canvas, "clear_room_hover"):
+                canvas.clear_room_hover()
         return False
 
     def _on_canvas_pet_motion(_widget, event):
@@ -7460,6 +7474,7 @@ def run_companion_app(
             transient_for=chat_win if chat_win.get_visible() else mascot_win,
             modal=False,
         )
+        dlg.get_style_context().add_class("figures-themed-dialog")
         dlg.set_default_size(640, 440)
         guide_btn = dlg.add_button("Maker Guide...", Gtk.ResponseType.HELP)
         dlg.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -7865,6 +7880,7 @@ def run_companion_app(
             transient_for=chat_win,
             flags=0,
         )
+        dlg.get_style_context().add_class("figures-themed-dialog")
         dlg.set_default_size(560, 390)
         dlg.add_button("Close", Gtk.ResponseType.CLOSE)
         area = dlg.get_content_area()
@@ -8217,6 +8233,7 @@ def run_companion_app(
             transient_for=chat_win,
             flags=0,
         )
+        dlg.get_style_context().add_class("figures-themed-dialog")
         dlg.set_default_size(580, 440)
         dlg.add_button("Test Voice", 1)
         dlg.add_button("Save & Close", Gtk.ResponseType.OK)
@@ -8280,6 +8297,37 @@ def run_companion_app(
             cadence_mode_combo.append(_cm, SPEECH_CADENCE_LABELS[_cm])
         cadence_mode_combo.set_active_id(str(state.get("voice_cadence") or "syllable"))
         cadence_mode_combo.set_tooltip_text("Avoid per-letter chatter by picking Syllable, Word Beats, or a 1-3 chirp Phrase Stinger")
+        cadence_preview_btn = Gtk.Button(label="Preview")
+        cadence_preview_guard = {"ready": False}
+
+        def _play_cadence_preview(*_a):
+            if not cadence_preview_guard["ready"] or not sound_engine.enabled:
+                return
+            picked_c = str(cadence_mode_combo.get_active_id() or "syllable").strip().lower()
+            vm_c = vm_combo.get_active_id() or state["voice_mode"]
+            if vm_c == "gemini_tts":
+                return
+            opts_prev = dict(_voice_opts_from_state())
+            opts_prev["voice_cadence"] = picked_c
+            opts_prev["voice_pitch"] = float(pitch_scale.get_value())
+            opts_prev["voice_speed"] = float(speed_scale.get_value())
+            opts_prev["voice_volume"] = float(vol_scale.get_value())
+            cur_a = state["app_id"]
+            cur_b = state["animalese_bank"]
+            threading.Thread(
+                target=lambda: sound_engine.play_sentence(
+                    cur_a,
+                    "Hello! How does this cadence feel?",
+                    voice_mode=vm_c,
+                    animalese_bank=cur_b,
+                    voice_opts=opts_prev,
+                    mood="happy",
+                ),
+                daemon=True,
+            ).start()
+
+        cadence_mode_combo.connect("changed", _play_cadence_preview)
+        cadence_preview_btn.connect("clicked", _play_cadence_preview)
 
         cadence_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
         cadence_grid.set_border_width(8)
@@ -8292,7 +8340,9 @@ def run_companion_app(
         cadence_grid.attach(Gtk.Label(label="Volume (x):", xalign=1.0), 0, 2, 1, 1)
         cadence_grid.attach(vol_scale, 1, 2, 4, 1)
         cadence_grid.attach(Gtk.Label(label="Cadence:", xalign=1.0), 0, 3, 1, 1)
-        cadence_grid.attach(cadence_mode_combo, 1, 3, 4, 1)
+        cadence_grid.attach(cadence_mode_combo, 1, 3, 3, 1)
+        cadence_grid.attach(cadence_preview_btn, 4, 3, 1, 1)
+        cadence_preview_guard["ready"] = True
         cadence_grid.attach(chopped_global_check, 0, 4, 3, 1)
         cadence_grid.attach(s_ipa_check, 3, 4, 2, 1)
         ipa_preview_lbl = Gtk.Label(xalign=0.0)

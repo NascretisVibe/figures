@@ -40,6 +40,7 @@ def open_companion_studio_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(780, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
     area = dlg.get_content_area()

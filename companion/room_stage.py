@@ -75,6 +75,99 @@ def prop_needs_setup(
     if isinstance(cache, dict):
         cache[target_app] = (float(now_s), need, st)
     return need, st
+
+
+FURNITURE_WEIGHT_PRESETS: Dict[str, Dict[str, Any]] = {
+    "plush": {
+        "label": "Plush / Bouncy",
+        "mass": 0.65,
+        "gravity_mult": 0.78,
+        "restitution": 0.66,
+        "friction": 0.86,
+        "throw_mult": 1.10,
+        "spin_mult": 1.30,
+        "bonk_speed": 220.0,
+    },
+    "light": {
+        "label": "Light / Zippy",
+        "mass": 0.70,
+        "gravity_mult": 0.90,
+        "restitution": 0.48,
+        "friction": 0.88,
+        "throw_mult": 1.18,
+        "spin_mult": 1.25,
+        "bonk_speed": 170.0,
+    },
+    "medium": {
+        "label": "Medium (Default)",
+        "mass": 1.0,
+        "gravity_mult": 1.0,
+        "restitution": 0.42,
+        "friction": 0.78,
+        "throw_mult": 1.0,
+        "spin_mult": 1.0,
+        "bonk_speed": 180.0,
+    },
+    "heavy": {
+        "label": "Heavy / Solid",
+        "mass": 2.60,
+        "gravity_mult": 1.38,
+        "restitution": 0.14,
+        "friction": 0.52,
+        "throw_mult": 0.42,
+        "spin_mult": 0.30,
+        "bonk_speed": 135.0,
+    },
+}
+
+DEFAULT_PROP_WEIGHTS: Dict[str, str] = {
+    "beanbag_chair": "plush",
+    "cozy_rug": "plush",
+    "godette_plush": "plush",
+    "octocat_plush": "plush",
+    "coffee_mug": "light",
+    "palette_tray": "light",
+    "pixel_tablet": "light",
+    "architect_blueprint_scroll": "light",
+    "kdenlive_clapper": "light",
+    "tas_stopwatch": "light",
+    "vector_nib": "light",
+    "gamepad_cart": "light",
+    "photo_camera": "light",
+    "arcade_cabinet": "heavy",
+    "bookshelf_rag": "heavy",
+    "corridor_card_table": "heavy",
+    "commission_board": "heavy",
+    "git_terminal_desk": "heavy",
+    "obsidian_crystal_shelf": "heavy",
+    "film_reel_rack": "heavy",
+    "steam_parcel_box": "heavy",
+    "backlog_shelf": "heavy",
+    "cc0_cabin_shelf": "heavy",
+    "cc0_cabin_table": "heavy",
+    "cc0_pixel_table": "heavy",
+    "cc0_scifi_chair": "heavy",
+    "cc0_scifi_screen": "heavy",
+    "crt_monitor": "heavy",
+    "synth_deck": "heavy",
+    "easel": "heavy",
+}
+
+
+def resolve_prop_weight(
+    prop_id: str,
+    overrides: Optional[Dict[str, str]] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Return ``(tier_id, physics_dict)`` for a furniture/prop id."""
+    pid = str(prop_id or "").strip().lower()
+    tier = ""
+    if isinstance(overrides, dict):
+        cand = str(overrides.get(pid) or "").strip().lower()
+        if cand in FURNITURE_WEIGHT_PRESETS:
+            tier = cand
+    if not tier:
+        tier = DEFAULT_PROP_WEIGHTS.get(pid, "medium")
+    return tier, FURNITURE_WEIGHT_PRESETS[tier]
 from .decor import (
     DEFAULT_ASSETS_DIR,
     DEFAULT_ROOMS_DIR,
@@ -216,6 +309,7 @@ class InteractiveRoomStage:
         self.enabled: bool = False
         self.room_25d_enabled: bool = True
         self.empty_room_walkin: bool = False
+        self.design_mode: bool = False
         self.mascot_depth_z: float = 0.58
         self.mascot_target_z: float = 0.58
         self.presence_phase: str = "present"  # empty | entering | present | leaving
@@ -223,6 +317,8 @@ class InteractiveRoomStage:
         self.presence_side: int = -1
         self.on_presence_left: Optional[Callable[[], None]] = None
         self._bridge_setup_cache: Dict[str, Any] = {}
+        self.hovered_prop: Optional[Dict[str, Any]] = None
+        self.hovering_empty: bool = False
         self.wallpaper_id: str = "auto"
         self.furniture_style: str = "auto"
         self.playful_interrupt: bool = False
@@ -231,6 +327,9 @@ class InteractiveRoomStage:
         self.back_decor_ids: List[str] = ["desk_plant", "desk_lamp"]
         self.pinned_fore_prop_ids: List[str] = []
         self.back_positions: Dict[str, List[float]] = {}
+        self.fore_positions: Dict[str, List[float]] = {}
+        self.nailed_props: List[str] = []
+        self.prop_weights: Dict[str, str] = {}
         self.system_load: float = 0.0
 
         self.stage_w: float = 340.0
@@ -277,6 +376,7 @@ class InteractiveRoomStage:
         self.enabled = bool(d.get("room_mode_enabled", False))
         self.room_25d_enabled = bool(d.get("room_25d_enabled", True))
         self.empty_room_walkin = bool(d.get("empty_room_walkin", False))
+        self.design_mode = bool(d.get("room_design_mode", False))
         wp = str(d.get("room_wallpaper") or "auto").strip().lower()
         self.wallpaper_id = wp if wp in _WP_MAP else "auto"
         fs = str(d.get("room_furniture_style") or "auto").strip().lower()
@@ -300,6 +400,26 @@ class InteractiveRoomStage:
                     except (TypeError, ValueError):
                         pass
             self.back_positions = cleaned_pos
+        raw_fpos = d.get("room_fore_positions")
+        if isinstance(raw_fpos, dict):
+            cleaned_fp: Dict[str, List[float]] = {}
+            for k, v in raw_fpos.items():
+                if k in furn_map and isinstance(v, (list, tuple)) and len(v) == 2:
+                    try:
+                        cleaned_fp[k] = [max(0.06, min(0.94, float(v[0]))), max(0.12, min(0.98, float(v[1])))]
+                    except (TypeError, ValueError):
+                        pass
+            self.fore_positions = cleaned_fp
+        raw_nailed = d.get("room_nailed_props")
+        if isinstance(raw_nailed, list):
+            self.nailed_props = [str(x).strip().lower() for x in raw_nailed if str(x).strip().lower() in furn_map]
+        raw_w = d.get("room_prop_weights")
+        if isinstance(raw_w, dict):
+            self.prop_weights = {
+                str(k).strip().lower(): str(v).strip().lower()
+                for k, v in raw_w.items()
+                if str(k).strip().lower() in furn_map and str(v).strip().lower() in FURNITURE_WEIGHT_PRESETS
+            }
         for fid in self.pinned_fore_prop_ids:
             self._ensure_prop_body(fid, temporary=False)
         for fid in list(self.props.keys()):
@@ -311,6 +431,7 @@ class InteractiveRoomStage:
             "room_mode_enabled": bool(self.enabled),
             "room_25d_enabled": bool(self.room_25d_enabled),
             "empty_room_walkin": bool(self.empty_room_walkin),
+            "room_design_mode": bool(self.design_mode),
             "room_wallpaper": self.wallpaper_id,
             "room_furniture_style": self.furniture_style,
             "room_playful_interrupt": bool(self.playful_interrupt),
@@ -319,6 +440,9 @@ class InteractiveRoomStage:
             "room_back_decor": list(self.back_decor_ids),
             "room_fore_props": list(self.pinned_fore_prop_ids),
             "room_back_positions": {k: [round(v[0], 3), round(v[1], 3)] for k, v in self.back_positions.items()},
+            "room_fore_positions": {k: [round(v[0], 3), round(v[1], 3)] for k, v in self.fore_positions.items()},
+            "room_nailed_props": list(self.nailed_props),
+            "room_prop_weights": dict(self.prop_weights),
         }
 
     def set_geometry(self, width: float, height: float, anchor_x: float, anchor_y: float, mascot_w: float, mascot_h: float) -> None:
@@ -372,7 +496,49 @@ class InteractiveRoomStage:
         self.on_presence_left = on_left_cb
         self.presence_phase = "leaving"
 
+    def is_prop_nailed(self, prop_id: str) -> bool:
+        return str(prop_id or "").strip().lower() in self.nailed_props
+
+    def toggle_nail_prop(self, prop_id: str) -> bool:
+        pid = str(prop_id or "").strip().lower()
+        if not pid:
+            return False
+        if pid in self.nailed_props:
+            self.nailed_props = [x for x in self.nailed_props if x != pid]
+            return False
+        self.nailed_props.append(pid)
+        if pid in self.props:
+            self.props[pid]["vx"] = 0.0
+            self.props[pid]["vy"] = 0.0
+            self.props[pid]["ang_vel"] = 0.0
+            self.props[pid]["angle"] = 0.0
+        return True
+
+    def set_prop_weight(self, prop_id: str, tier: str) -> str:
+        pid = str(prop_id or "").strip().lower()
+        clean_t = str(tier or "").strip().lower()
+        if not pid:
+            return "medium"
+        if clean_t in ("", "auto"):
+            self.prop_weights.pop(pid, None)
+        elif clean_t in FURNITURE_WEIGHT_PRESETS:
+            self.prop_weights[pid] = clean_t
+        return resolve_prop_weight(pid, self.prop_weights)[0]
+
+    def _prop_rest_y_and_scale(self, prop_id: str) -> Tuple[float, float]:
+        fp = self.fore_positions.get(prop_id)
+        rest_z = float(fp[1]) if (fp and len(fp) == 2) else 0.90
+        if self.room_25d_enabled:
+            ry, d_scale = self.project_floor_depth(rest_z)
+            return ry, d_scale
+        return self._floor_y(), 1.0
+
     def _home_pos_for(self, prop_id: str) -> Tuple[float, float]:
+        fp = self.fore_positions.get(prop_id)
+        if fp and len(fp) == 2:
+            px = max(26.0, min(self.stage_w - 26.0, float(fp[0]) * self.stage_w))
+            ry, _ = self._prop_rest_y_and_scale(prop_id)
+            return px, ry
         info = self._furn_lookup().get(prop_id) or {}
         slot = info.get("slot", "right")
         offset = self.mascot_w * 0.44
@@ -471,15 +637,16 @@ class InteractiveRoomStage:
         )
 
     def on_pointer_press(self, x: float, y: float, shift_held: bool = False) -> bool:
-        """Hit-test foreground props, Shift-drag back decor, or visiting guest; returns True if consumed."""
+        """Hit-test foreground props, Design/Shift-drag back decor, or visiting guest."""
         if not self.enabled:
             return False
         fx, fy = float(x), float(y)
         self._press_origin = (fx, fy)
         self._drag_moved_px = 0.0
+        editing = bool(self.design_mode or shift_held)
 
-        # Shift-drag repositions back-wall decor items (saved in room_back_positions)
-        if shift_held and self.back_decor_ids:
+        # In Design Mode (or Shift-drag), allow repositioning back decor items
+        if editing and self.back_decor_ids:
             furn_map = self._furn_lookup()
             unlocked = self._unlocked_furniture_set()
             for idx, fid in enumerate(self.back_decor_ids):
@@ -499,20 +666,28 @@ class InteractiveRoomStage:
             best_id: Optional[str] = None
             best_d2 = 1e18
             for pid, body in self.props.items():
-                cy = body["y"] - body["size"] * 0.5
+                _, d_sc = self._prop_rest_y_and_scale(pid)
+                eff_sz = body["size"] * d_sc
+                cy = body["y"] - eff_sz * 0.5
                 dx = fx - body["x"]
                 dy = fy - cy
-                rad = body["size"] * 0.65
+                rad = eff_sz * 0.65
                 d2 = dx * dx + dy * dy
                 if d2 <= rad * rad and d2 < best_d2:
                     best_id = pid
                     best_d2 = d2
             if best_id is not None:
                 body = self.props[best_id]
-                body["dragging"] = True
-                body["vx"] = 0.0
-                body["vy"] = 0.0
-                body["ang_vel"] = 0.0
+                is_nailed = self.is_prop_nailed(best_id)
+                if is_nailed and not editing:
+                    body["nailed_tap"] = True
+                    body["dragging"] = False
+                else:
+                    body["nailed_tap"] = False
+                    body["dragging"] = True
+                    body["vx"] = 0.0
+                    body["vy"] = 0.0
+                    body["ang_vel"] = 0.0
                 self.dragging_prop_id = best_id
                 self._drag_offset = (body["x"] - fx, (body["y"] - body["size"] * 0.5) - fy)
                 self._drag_hist = [(self.elapsed_s, body["x"], body["y"])]
@@ -532,8 +707,116 @@ class InteractiveRoomStage:
                 return True
         return False
 
+    def on_pointer_double_click(self, x: float, y: float) -> Optional[Tuple[str, bool]]:
+        """In Design Mode, double-clicking any prop toggles nail/lock state."""
+        if not (self.enabled and self.design_mode):
+            return None
+        fx, fy = float(x), float(y)
+        for pid, body in self.props.items():
+            _, d_sc = self._prop_rest_y_and_scale(pid)
+            eff_sz = body["size"] * d_sc
+            cy = body["y"] - eff_sz * 0.5
+            if (fx - body["x"]) ** 2 + (fy - cy) ** 2 <= (eff_sz * 0.68) ** 2:
+                return pid, self.toggle_nail_prop(pid)
+        furn_map = self._furn_lookup()
+        unlocked = self._unlocked_furniture_set()
+        for idx, fid in enumerate(self.back_decor_ids):
+            info = furn_map.get(fid)
+            if not info or (info.get("category") != "custom" and fid not in unlocked):
+                continue
+            bx, by, bsz = self._back_item_pos(fid, idx)
+            cy = by - bsz * 0.42
+            if (fx - bx) ** 2 + (fy - cy) ** 2 <= (bsz * 0.60) ** 2:
+                return fid, self.toggle_nail_prop(fid)
+        return None
+
+    def clear_hover(self) -> bool:
+        changed = (self.hovered_prop is not None) or self.hovering_empty
+        self.hovered_prop = None
+        self.hovering_empty = False
+        return changed
+
+    def on_hover(
+        self,
+        x: float,
+        y: float,
+        live_states: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Update hover tooltip state for room props (and empty-room hint)."""
+        if not self.enabled:
+            self.clear_hover()
+            return None
+        fx, fy = float(x), float(y)
+        furn_map = self._furn_lookup()
+
+        hit_rec: Optional[Dict[str, Any]] = None
+        for pid, body in self.props.items():
+            _, d_sc = self._prop_rest_y_and_scale(pid)
+            eff_sz = body["size"] * d_sc
+            cy = body["y"] - eff_sz * 0.5
+            if (fx - body["x"]) ** 2 + (fy - cy) ** 2 <= (eff_sz * 0.68) ** 2:
+                need_s, _st = prop_needs_setup(pid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s)
+                nailed = self.is_prop_nailed(pid)
+                wtier, winfo = resolve_prop_weight(pid, self.prop_weights)
+                lbl = str((furn_map.get(pid) or {}).get("label") or pid.replace("_", " ").title())
+                if self.design_mode:
+                    hint = f"{'Nailed' if nailed else 'Loose'} · drag in 2.5D · dbl-click to {'un-nail' if nailed else 'nail'}"
+                elif need_s:
+                    br = PROP_BRIDGE_MAP.get(pid, "app")
+                    hint = f"! Click to set up {br} bridge"
+                elif nailed:
+                    hint = f"Nailed ({winfo['label']}) · Click to use"
+                else:
+                    hint = "Click to use · Drag to toss"
+                hit_rec = {
+                    "id": pid,
+                    "label": lbl,
+                    "x": body["x"],
+                    "y": body["y"] - eff_sz,
+                    "nailed": nailed,
+                    "weight_tier": wtier,
+                    "needs_setup": need_s,
+                    "hint": hint,
+                }
+                break
+
+        if hit_rec is None and self.back_decor_ids:
+            unlocked = self._unlocked_furniture_set()
+            for idx, fid in enumerate(self.back_decor_ids):
+                info = furn_map.get(fid)
+                if not info or (info.get("category") != "custom" and fid not in unlocked):
+                    continue
+                bx, by, bsz = self._back_item_pos(fid, idx)
+                cy = by - bsz * 0.42
+                if (fx - bx) ** 2 + (fy - cy) ** 2 <= (bsz * 0.60) ** 2:
+                    need_s, _st = prop_needs_setup(fid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s)
+                    nailed = self.is_prop_nailed(fid)
+                    wtier, _winfo = resolve_prop_weight(fid, self.prop_weights)
+                    if self.design_mode:
+                        hint = f"{'Nailed' if nailed else 'Back prop'} · drag to place · dbl-click to {'un-nail' if nailed else 'nail'}"
+                    elif need_s:
+                        br = PROP_BRIDGE_MAP.get(fid, "app")
+                        hint = f"! Needs {br} bridge setup"
+                    else:
+                        hint = "Shift-drag or Design Mode to move"
+                    hit_rec = {
+                        "id": fid,
+                        "label": str(info.get("label") or fid.replace("_", " ").title()),
+                        "x": bx,
+                        "y": by - bsz,
+                        "nailed": nailed,
+                        "weight_tier": wtier,
+                        "needs_setup": need_s,
+                        "hint": hint,
+                    }
+                    break
+
+        self.hovered_prop = hit_rec
+        self.hovering_empty = (hit_rec is None and self.presence_phase == "empty")
+        return hit_rec
+
     def on_pointer_motion(self, x: float, y: float) -> bool:
-        """Move the currently grabbed prop (or Shift-dragged back decor) and update gaze tracking."""
+        """Move the currently grabbed prop (or back decor) and update gaze tracking."""
         fx, fy = float(x), float(y)
         self._drag_moved_px = max(
             self._drag_moved_px,
@@ -548,11 +831,18 @@ class InteractiveRoomStage:
         if not pid or pid not in self.props:
             return False
         body = self.props[pid]
+        if body.get("nailed_tap"):
+            return True
         half = body["size"] * 0.5
         nx = max(half * 0.5, min(self.stage_w - half * 0.5, fx + self._drag_offset[0]))
-        ny = max(body["size"], min(self._floor_y(), fy + self._drag_offset[1] + half))
+        min_y = self.floor_band()[0] if self.design_mode else body["size"]
+        ny = max(min_y, min(self._floor_y(), fy + self._drag_offset[1] + half))
         body["x"] = nx
         body["y"] = ny
+        if self.design_mode:
+            top_y, bot_y = self.floor_band()
+            z_norm = max(0.12, min(0.98, (ny - top_y) / max(1.0, bot_y - top_y)))
+            self.fore_positions[pid] = [max(0.06, min(0.94, nx / max(1.0, self.stage_w))), z_norm]
         self._drag_hist.append((self.elapsed_s, nx, ny))
         if len(self._drag_hist) > 6:
             self._drag_hist = self._drag_hist[-6:]
@@ -562,7 +852,7 @@ class InteractiveRoomStage:
         return True
 
     def on_pointer_release(self, x: Optional[float] = None, y: Optional[float] = None) -> bool:
-        """Release grabbed prop (tap activates if moved < 6 px, drag tosses with velocity)."""
+        """Release grabbed prop (Design Mode places cleanly, Play Mode tosses by weight)."""
         if self.dragging_back_id:
             self.dragging_back_id = None
             return True
@@ -570,26 +860,45 @@ class InteractiveRoomStage:
         if not pid or pid not in self.props:
             self.dragging_prop_id = None
             return False
+        body = self.props[pid]
+        was_nailed_tap = bool(body.get("nailed_tap"))
+        if was_nailed_tap:
+            body["nailed_tap"] = False
+            was_tap = self._drag_moved_px < 8.0
+            self.dragging_prop_id = None
+            self._drag_hist.clear()
+            if was_tap and callable(self.on_prop_activated):
+                self.on_prop_activated(pid)
+            return True
         if x is not None and y is not None:
             self.on_pointer_motion(x, y)
-        body = self.props[pid]
         body["dragging"] = False
         was_tap = self._drag_moved_px < 6.0
-        vx, vy = 0.0, 0.0
-        if not was_tap and len(self._drag_hist) >= 2:
-            t0, x0, y0 = self._drag_hist[0]
-            t1, x1, y1 = self._drag_hist[-1]
-            dt = max(0.016, t1 - t0)
-            vx = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (x1 - x0) / dt))
-            vy = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (y1 - y0) / dt))
-        body["vx"] = vx
-        body["vy"] = vy
-        body["ang_vel"] = max(-8.0, min(8.0, vx * 0.012))
+        if self.design_mode:
+            body["vx"] = 0.0
+            body["vy"] = 0.0
+            body["ang_vel"] = 0.0
+            body["angle"] = 0.0
+            top_y, bot_y = self.floor_band()
+            z_norm = max(0.12, min(0.98, (body["y"] - top_y) / max(1.0, bot_y - top_y)))
+            self.fore_positions[pid] = [max(0.06, min(0.94, body["x"] / max(1.0, self.stage_w))), z_norm]
+        else:
+            _wt, winfo = resolve_prop_weight(pid, self.prop_weights)
+            vx, vy = 0.0, 0.0
+            if not was_tap and len(self._drag_hist) >= 2:
+                t0, x0, y0 = self._drag_hist[0]
+                t1, x1, y1 = self._drag_hist[-1]
+                dt = max(0.016, t1 - t0)
+                vx = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (x1 - x0) / dt)) * float(winfo["throw_mult"])
+                vy = max(-_MAX_THROW_SPEED, min(_MAX_THROW_SPEED, (y1 - y0) / dt)) * float(winfo["throw_mult"])
+            body["vx"] = vx
+            body["vy"] = vy
+            body["ang_vel"] = max(-8.0, min(8.0, vx * 0.012 * float(winfo["spin_mult"])))
         body["bonk_cd_s"] = 0.0
         self.dragging_prop_id = None
         self._drag_hist.clear()
         self.gaze_target_norm = None
-        if was_tap and callable(self.on_prop_activated):
+        if was_tap and not self.design_mode and callable(self.on_prop_activated):
             self.on_prop_activated(pid)
         return True
 
@@ -661,9 +970,20 @@ class InteractiveRoomStage:
                     body["snatched"] = False
                     body["complained_this_snatch"] = False
 
-                # Rigid-body gravity & bounce
+                # Rigid-body gravity & bounce (respects nailed lock, Design Mode & weight preset)
+                if self.design_mode or self.is_prop_nailed(pid):
+                    body["vx"] = 0.0
+                    body["vy"] = 0.0
+                    body["ang_vel"] = 0.0
+                    body["angle"] *= max(0.0, 1.0 - 12.0 * dt)
+                    rest_y, _ = self._prop_rest_y_and_scale(pid)
+                    body["y"] = rest_y if not self.design_mode else body["y"]
+                    continue
+
+                _wt, winfo = resolve_prop_weight(pid, self.prop_weights)
+                rest_y, _ = self._prop_rest_y_and_scale(pid)
                 half = body["size"] * 0.5
-                body["vy"] += _GRAVITY_PX_S2 * dt
+                body["vy"] += (_GRAVITY_PX_S2 * float(winfo["gravity_mult"])) * dt
                 body["x"] += body["vx"] * dt
                 body["y"] += body["vy"] * dt
                 body["angle"] += body["ang_vel"] * dt
@@ -677,11 +997,11 @@ class InteractiveRoomStage:
                     body["vx"] = -abs(body["vx"]) * _WALL_RESTITUTION
                     body["ang_vel"] *= 0.65
 
-                if body["y"] >= floor_y:
-                    body["y"] = floor_y
+                if body["y"] >= rest_y:
+                    body["y"] = rest_y
                     if abs(body["vy"]) > 28.0:
-                        body["vy"] = -abs(body["vy"]) * _FLOOR_RESTITUTION
-                        body["vx"] *= _FLOOR_FRICTION
+                        body["vy"] = -abs(body["vy"]) * float(winfo["restitution"])
+                        body["vx"] *= float(winfo["friction"])
                         body["ang_vel"] *= 0.60
                     else:
                         body["vy"] = 0.0
@@ -692,7 +1012,7 @@ class InteractiveRoomStage:
                 # Check high-speed toss collisions (bonk!) with host or guest
                 body["bonk_cd_s"] = max(0.0, float(body.get("bonk_cd_s", 0.0)) - dt)
                 speed = math.hypot(body["vx"], body["vy"])
-                if speed >= 180.0 and body["bonk_cd_s"] <= 0.0:
+                if speed >= float(winfo["bonk_speed"]) and body["bonk_cd_s"] <= 0.0:
                     host_cy = self.anchor_y - self.mascot_h * 0.52
                     if math.hypot(body["x"] - self.anchor_x, (body["y"] - half) - host_cy) <= self.mascot_w * 0.34:
                         body["bonk_cd_s"] = 1.2
@@ -832,9 +1152,13 @@ class InteractiveRoomStage:
             if info.get("category") != "custom" and fid not in unlocked:
                 continue
             bx, by, bsz = self._back_item_pos(fid, idx)
+            if self.room_25d_enabled and by >= top_y and fid not in ("cozy_rug", "room_window", "pinboard_mem"):
+                z_b = max(0.0, min(1.0, (by - top_y) / max(1.0, bot_y - top_y)))
+                bsz = bsz * (0.84 + 0.22 * z_b)
             need_s, st_s = prop_needs_setup(
                 fid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s
             )
+            wtier, _wi = resolve_prop_weight(fid, self.prop_weights)
             back_furniture.append(
                 {
                     "id": fid,
@@ -842,6 +1166,9 @@ class InteractiveRoomStage:
                     "y": by,
                     "sort_y": by,
                     "size": bsz,
+                    "nailed": self.is_prop_nailed(fid),
+                    "weight_tier": wtier,
+                    "hovered": bool(self.hovered_prop and self.hovered_prop.get("id") == fid),
                     "style_hint": style_hint,
                     "furniture_style": resolved_fstyle,
                     "needs_setup": need_s,
@@ -875,14 +1202,19 @@ class InteractiveRoomStage:
             need_s, st_s = prop_needs_setup(
                 pid, live_states=live_states, cache=self._bridge_setup_cache, now_s=self.elapsed_s
             )
+            _, p_scale = self._prop_rest_y_and_scale(pid)
+            wtier, _wi = resolve_prop_weight(pid, self.prop_weights)
             fore_props.append(
                 {
                     "id": pid,
                     "x": body["x"],
                     "y": body["y"],
                     "sort_y": body["y"],
-                    "size": body["size"],
+                    "size": body["size"] * p_scale,
                     "angle": body["angle"],
+                    "nailed": self.is_prop_nailed(pid),
+                    "weight_tier": wtier,
+                    "hovered": bool(self.hovered_prop and self.hovered_prop.get("id") == pid),
                     "active_tool": bool(body.get("active_tool")),
                     "active_tool_name": body.get("active_tool_name", ""),
                     "dragging": bool(body.get("dragging")),
@@ -934,6 +1266,9 @@ class InteractiveRoomStage:
         return {
             "enabled": self.enabled,
             "room_25d_enabled": self.room_25d_enabled,
+            "design_mode": self.design_mode,
+            "hovered_prop": self.hovered_prop,
+            "hovering_empty": self.hovering_empty,
             "floor_band": {"top_y": top_y, "bottom_y": bot_y},
             "mascot_25d": mascot_25d,
             "bond": {"xp": self.bond_xp, "level": lvl, "xp_in_level": cur_in_lvl, "xp_span": span},

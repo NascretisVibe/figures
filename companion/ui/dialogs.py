@@ -70,7 +70,7 @@ from companion.orchestrator import (
     triage_requests_with_kami,
 )
 from companion.profiles import get_profile
-from companion.room_stage import get_unlocked_room_items, pick_visit_candidate
+from companion.room_stage import FURNITURE_WEIGHT_PRESETS, get_unlocked_room_items, pick_visit_candidate
 from companion.rooms import (
     export_room_bundle,
     import_room_bundle,
@@ -96,6 +96,7 @@ def open_kami_hub_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(680, 470)
     dlg.add_button("Theme Studio...", 5)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -270,6 +271,7 @@ def open_room_hub_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(620, 440)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
     box = dlg.get_content_area()
@@ -565,6 +567,7 @@ def open_decor_dialog(ctx: dict) -> None:
         transient_for=chat_win if chat_win.get_visible() else mascot_win,
         modal=False,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(700, 560)
     dlg.add_button("Commissions & Gifts", 4)
     dlg.add_button("CC0 Credits", 3)
@@ -620,6 +623,10 @@ def open_decor_dialog(ctx: dict) -> None:
     room_25d_cb = Gtk.CheckButton(label="2.5D Depth Floor")
     room_25d_cb.set_active(bool(getattr(room_stage, "room_25d_enabled", True)))
     r_opts.pack_start(room_25d_cb, False, False, 0)
+    design_mode_cb = Gtk.CheckButton(label="Room Design Mode")
+    design_mode_cb.set_active(bool(getattr(room_stage, "design_mode", False)))
+    design_mode_cb.set_tooltip_text("Drag any prop freely in 2.5D depth; double-click a prop to nail/un-nail it")
+    r_opts.pack_start(design_mode_cb, False, False, 0)
     empty_walkin_cb = Gtk.CheckButton(label="Empty Room Walk-In")
     empty_walkin_cb.set_active(bool(getattr(room_stage, "empty_room_walkin", False)))
     empty_walkin_cb.set_tooltip_text("Keep the room cozy & empty until a companion gently walks in on cue")
@@ -916,11 +923,91 @@ def open_decor_dialog(ctx: dict) -> None:
     area.pack_start(stage_row, False, False, 2)
 
     hint = Gtk.Label(
-        label="Room tip: Enable Room Mode, then grab & toss foreground Tool Props! Custom PNGs in assets/decor/{furniture,wallpapers}/ override defaults.",
+        label="Tip: Enable Room Design Mode (or hold Shift) to drag props in 2.5D; double-click to nail/lock them in place.",
         xalign=0.0,
     )
     hint.set_line_wrap(True)
     area.pack_start(hint, False, False, 0)
+
+    # Prop Weight & Nail Tweaker row
+    tweak_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    tweak_row.pack_start(Gtk.Label(label="Prop Physics:"), False, False, 0)
+    tweak_prop_combo = Gtk.ComboBoxText()
+    tweak_weight_combo = Gtk.ComboBoxText()
+    tweak_weight_combo.append("auto", "Auto Weight")
+    for _wt_id, _wt_meta in FURNITURE_WEIGHT_PRESETS.items():
+        tweak_weight_combo.append(_wt_id, _wt_meta["label"])
+    tweak_nail_cb = Gtk.CheckButton(label="Nailed (Lock in Place)")
+    tweak_sync = {"busy": False}
+
+    def _refresh_tweak_props():
+        tweak_sync["busy"] = True
+        try:
+            prev_id = tweak_prop_combo.get_active_id() or ""
+            tweak_prop_combo.remove_all()
+            seen_t = set()
+            all_placed = list(room_stage.pinned_fore_prop_ids) + list(room_stage.back_decor_ids)
+            labels_m = {f["id"]: f["label"] for f in FURNITURE_CATALOG}
+            for pid in all_placed:
+                if pid in seen_t:
+                    continue
+                seen_t.add(pid)
+                tweak_prop_combo.append(pid, labels_m.get(pid, pid.replace("_", " ").title()))
+            if prev_id in seen_t:
+                tweak_prop_combo.set_active_id(prev_id)
+            elif all_placed:
+                tweak_prop_combo.set_active_id(all_placed[0])
+            cur_p = tweak_prop_combo.get_active_id() or ""
+            if cur_p:
+                tweak_weight_combo.set_active_id(room_stage.prop_weights.get(cur_p, "auto"))
+                tweak_nail_cb.set_active(room_stage.is_prop_nailed(cur_p))
+            tweak_weight_combo.set_sensitive(bool(cur_p))
+            tweak_nail_cb.set_sensitive(bool(cur_p))
+        finally:
+            tweak_sync["busy"] = False
+
+    def _on_tweak_prop_changed(_c):
+        if tweak_sync["busy"]:
+            return
+        tweak_sync["busy"] = True
+        try:
+            cur_p = tweak_prop_combo.get_active_id() or ""
+            if cur_p:
+                tweak_weight_combo.set_active_id(room_stage.prop_weights.get(cur_p, "auto"))
+                tweak_nail_cb.set_active(room_stage.is_prop_nailed(cur_p))
+        finally:
+            tweak_sync["busy"] = False
+
+    def _on_tweak_weight_changed(_c):
+        if tweak_sync["busy"]:
+            return
+        cur_p = tweak_prop_combo.get_active_id() or ""
+        if not cur_p:
+            return
+        room_stage.set_prop_weight(cur_p, tweak_weight_combo.get_active_id() or "auto")
+        ctx["save_voice_decor"]()
+        canvas.queue_draw()
+
+    def _on_tweak_nail_toggled(cb):
+        if tweak_sync["busy"]:
+            return
+        cur_p = tweak_prop_combo.get_active_id() or ""
+        if not cur_p:
+            return
+        want = bool(cb.get_active())
+        if want != room_stage.is_prop_nailed(cur_p):
+            room_stage.toggle_nail_prop(cur_p)
+            ctx["save_voice_decor"]()
+            canvas.queue_draw()
+
+    tweak_prop_combo.connect("changed", _on_tweak_prop_changed)
+    tweak_weight_combo.connect("changed", _on_tweak_weight_changed)
+    tweak_nail_cb.connect("toggled", _on_tweak_nail_toggled)
+    _refresh_tweak_props()
+    tweak_row.pack_start(tweak_prop_combo, True, True, 0)
+    tweak_row.pack_start(tweak_weight_combo, False, False, 0)
+    tweak_row.pack_start(tweak_nail_cb, False, False, 0)
+    area.pack_start(tweak_row, False, False, 0)
 
     def _apply_decor_changes(*_w):
         decor_stage.pinned_charms = [cid for cid, cb in charm_checks.items() if cb.get_active()]
@@ -929,6 +1016,7 @@ def open_decor_dialog(ctx: dict) -> None:
         decor_stage.auto_hook_agents = auto_cb.get_active()
         room_stage.enabled = room_en_cb.get_active()
         room_stage.room_25d_enabled = room_25d_cb.get_active()
+        room_stage.design_mode = design_mode_cb.get_active()
         room_stage.empty_room_walkin = empty_walkin_cb.get_active()
         sel_wp = wp_combo.get_active_id() or "auto"
         if sel_wp in unlocked_now["wallpapers"]:
@@ -950,6 +1038,7 @@ def open_decor_dialog(ctx: dict) -> None:
             if fid not in room_stage.pinned_fore_prop_ids and not room_stage.props[fid].get("temporary"):
                 del room_stage.props[fid]
         ctx["save_voice_decor"]()
+        _refresh_tweak_props()
         if hasattr(canvas, "clear_furniture_style_cache"):
             canvas.clear_furniture_style_cache()
         if callable(ctx.get("sync_bubble_host")):
@@ -967,7 +1056,7 @@ def open_decor_dialog(ctx: dict) -> None:
         + list(custom_back_checks.values())
         + list(custom_fore_checks.values())
         + list(agent_checks.values())
-        + [auto_cb, room_en_cb, pi_cb, gv_cb, room_25d_cb, empty_walkin_cb]
+        + [auto_cb, room_en_cb, pi_cb, gv_cb, room_25d_cb, design_mode_cb, empty_walkin_cb]
     ):
         cb.connect("toggled", _apply_decor_changes)
     wp_combo.connect("changed", _apply_decor_changes)
@@ -1107,6 +1196,7 @@ def open_fx_motion_opts_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=0,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(520, 420)
     dlg.add_button("Trigger 3D Paper Flip", 2)
     dlg.add_button("Save & Close", Gtk.ResponseType.OK)
@@ -1230,6 +1320,7 @@ def open_kdenlive_effects_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(760, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
@@ -1485,6 +1576,7 @@ def open_audacity_finder_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(780, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
@@ -1698,6 +1790,7 @@ def open_asset_finder_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(820, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
@@ -1910,6 +2003,7 @@ def open_commissions_dialog(ctx: dict) -> None:
         transient_for=chat_win if chat_win.get_visible() else mascot_win,
         modal=False,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(760, 560)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
@@ -2358,6 +2452,7 @@ def open_theme_creator_dialog(ctx: dict) -> None:
         transient_for=parent,
         modal=False,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(560, 480)
     dlg.add_button("Delete Custom", 3)
     dlg.add_button("Live Preview", 2)

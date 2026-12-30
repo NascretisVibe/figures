@@ -124,6 +124,10 @@ DEFAULT_DECOR = {
     "room_back_decor": ["desk_plant", "desk_lamp"],
     "room_fore_props": [],
     "room_back_positions": {},
+    "room_fore_positions": {},
+    "room_nailed_props": [],
+    "room_prop_weights": {},
+    "room_design_mode": False,
     "room_furniture_style": "auto",
 }
 

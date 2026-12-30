@@ -424,6 +424,22 @@ def build_mascot_context_menu(ctx: dict):
         canvas.queue_draw()
 
     m_room_mode.connect("toggled", _on_quick_room_toggle)
+    m_design_mode = Gtk.CheckMenuItem(label="Room Design Mode (Drag & Nail)")
+    m_design_mode.set_active(bool(getattr(room_stage, "design_mode", False)))
+    def _on_design_toggle(item):
+        if item.get_active() and not room_stage.enabled:
+            room_stage.enabled = True
+            if callable(ctx.get("sync_bubble_host")):
+                ctx["sync_bubble_host"]()
+        room_stage.design_mode = bool(item.get_active())
+        ctx["save_voice_decor"]()
+        status_lbl.set_text(
+            "Room Design Mode ON — drag props in 2.5D, double-click to nail!"
+            if room_stage.design_mode
+            else "Room Design Mode OFF — Play physics active."
+        )
+        canvas.queue_draw()
+    m_design_mode.connect("toggled", _on_design_toggle)
     m_step_out = Gtk.MenuItem(
         label="Invite Companion Into Room" if room_stage.presence_phase in ("empty", "leaving") else "Step Out (Empty Room)"
     )
@@ -443,7 +459,7 @@ def build_mascot_context_menu(ctx: dict):
     m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
     m_decor.connect("activate", lambda _i: ctx["open_decor"]())
     _pmode_menu = get_practice_mode(state["app_id"])
-    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_commissions, m_hub, m_room_mode, m_step_out, m_decor]
+    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_commissions, m_hub, m_room_mode, m_design_mode, m_step_out, m_decor]
     if _pmode_menu != "hidden":
         m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
         m_practice.connect("activate", lambda _i: ctx["open_practice"]())

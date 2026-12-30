@@ -13,6 +13,28 @@ from shared.ai_lab.config import resolve_figures_config_dir
 
 DEFAULT_THEMES_DIR = resolve_figures_config_dir() / "themes"
 
+
+def pick_contrasting_text_color(css_color: str) -> str:
+    """Pick dark (#11141a) or white (#ffffff) text for strong WCAG-friendly contrast."""
+    s = str(css_color or "").strip().lower()
+    r = g = b = 128.0
+    m_hex = re.fullmatch(r"#([0-9a-f]{3}|[0-9a-f]{6})", s)
+    if m_hex:
+        hx = m_hex.group(1)
+        if len(hx) == 3:
+            hx = "".join(c * 2 for c in hx)
+        r = float(int(hx[0:2], 16))
+        g = float(int(hx[2:4], 16))
+        b = float(int(hx[4:6], 16))
+    else:
+        m_rgb = re.search(r"rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)", s)
+        if m_rgb:
+            r = max(0.0, min(255.0, float(m_rgb.group(1))))
+            g = max(0.0, min(255.0, float(m_rgb.group(2))))
+            b = max(0.0, min(255.0, float(m_rgb.group(3))))
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    return "#11141a" if lum > 0.45 else "#ffffff"
+
 IRC_NICK_PALETTE = (
     "#60a5fa",  # blue
     "#34d399",  # emerald
@@ -204,6 +226,7 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
     accent_soft = t["accent_soft"]
     accent_border = t["accent_border"]
     text = t["text"]
+    accent_fg = pick_contrasting_text_color(accent)
     try:
         radius = max(4, min(24, int(t.get("radius", 14) or 14)))
     except (TypeError, ValueError):
@@ -261,53 +284,82 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
         .figures-themed {{
             border-color: {accent_border};
         }}
-        window.figures-chat-window {{
+        window.figures-chat-window,
+        window.figures-themed-dialog,
+        dialog.figures-themed-dialog {{
             background-color: {bg};
             color: {text};
         }}
         .figures-chat-window label,
         .figures-chat-window checkbutton,
-        .figures-chat-window frame > label {{
+        .figures-chat-window frame > label,
+        .figures-themed-dialog label,
+        .figures-themed-dialog checkbutton,
+        .figures-themed-dialog frame > label {{
             color: {text};
         }}
         .figures-chat-window textview,
-        .figures-chat-window textview text {{
+        .figures-chat-window textview text,
+        .figures-themed-dialog textview,
+        .figures-themed-dialog textview text {{
             background-color: {surface};
             color: {text};
         }}
         .figures-chat-window entry,
         .figures-chat-window spinbutton,
-        .figures-chat-window combobox button {{
+        .figures-chat-window combobox button,
+        .figures-themed-dialog entry,
+        .figures-themed-dialog spinbutton,
+        .figures-themed-dialog combobox button {{
             background-color: {surface};
             color: {text};
             border: 1px solid {accent_border};
             border-radius: {entry_radius}px;
         }}
-        .figures-chat-window button {{
+        .figures-chat-window button,
+        .figures-themed-dialog button {{
             background-color: {accent_soft};
             color: {text};
             border: 1px solid {accent_border};
             border-radius: {btn_radius}px;
         }}
         .figures-chat-window button:hover,
-        .figures-chat-window button:checked {{
+        .figures-chat-window button:checked,
+        .figures-themed-dialog button:hover,
+        .figures-themed-dialog button:checked {{
             background-color: {accent_border};
         }}
-        .figures-chat-window button.suggested-action {{
+        .figures-chat-window button.suggested-action,
+        .figures-themed-dialog button.suggested-action {{
             background-color: {accent};
+            color: {accent_fg};
             border-color: {accent};
         }}
-        .figures-chat-window frame > border {{
+        .figures-chat-window button.suggested-action label,
+        .figures-themed-dialog button.suggested-action label {{
+            color: {accent_fg};
+        }}
+        .figures-chat-window frame > border,
+        .figures-themed-dialog frame > border {{
             border-color: {accent_border};
             border-radius: {btn_radius}px;
         }}
-        .figures-chat-window notebook > header {{
+        .figures-chat-window notebook > header,
+        .figures-themed-dialog notebook > header {{
             background-color: {surface};
         }}
-        .figures-chat-window notebook tab:checked {{
+        .figures-chat-window notebook tab,
+        .figures-chat-window notebook tab label,
+        .figures-themed-dialog notebook tab,
+        .figures-themed-dialog notebook tab label {{
+            color: {text};
+        }}
+        .figures-chat-window notebook tab:checked,
+        .figures-themed-dialog notebook tab:checked {{
             border-bottom: 2px solid {accent};
         }}
-        .figures-chat-window scrollbar slider {{
+        .figures-chat-window scrollbar slider,
+        .figures-themed-dialog scrollbar slider {{
             background-color: {accent_border};
             border-radius: 6px;
         }}{extra_block}

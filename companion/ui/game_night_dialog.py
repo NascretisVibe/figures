@@ -158,7 +158,7 @@ def open_game_night_dialog(ctx: dict) -> None:
             provider = Gtk.CssProvider()
             provider.load_from_data(_TABLE_CSS)
             Gtk.StyleContext.add_provider_for_screen(
-                screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER + 3
             )
     except Exception:
         pass
@@ -171,6 +171,7 @@ def open_game_night_dialog(ctx: dict) -> None:
         transient_for=chat_win,
         flags=Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
+    dlg.get_style_context().add_class("figures-themed-dialog")
     dlg.set_default_size(940, 640)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
 
