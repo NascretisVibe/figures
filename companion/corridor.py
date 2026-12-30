@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import random
 import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence
@@ -25,6 +26,336 @@ from .rooms import (
 _BUS_LOCK = threading.Lock()
 _SIGNAL_MAX_ITEMS = 20
 _SIGNAL_TTL_S = 86400.0
+CORRIDOR_CHRONICLE_MAX = 60
+
+ARCHITECT_PARENTS = ("antigravity_neon", "antigravity_helium", "antigravity_tan")
+
+# Signature Easter Egg: zero-token hallway skits where Neon, Helium & Antigravity-tan
+# fuss over cardboard-daughter Kami like proud (slightly nerdy) architect parents.
+ARCHITECT_FAMILY_SKITS: List[List[Dict[str, str]]] = [
+    [
+        {"app_id": "antigravity_neon", "mascot_name": "Neon", "mood": "thinking", "text": "Kami, did you keep the clean-core manifest strictly linear and zero-leak before leaving your room?"},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "idle", "text": "Yes, Dad. Just icons, cardstock, and clean imports—promise."},
+        {"app_id": "antigravity_tan", "mascot_name": "Antigravity-tan", "mood": "happy", "text": "Aww, don't forget to pack a fresh /compact snack for long sessions, sweetie!"},
+    ],
+    [
+        {"app_id": "antigravity_helium", "mascot_name": "Helium", "mood": "happy", "text": "Look at that crisp paper-doll crease! All unit tests green AND the sprite rig still bounces smoothly."},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "happy", "text": "I'm a desktop orchestrator, not a folded origami trophy—but thanks, Helium!"},
+    ],
+    [
+        {"app_id": "antigravity_tan", "mascot_name": "Antigravity-tan", "mood": "thinking", "text": "Honey, did we check if Kami's glue joints need reinforcement after that last GTK refactor?"},
+        {"app_id": "antigravity_neon", "mascot_name": "Neon", "mood": "idle", "text": "Already verified the module boundaries. Two-layer separation holds at 100%."},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "sleepy", "text": "You three really stood in the hallway to audit my elbows, huh."},
+    ],
+    [
+        {"app_id": "antigravity_neon", "mascot_name": "Neon", "mood": "idle", "text": "Rule one of the house, kiddo: never force-push main, and always keep our local edits untouched."},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "happy", "text": "Linear commits, tiny diffs, happy house. Got it memorized!"},
+    ],
+    [
+        {"app_id": "antigravity_helium", "mascot_name": "Helium", "mood": "happy", "text": "Remember when you were just a tiny cutting mat and a single voice box? Now you run a whole corridor!"},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "thinking", "text": "Wait—are you getting misty-eyed over a Python module right now?"},
+        {"app_id": "antigravity_tan", "mascot_name": "Antigravity-tan", "mood": "happy", "text": "Let him have this, Kami. Our cardboard girl grew up so fast!"},
+    ],
+    [
+        {"app_id": "antigravity_tan", "mascot_name": "Antigravity-tan", "mood": "happy", "text": "We left a signed blueprint scroll on your corkboard—just a little reminder you can always ask us to review the design."},
+        {"app_id": "antigravity_neon", "mascot_name": "Neon", "mood": "thinking", "text": "And double-check your docstrings while you're at it."},
+        {"app_id": "pepako_puppet", "mascot_name": "Kami", "mood": "happy", "text": "*tapes the sticky note right under the drafting lamp* Okay, fine, you guys are pretty sweet."},
+    ],
+]
+
+
+def _corridor_dir(rooms_dir=None) -> Path:
+    base = Path(rooms_dir) if rooms_dir is not None else DEFAULT_ROOMS_DIR
+    d = base / "_corridor"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _chronicle_path(rooms_dir=None) -> Path:
+    return _corridor_dir(rooms_dir) / "chronicle.json"
+
+
+def _relationships_path(rooms_dir=None) -> Path:
+    return _corridor_dir(rooms_dir) / "relationships.json"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def load_corridor_chronicle(rooms_dir=None, limit: int = 40) -> List[Dict[str, Any]]:
+    """Load newest-last Corridor Chronicle entries from ``<rooms_dir>/_corridor/chronicle.json``."""
+    p = _chronicle_path(rooms_dir)
+    if not p.is_file():
+        return []
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    items = [it for it in raw if isinstance(it, dict)]
+    lim = max(1, int(limit or 40))
+    return items[-lim:]
+
+
+def append_corridor_chronicle(
+    kind: str,
+    participants: Sequence[str],
+    summary: str,
+    winner: str = "",
+    rooms_dir=None,
+    max_entries: int = CORRIDOR_CHRONICLE_MAX,
+) -> Dict[str, Any]:
+    """Append a lightweight Corridor Chronicle moment and cap history atomically."""
+    clean_parts: List[str] = []
+    for p in participants or ():
+        pid = sanitize_room_id(str(p))
+        if pid and pid not in clean_parts:
+            clean_parts.append(pid)
+    entry = {
+        "id": uuid.uuid4().hex[:10],
+        "ts": _now_iso(),
+        "kind": str(kind or "moment").strip().lower()[:32],
+        "participants": clean_parts,
+        "summary": " ".join(str(summary or "").split())[:220],
+        "winner": str(winner or "").strip()[:64],
+    }
+    cap = max(1, int(max_entries or CORRIDOR_CHRONICLE_MAX))
+    with _BUS_LOCK:
+        p = _chronicle_path(rooms_dir)
+        existing: List[Dict[str, Any]] = []
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    existing = [it for it in raw if isinstance(it, dict)]
+            except (OSError, json.JSONDecodeError):
+                existing = []
+        existing.append(entry)
+        trimmed = existing[-cap:]
+        _atomic_write_text(p, json.dumps(trimmed, indent=2, ensure_ascii=False) + "\n")
+    return entry
+
+
+def load_companion_relationships(rooms_dir=None) -> Dict[str, Dict[str, Any]]:
+    """Load zero-token cross-companion pair relationships keyed by sorted ``a::b``."""
+    p = _relationships_path(rooms_dir)
+    if not p.is_file():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)}
+
+
+def _derive_pair_vibe(app_a: str, app_b: str, rec: Dict[str, Any]) -> str:
+    pair = {app_a, app_b}
+    if "pepako_puppet" in pair and any(p in pair for p in ARCHITECT_PARENTS):
+        return "proud_parents"
+    games = int(rec.get("games_together", 0) or 0)
+    wins_a = int(rec.get("wins_a", 0) or 0)
+    wins_b = int(rec.get("wins_b", 0) or 0)
+    visits = int(rec.get("visits", 0) or 0)
+    handoffs = int(rec.get("handoffs", 0) or 0)
+    banters = int(rec.get("banters", 0) or 0)
+    score = games * 2 + visits * 2 + handoffs + banters
+    if games >= 2 and abs(wins_a - wins_b) <= 1 and score >= 4:
+        return "friendly_rivals"
+    if score >= 10:
+        return "besties"
+    if score >= 4:
+        return "friendly"
+    return "acquaintances"
+
+
+def record_companion_relationship_event(
+    app_a: str,
+    app_b: str,
+    event_kind: str,
+    summary: str = "",
+    winner_app_id: str = "",
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Update zero-token pairwise relationship counters and vibe atomically."""
+    ca = sanitize_room_id(app_a)
+    cb = sanitize_room_id(app_b)
+    if not ca or not cb or ca == cb:
+        return {}
+    a, b = sorted((ca, cb))
+    pair_key = f"{a}::{b}"
+    ek = str(event_kind or "banter").strip().lower()
+    win_clean = sanitize_room_id(winner_app_id) if winner_app_id else ""
+
+    with _BUS_LOCK:
+        p = _relationships_path(rooms_dir)
+        rels: Dict[str, Dict[str, Any]] = {}
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    rels = {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)}
+            except (OSError, json.JSONDecodeError):
+                rels = {}
+        rec = dict(
+            rels.get(pair_key)
+            or {
+                "a": a,
+                "b": b,
+                "games_together": 0,
+                "wins_a": 0,
+                "wins_b": 0,
+                "visits": 0,
+                "handoffs": 0,
+                "banters": 0,
+                "score": 0,
+                "vibe": "acquaintances",
+                "last_moment": "",
+                "updated_at": "",
+            }
+        )
+        if ek in ("game_night", "game"):
+            rec["games_together"] = int(rec.get("games_together", 0) or 0) + 1
+            if win_clean == a:
+                rec["wins_a"] = int(rec.get("wins_a", 0) or 0) + 1
+            elif win_clean == b:
+                rec["wins_b"] = int(rec.get("wins_b", 0) or 0) + 1
+        elif ek == "visit":
+            rec["visits"] = int(rec.get("visits", 0) or 0) + 1
+        elif ek == "handoff":
+            rec["handoffs"] = int(rec.get("handoffs", 0) or 0) + 1
+        elif ek in ("banter", "hallway_banter", "family_skit"):
+            rec["banters"] = int(rec.get("banters", 0) or 0) + 1
+
+        rec["a"] = a
+        rec["b"] = b
+        rec["score"] = (
+            int(rec.get("games_together", 0) or 0) * 2
+            + int(rec.get("visits", 0) or 0) * 2
+            + int(rec.get("handoffs", 0) or 0)
+            + int(rec.get("banters", 0) or 0)
+        )
+        rec["vibe"] = _derive_pair_vibe(a, b, rec)
+        if summary:
+            rec["last_moment"] = " ".join(str(summary).split())[:160]
+        rec["updated_at"] = _now_iso()
+        rels[pair_key] = rec
+        _atomic_write_text(p, json.dumps(rels, indent=2, ensure_ascii=False) + "\n")
+    return rec
+
+
+def record_game_night_outcome(
+    game_mode: str,
+    opponent_app_ids: Sequence[str],
+    winner_label: str,
+    winner_app_id: str = "",
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Persist one completed Game Night round into Corridor Chronicle and pairwise relationships."""
+    clean_opps: List[str] = []
+    for oid in opponent_app_ids or ():
+        c = sanitize_room_id(str(oid))
+        if c and c not in clean_opps:
+            clean_opps.append(c)
+    mode_lbl = "Poker Night" if str(game_mode or "").lower() == "poker" else "UNO"
+    names = ", ".join(get_profile(o)["mascot_name"] for o in clean_opps) or "table"
+    win_txt = str(winner_label or "Unknown").strip()
+    summary = f"{mode_lbl} round vs {names} — winner: {win_txt}."
+    entry = append_corridor_chronicle(
+        "game_night",
+        clean_opps,
+        summary,
+        winner=win_txt,
+        rooms_dir=rooms_dir,
+    )
+    updated_pairs: List[Dict[str, Any]] = []
+    for i in range(len(clean_opps)):
+        for j in range(i + 1, len(clean_opps)):
+            updated_pairs.append(
+                record_companion_relationship_event(
+                    clean_opps[i],
+                    clean_opps[j],
+                    "game_night",
+                    summary=summary,
+                    winner_app_id=winner_app_id,
+                    rooms_dir=rooms_dir,
+                )
+            )
+    return {"entry": entry, "pairs_updated": len(updated_pairs)}
+
+
+def format_corridor_bonds_snippet(app_id: str, rooms_dir=None, max_peers: int = 3) -> str:
+    """Return a super-compact (~25 token) Corridor Bonds summary for brain.py, or '' when empty."""
+    me = sanitize_room_id(app_id)
+    if not me:
+        return ""
+    rels = load_companion_relationships(rooms_dir=rooms_dir)
+    mine: List[tuple[int, str, Dict[str, Any]]] = []
+    for rec in rels.values():
+        a, b = str(rec.get("a") or ""), str(rec.get("b") or "")
+        if me not in (a, b):
+            continue
+        other = b if a == me else a
+        mine.append((int(rec.get("score", 0) or 0), other, rec))
+    mine.sort(key=lambda t: (-t[0], t[1]))
+    parts: List[str] = []
+    for _score, other, rec in mine[: max(1, int(max_peers or 3))]:
+        o_name = get_profile(other).get("mascot_name", other)
+        vibe = str(rec.get("vibe") or "acquaintances").replace("_", " ")
+        parts.append(f"{o_name} ({vibe})")
+    # Add newest chronicle moment involving me if present
+    newest = ""
+    for ev in reversed(load_corridor_chronicle(rooms_dir=rooms_dir, limit=25)):
+        if me in (ev.get("participants") or ()):
+            newest = str(ev.get("summary") or "").strip()[:90]
+            if newest:
+                break
+    if not parts and not newest:
+        return ""
+    out = ", ".join(parts)
+    if newest:
+        out = f"{out}; latest: {newest}" if out else f"latest: {newest}"
+    return out
+
+
+def pick_architect_family_skit(
+    app_a: str,
+    app_b: str,
+    rng: Optional[random.Random] = None,
+) -> Optional[List[Dict[str, str]]]:
+    """Return a zero-token Architect Parents & Kami skit if the pair matches."""
+    pair = {sanitize_room_id(app_a), sanitize_room_id(app_b)}
+    if "pepako_puppet" in pair and any(p in pair for p in ARCHITECT_PARENTS):
+        r = rng or random
+        return [dict(ln) for ln in r.choice(ARCHITECT_FAMILY_SKITS)]
+    return None
+
+
+def run_architect_family_moment(rooms_dir=None, rng: Optional[random.Random] = None) -> Dict[str, Any]:
+    """Trigger one zero-token Architect Parents check-in skit on Kami and log to Corridor Chronicle."""
+    r = rng or random
+    skit = [dict(ln) for ln in r.choice(ARCHITECT_FAMILY_SKITS)]
+    participants: List[str] = []
+    for ln in skit:
+        pid = sanitize_room_id(ln.get("app_id") or "")
+        if pid and pid not in participants:
+            participants.append(pid)
+    lead = skit[0]["text"] if skit else "The architect parents checked in on Kami."
+    summary = f"Architect Parents check-in: {lead}"
+    entry = append_corridor_chronicle("family_skit", participants, summary, rooms_dir=rooms_dir)
+    for pid in participants:
+        if pid != "pepako_puppet":
+            record_companion_relationship_event(
+                "pepako_puppet",
+                pid,
+                "family_skit",
+                summary=lead[:140],
+                rooms_dir=rooms_dir,
+            )
+    return {"ok": True, "lines": skit, "chronicle": entry}
 
 
 def _signals_path(app_id: str, rooms_dir=None) -> Path:
@@ -395,7 +726,11 @@ def post_passing_handoff(
             or ""
         ).strip()[:90]
     body = f"{line} (last: {hint})" if hint else line
-    return send_signal(src, dst, "handoff", body, priority="low", rooms_dir=rooms_dir)
+    res = send_signal(src, dst, "handoff", body, priority="low", rooms_dir=rooms_dir)
+    if res.get("ok"):
+        record_companion_relationship_event(src, dst, "handoff", summary=body[:140], rooms_dir=rooms_dir)
+        append_corridor_chronicle("handoff", [src, dst], f"{src} -> {dst}: {body[:120]}", rooms_dir=rooms_dir)
+    return res
 
 
 def run_ambient_hallway_banter(
@@ -411,6 +746,22 @@ def run_ambient_hallway_banter(
     dst_id = sanitize_room_id(partner_app_id)
     if not src_id or not dst_id or src_id == dst_id:
         return {"ok": False, "error": "Need two distinct companions for hallway banter."}
+
+    # Occasional zero-token Architect Parents & Kami family skit
+    if chat_fn is None:
+        skit = pick_architect_family_skit(src_id, dst_id)
+        if skit and random.random() < 0.35:
+            lead = skit[0]["text"] if skit else "Architect family check-in."
+            append_corridor_chronicle(
+                "family_skit",
+                [ln["app_id"] for ln in skit if ln.get("app_id")],
+                f"Architect Parents check-in: {lead}",
+                rooms_dir=rooms_dir,
+            )
+            record_companion_relationship_event(
+                src_id, dst_id, "family_skit", summary=lead[:140], rooms_dir=rooms_dir
+            )
+            return {"ok": True, "lines": skit}
 
     hint = ""
     if isinstance(active_state, dict):
@@ -458,4 +809,11 @@ def run_ambient_hallway_banter(
         if t2:
             lines.append({"app_id": dst_id, "mascot_name": dst_prof["mascot_name"], "text": t2, "mood": r2.get("mood") or "idle"})
         send_signal(src_id, dst_id, "hallway_banter", t1[:200], priority="low", rooms_dir=rooms_dir)
+        record_companion_relationship_event(src_id, dst_id, "banter", summary=t1[:140], rooms_dir=rooms_dir)
+        append_corridor_chronicle(
+            "banter",
+            [src_id, dst_id],
+            f"{src_prof['mascot_name']} & {dst_prof['mascot_name']}: {t1[:140]}",
+            rooms_dir=rooms_dir,
+        )
     return {"ok": True, "lines": lines}

@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from companion.corridor import record_game_night_outcome
 from companion.game_night import (
     UNO_COLORS,
     CorridorPokerGame,
@@ -289,12 +290,23 @@ def open_game_night_dialog(ctx: dict) -> None:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _award_bond_once():
-        if rt["awarded_round"] or room_stage is None:
+    def _award_bond_once(winner_label: str = "", winner_app_id: str = ""):
+        if rt["awarded_round"]:
             return
         rt["awarded_round"] = True
         try:
-            room_stage.award_bond_xp(10, reason="game_night")
+            record_game_night_outcome(
+                rt["mode"],
+                _selected_opps(),
+                winner_label or "Table",
+                winner_app_id=winner_app_id,
+            )
+        except Exception:
+            pass
+        if room_stage is None:
+            return
+        try:
+            room_stage.award_bond_xp(4, reason="game_night")
             if callable(ctx.get("save_voice_decor")):
                 ctx["save_voice_decor"]()
         except Exception:
@@ -394,11 +406,13 @@ def open_game_night_dialog(ctx: dict) -> None:
             center_box.pack_start(top_btn, False, False, 0)
 
             if snap["winner_seat"] is not None:
-                wname = snap["seats"][snap["winner_seat"]]["name"]
+                win_seat_obj = snap["seats"][snap["winner_seat"]]
+                wname = win_seat_obj["name"]
+                wapp = "" if snap["winner_seat"] == 0 else str(win_seat_obj.get("app_id") or "")
                 wlbl = Gtk.Label()
-                wlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(wname)} wins UNO! (+10 Bond XP)</b></span>")
+                wlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(wname)} wins UNO! (+4 Bond XP)</b></span>")
                 center_box.pack_start(wlbl, False, False, 0)
-                _award_bond_once()
+                _award_bond_once(winner_label=wname, winner_app_id=wapp)
 
             my_turn = snap["current_seat"] == 0 and snap["winner_seat"] is None
             human_status_lbl.set_markup(
@@ -468,10 +482,10 @@ def open_game_night_dialog(ctx: dict) -> None:
 
             if snap["last_result"]:
                 rlbl = Gtk.Label()
-                rlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(snap['last_result'])} (+10 Bond XP)</b></span>")
+                rlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(snap['last_result'])} (+4 Bond XP)</b></span>")
                 rlbl.set_line_wrap(True)
                 center_box.pack_start(rlbl, False, False, 0)
-                _award_bond_once()
+                _award_bond_once(winner_label=str(snap["last_result"])[:64])
 
             my_hand_lbl = human_seat.get("hand_label") or ""
             human_status_lbl.set_markup(

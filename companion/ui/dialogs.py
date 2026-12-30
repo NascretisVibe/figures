@@ -13,6 +13,22 @@ from companion.cc0_credits import (
     import_cc0_image_to_room,
     load_cc0_sources,
 )
+from companion.commissions import (
+    complete_commission,
+    list_commissions,
+    load_player_sanctuary,
+    reset_commission,
+    save_player_sanctuary,
+    set_sandbox_unlock_all,
+    toggle_sanctuary_gift,
+)
+from companion.corridor import (
+    append_corridor_chronicle,
+    load_companion_relationships,
+    load_corridor_chronicle,
+    record_companion_relationship_event,
+    run_architect_family_moment,
+)
 from companion.decor import (
     CHARM_CATALOG,
     FURNITURE_CATALOG,
@@ -533,6 +549,7 @@ def open_decor_dialog(ctx: dict) -> None:
         modal=False,
     )
     dlg.set_default_size(700, 560)
+    dlg.add_button("Commissions & Gifts", 4)
     dlg.add_button("CC0 Credits", 3)
     dlg.add_button("Invite Friend", 2)
     dlg.add_button("Test Hop / Orbit", 1)
@@ -551,10 +568,17 @@ def open_decor_dialog(ctx: dict) -> None:
     r_top.pack_start(room_en_cb, False, False, 0)
     r_top.pack_start(Gtk.Label(label="Wallpaper:"), False, False, 0)
     wp_combo = Gtk.ComboBoxText()
-    unlocked_now = get_unlocked_room_items(room_stage.bond_xp)
+    sanc_now = load_player_sanctuary()
+    unlocked_now = get_unlocked_room_items(
+        room_stage.bond_xp,
+        unlocked_gifts=sanc_now.get("unlocked_gifts"),
+        sandbox_unlock_all=bool(sanc_now.get("sandbox_unlock_all")),
+    )
+    unlocked_furn_set = set(unlocked_now["furniture"])
     for wp_it in WALLPAPER_CATALOG:
         need = int(wp_it.get("unlock_xp", 0))
-        wp_combo.append(wp_it["id"], wp_it["label"] if need <= room_stage.bond_xp else f"{wp_it['label']} (Bond {need} XP)")
+        wp_ok = wp_it["id"] in unlocked_now["wallpapers"]
+        wp_combo.append(wp_it["id"], wp_it["label"] if wp_ok else f"{wp_it['label']} (Bond {need} XP)")
     wp_combo.set_active_id(room_stage.wallpaper_id if room_stage.wallpaper_id in unlocked_now["wallpapers"] else "auto")
     r_top.pack_start(wp_combo, True, True, 0)
     r_top.pack_start(Gtk.Label(label="Style:"), False, False, 0)
@@ -619,11 +643,17 @@ def open_decor_dialog(ctx: dict) -> None:
         lbl.set_markup(f"<b>{title}</b>")
         vbox.pack_start(lbl, False, False, 2)
         for item in catalog:
-            need = int(item.get("unlock_xp", 0)) if check_xp else 0
-            txt = item["label"] if need <= room_stage.bond_xp else f"{item['label']} ({need} XP)"
+            is_unlocked = (not check_xp) or (item["id"] in unlocked_furn_set)
+            if is_unlocked:
+                txt = item["label"]
+            elif item.get("gift_only"):
+                txt = f"{item['label']} (Commission Gift)"
+            else:
+                need = int(item.get("unlock_xp", 0))
+                txt = f"{item['label']} ({need} XP / Gift)"
             cb = Gtk.CheckButton(label=txt)
             cb.set_active(item["id"] in active_ids)
-            if need > room_stage.bond_xp:
+            if not is_unlocked:
                 cb.set_sensitive(False)
             out_map[item["id"]] = cb
             vbox.pack_start(cb, False, False, 0)
@@ -636,7 +666,7 @@ def open_decor_dialog(ctx: dict) -> None:
     custom_back_checks, custom_fore_checks = {}, {}
 
     cols.pack_start(_make_col("Charms (2.5D)", CHARM_CATALOG, decor_stage.pinned_charms, charm_checks), True, True, 0)
-    cols.pack_start(_make_col("Room Tool Props", tool_items, room_stage.pinned_fore_prop_ids, fore_checks), True, True, 0)
+    cols.pack_start(_make_col("Room Tool Props", tool_items, room_stage.pinned_fore_prop_ids, fore_checks, check_xp=True), True, True, 0)
     cols.pack_start(_make_col("Cozy Back Decor", cozy_items, room_stage.back_decor_ids, back_checks, check_xp=True), True, True, 0)
     cols.pack_start(_make_col("Bridge Gadgets", bridge_items, decor_stage.pinned_furniture, furn_checks), True, True, 0)
     if custom_items:
@@ -988,7 +1018,10 @@ def open_decor_dialog(ctx: dict) -> None:
         cdlg.show_all()
 
     def _on_resp(_d, resp_id):
-        if resp_id == 3:
+        if resp_id == 4:
+            if callable(ctx.get("open_commissions")):
+                ctx["open_commissions"]()
+        elif resp_id == 3:
             _open_cc0_credits_dialog()
         elif resp_id == 1:
             decor_stage.trigger_demo_hop()
@@ -1001,7 +1034,13 @@ def open_decor_dialog(ctx: dict) -> None:
             room_en_cb.set_active(True)
             cand = pick_visit_candidate(state["app_id"])
             room_stage.invite_guest(cand, duration_s=50.0)
-            prog = room_stage.award_bond_xp(5, reason="guest_visit")
+            prog = room_stage.award_bond_xp(2, reason="guest_visit")
+            v_summary = f"{get_profile(cand)['mascot_name']} visited {get_profile(state['app_id'])['mascot_name']}'s room"
+            try:
+                record_companion_relationship_event(state["app_id"], cand, "visit", summary=v_summary)
+                append_corridor_chronicle("visit", [state["app_id"], cand], v_summary)
+            except Exception:
+                pass
             bond_lbl.set_markup(f"<b>Bond Lv.{prog['level']}</b> ({prog['xp_in_level']}/{prog['xp_span']} · {prog['bond_xp']} XP)")
             ctx["save_voice_decor"]()
             if canvas.refresh_canvas_size():
@@ -1807,4 +1846,320 @@ def open_asset_finder_dialog(ctx: dict) -> None:
     _run_search()
     dlg.connect("response", lambda d, _r: (_stop_preview(), d.destroy()))
     dlg.connect("destroy", lambda _d: _stop_preview())
+    dlg.show_all()
+
+
+def open_commissions_dialog(ctx: dict) -> None:
+    """ADHD-friendly Companion Commissions, Corridor Chronicle & Bonds, and My Room Sanctuary."""
+    Gtk = ctx["Gtk"]
+    GLib = ctx["GLib"]
+    state = ctx["state"]
+    chat_win = ctx["chat_win"]
+    mascot_win = ctx["mascot_win"]
+    canvas = ctx["canvas"]
+    room_stage = ctx["room_stage"]
+    status_lbl = ctx["status_lbl"]
+
+    furn_labels = {f["id"]: f["label"] for f in FURNITURE_CATALOG}
+    furn_meta = {f["id"]: f for f in FURNITURE_CATALOG}
+
+    dlg = Gtk.Dialog(
+        title="Commissions, Gifts & Corridor Chronicle",
+        transient_for=chat_win if chat_win.get_visible() else mascot_win,
+        modal=False,
+    )
+    dlg.set_default_size(760, 560)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_border_width(10)
+    area.set_spacing(8)
+
+    banner = Gtk.Label(xalign=0.0)
+    banner.set_line_wrap(True)
+    banner.set_markup(
+        "<b>Zero streaks. Zero expiry timers. Zero guilt.</b>  "
+        "Tiny 2-minute favors from your companions — partial credit always counts."
+    )
+    area.pack_start(banner, False, False, 0)
+
+    nb = Gtk.Notebook()
+    area.pack_start(nb, True, True, 0)
+
+    # --- Tab 1: Companion Requests ---
+    req_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    req_page.set_border_width(8)
+    filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    show_all_cb = Gtk.CheckButton(label="Show requests from all companions")
+    show_all_cb.set_active(False)
+    stats_lbl = Gtk.Label(xalign=1.0)
+    filter_row.pack_start(show_all_cb, False, False, 0)
+    filter_row.pack_start(stats_lbl, True, True, 0)
+    req_page.pack_start(filter_row, False, False, 0)
+
+    req_scroll = Gtk.ScrolledWindow()
+    req_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    req_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    req_scroll.add(req_list_box)
+    req_page.pack_start(req_scroll, True, True, 0)
+
+    sandbox_cb = Gtk.CheckButton(label="Sandbox: Unlock All Furniture & Wallpapers (testing override)")
+    sandbox_cb.set_active(bool(load_player_sanctuary().get("sandbox_unlock_all", False)))
+    req_page.pack_start(sandbox_cb, False, False, 0)
+    nb.append_page(req_page, Gtk.Label(label="Companion Requests"))
+
+    # --- Tab 2: Corridor Chronicle & Bonds ---
+    chron_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    chron_page.set_border_width(8)
+    chron_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    family_btn = Gtk.Button(label="Play Architect Parents Check-In (0 Tokens)")
+    chron_refresh_btn = Gtk.Button(label="Refresh")
+    chron_top.pack_start(family_btn, False, False, 0)
+    chron_top.pack_end(chron_refresh_btn, False, False, 0)
+    chron_page.pack_start(chron_top, False, False, 0)
+
+    bonds_frame = Gtk.Frame(label="Cross-Companion Bonds (0 Tokens)")
+    bonds_scroll = Gtk.ScrolledWindow()
+    bonds_scroll.set_min_content_height(130)
+    bonds_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    bonds_box.set_border_width(6)
+    bonds_scroll.add(bonds_box)
+    bonds_frame.add(bonds_scroll)
+    chron_page.pack_start(bonds_frame, False, False, 0)
+
+    chron_frame = Gtk.Frame(label="Recent Corridor Chronicle")
+    chron_scroll = Gtk.ScrolledWindow()
+    chron_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    chron_box.set_border_width(6)
+    chron_scroll.add(chron_box)
+    chron_frame.add(chron_scroll)
+    chron_page.pack_start(chron_frame, True, True, 0)
+    nb.append_page(chron_page, Gtk.Label(label="Corridor Chronicle & Bonds"))
+
+    # --- Tab 3: My Room (Player Sanctuary) ---
+    sanc_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    sanc_page.set_border_width(8)
+    sanc_now = load_player_sanctuary()
+    name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    name_row.pack_start(Gtk.Label(label="Sanctuary Name:"), False, False, 0)
+    sanc_name_entry = Gtk.Entry()
+    sanc_name_entry.set_text(str(sanc_now.get("room_name") or "My Sanctuary"))
+    name_row.pack_start(sanc_name_entry, True, True, 0)
+    name_row.pack_start(Gtk.Label(label="Wallpaper:"), False, False, 0)
+    sanc_wp_combo = Gtk.ComboBoxText()
+    for wp in WALLPAPER_CATALOG:
+        sanc_wp_combo.append(wp["id"], wp["label"])
+    sanc_wp_combo.set_active_id(str(sanc_now.get("wallpaper") or "cozy_cafe"))
+    name_row.pack_start(sanc_wp_combo, False, False, 0)
+    sanc_save_btn = Gtk.Button(label="Save")
+    name_row.pack_start(sanc_save_btn, False, False, 0)
+    sanc_page.pack_start(name_row, False, False, 0)
+
+    gift_frame = Gtk.Frame(label="Earned Gift Shelf (Displayed in My Room Sanctuary)")
+    gift_scroll = Gtk.ScrolledWindow()
+    gift_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    gift_box.set_border_width(6)
+    gift_scroll.add(gift_box)
+    gift_frame.add(gift_scroll)
+    sanc_page.pack_start(gift_frame, True, True, 0)
+    nb.append_page(sanc_page, Gtk.Label(label="My Room Sanctuary"))
+
+    def _clear(box):
+        for ch in list(box.get_children()):
+            box.remove(ch)
+
+    def _announce(msg: str, mood: str = "happy"):
+        status_lbl.set_text(msg)
+        if callable(ctx.get("speak_in_bubble")):
+            ctx["speak_in_bubble"](msg, mood=mood)
+
+    def _refresh_requests():
+        _clear(req_list_box)
+        sanc = load_player_sanctuary()
+        stats_lbl.set_markup(
+            f"<small>Bond: <b>{room_stage.bond_xp} XP</b> · "
+            f"Partial check-ins: {sanc.get('partial_checkins', 0)} · "
+            f"Gifts unlocked: {len(sanc.get('unlocked_gifts', []))}</small>"
+        )
+        items = list_commissions(state["app_id"], include_all=show_all_cb.get_active())
+        for it in items:
+            fr = Gtk.Frame()
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            row.set_border_width(8)
+            who = "Any Companion" if it["app_id"] == "*" else get_profile(it["app_id"])["mascot_name"]
+            gname = furn_labels.get(it["gift_prop_id"], it["gift_prop_id"].replace("_", " ").title())
+            done_tag = "  <span color='#2b8a3e'><b>[Done]</b></span>" if it["completed"] else ""
+            hdr = Gtk.Label(xalign=0.0)
+            hdr.set_markup(
+                f"<b>{GLib.markup_escape_text(it['title'])}</b>  "
+                f"<small>({GLib.markup_escape_text(who)})</small>{done_tag}"
+            )
+            row.pack_start(hdr, False, False, 0)
+            step = Gtk.Label(label=it["tiny_step"], xalign=0.0)
+            step.set_line_wrap(True)
+            row.pack_start(step, False, False, 0)
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            rew = Gtk.Label(xalign=0.0)
+            rew.set_markup(
+                f"<small>Reward: +{it['reward_xp']} XP · Gift: <b>{GLib.markup_escape_text(gname)}</b></small>"
+            )
+            foot.pack_start(rew, True, True, 0)
+
+            p_btn = Gtk.Button(label=f"Did a Tiny Bit (+{it['partial_xp']} XP)")
+            def _on_partial(_b, cid=it["id"]):
+                res = complete_commission(cid, app_id=state["app_id"], partial=True)
+                if res.get("ok"):
+                    room_stage.award_bond_xp(int(res.get("xp_awarded", 0)), reason="commission_partial")
+                    if callable(ctx.get("save_voice_decor")):
+                        ctx["save_voice_decor"]()
+                    _announce(res["message"], mood="happy")
+                    _refresh_all()
+            p_btn.connect("clicked", _on_partial)
+            foot.pack_start(p_btn, False, False, 0)
+
+            if it["completed"]:
+                r_btn = Gtk.Button(label="Re-open")
+                def _on_reopen(_b, cid=it["id"]):
+                    reset_commission(cid)
+                    status_lbl.set_text("Commission re-opened — all earned gifts remain unlocked!")
+                    _refresh_all()
+                r_btn.connect("clicked", _on_reopen)
+                foot.pack_start(r_btn, False, False, 0)
+            else:
+                c_btn = Gtk.Button(label=f"Complete & Claim Gift (+{it['reward_xp']} XP)")
+                c_btn.get_style_context().add_class("suggested-action")
+                def _on_complete(_b, cid=it["id"]):
+                    res = complete_commission(cid, app_id=state["app_id"], partial=False)
+                    if res.get("ok"):
+                        if res.get("xp_awarded", 0):
+                            room_stage.award_bond_xp(int(res["xp_awarded"]), reason="commission_done")
+                        if callable(ctx.get("save_voice_decor")):
+                            ctx["save_voice_decor"]()
+                        canvas.queue_draw()
+                        _announce(res["message"], mood="happy")
+                        _refresh_all()
+                c_btn.connect("clicked", _on_complete)
+                foot.pack_start(c_btn, False, False, 0)
+
+            row.pack_start(foot, False, False, 0)
+            fr.add(row)
+            req_list_box.pack_start(fr, False, False, 0)
+        req_list_box.show_all()
+
+    def _refresh_chronicle():
+        _clear(bonds_box)
+        rels = load_companion_relationships()
+        if not rels:
+            bonds_box.pack_start(Gtk.Label(label="No shared corridor moments yet — play Game Night, visit a room, or trigger a check-in!", xalign=0.0), False, False, 0)
+        else:
+            sorted_rels = sorted(rels.values(), key=lambda r: -int(r.get("score", 0) or 0))
+            for rec in sorted_rels[:12]:
+                na = get_profile(rec.get("a", ""))["mascot_name"]
+                nb_n = get_profile(rec.get("b", ""))["mascot_name"]
+                vibe = str(rec.get("vibe") or "acquaintances").replace("_", " ")
+                counts = (
+                    f"games:{rec.get('games_together', 0)} · "
+                    f"visits:{rec.get('visits', 0)} · "
+                    f"handoffs:{rec.get('handoffs', 0)} · "
+                    f"banter:{rec.get('banters', 0)}"
+                )
+                last_m = str(rec.get("last_moment") or "").strip()
+                txt = f"<b>{GLib.markup_escape_text(na)} ↔ {GLib.markup_escape_text(nb_n)}</b> · <i>{GLib.markup_escape_text(vibe)}</i>  <small>({counts})</small>"
+                if last_m:
+                    txt += f"\n<small>Latest: {GLib.markup_escape_text(last_m[:110])}</small>"
+                lbl = Gtk.Label(xalign=0.0)
+                lbl.set_line_wrap(True)
+                lbl.set_markup(txt)
+                bonds_box.pack_start(lbl, False, False, 0)
+        bonds_box.show_all()
+
+        _clear(chron_box)
+        events = list(reversed(load_corridor_chronicle(limit=35)))
+        if not events:
+            chron_box.pack_start(Gtk.Label(label="Chronicle is blank and cozy — memories will appear here automatically (0 tokens).", xalign=0.0), False, False, 0)
+        else:
+            for ev in events:
+                ts_short = str(ev.get("ts") or "")[:16].replace("T", " ")
+                kind = str(ev.get("kind") or "moment").replace("_", " ").upper()
+                summ = str(ev.get("summary") or "")
+                lbl = Gtk.Label(xalign=0.0)
+                lbl.set_line_wrap(True)
+                lbl.set_markup(
+                    f"<small><b>[{GLib.markup_escape_text(kind)}]</b> {GLib.markup_escape_text(ts_short)}</small>  "
+                    f"{GLib.markup_escape_text(summ)}"
+                )
+                chron_box.pack_start(lbl, False, False, 0)
+        chron_box.show_all()
+
+    def _refresh_sanctuary():
+        _clear(gift_box)
+        sanc = load_player_sanctuary()
+        placed = set(sanc.get("placed_gifts") or ())
+        for gid in sanc.get("unlocked_gifts") or ():
+            g_lbl = furn_labels.get(gid, gid.replace("_", " ").title())
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            cb = Gtk.CheckButton(label=f"{g_lbl} (in Sanctuary)")
+            cb.set_active(gid in placed)
+            def _on_toggle(btn, prop_id=gid):
+                toggle_sanctuary_gift(prop_id, btn.get_active())
+            cb.connect("toggled", _on_toggle)
+            row.pack_start(cb, True, True, 0)
+
+            place_btn = Gtk.Button(label=f"Place in {get_profile(state['app_id'])['mascot_name']}'s Room")
+            def _on_place(_b, prop_id=gid, label=g_lbl):
+                meta = furn_meta.get(prop_id) or {}
+                room_stage.enabled = True
+                if meta.get("layer") == "fore":
+                    if prop_id not in room_stage.pinned_fore_prop_ids:
+                        room_stage.pinned_fore_prop_ids.append(prop_id)
+                        room_stage.sync_from_decor(room_stage.export_to_decor(), app_id=state["app_id"])
+                else:
+                    if prop_id not in room_stage.back_decor_ids:
+                        room_stage.back_decor_ids.append(prop_id)
+                if callable(ctx.get("save_voice_decor")):
+                    ctx["save_voice_decor"]()
+                canvas.queue_draw()
+                status_lbl.set_text(f"Placed '{label}' in {get_profile(state['app_id'])['mascot_name']}'s room!")
+            place_btn.connect("clicked", _on_place)
+            row.pack_start(place_btn, False, False, 0)
+            gift_box.pack_start(row, False, False, 0)
+        gift_box.show_all()
+
+    def _refresh_all():
+        _refresh_requests()
+        _refresh_chronicle()
+        _refresh_sanctuary()
+
+    def _on_sandbox(cb):
+        set_sandbox_unlock_all(cb.get_active())
+        canvas.queue_draw()
+        status_lbl.set_text(
+            "Sandbox unlock-all enabled (all furniture & wallpapers available)."
+            if cb.get_active()
+            else "Sandbox unlock-all disabled (back to Bond XP & Commission Gifts)."
+        )
+
+    def _on_family_checkin(_b):
+        res = run_architect_family_moment()
+        for ln in res.get("lines") or ():
+            if callable(ctx.get("append_chat")):
+                ctx["append_chat"](f"Hallway · {ln['mascot_name']}", ln["text"])
+        _refresh_chronicle()
+        status_lbl.set_text("Architect Parents checked in on Kami! (0 tokens)")
+
+    def _on_save_sanctuary(_b):
+        cur = load_player_sanctuary()
+        cur["room_name"] = sanc_name_entry.get_text().strip() or "My Sanctuary"
+        cur["wallpaper"] = sanc_wp_combo.get_active_id() or "cozy_cafe"
+        save_player_sanctuary(cur)
+        status_lbl.set_text(f"Saved Sanctuary '{cur['room_name']}'!")
+
+    show_all_cb.connect("toggled", lambda _c: _refresh_requests())
+    sandbox_cb.connect("toggled", _on_sandbox)
+    family_btn.connect("clicked", _on_family_checkin)
+    chron_refresh_btn.connect("clicked", lambda _b: _refresh_chronicle())
+    sanc_save_btn.connect("clicked", _on_save_sanctuary)
+    dlg.connect("response", lambda d, _r: d.destroy())
+
+    _refresh_all()
     dlg.show_all()

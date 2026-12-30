@@ -30,6 +30,9 @@ FURNITURE_CATALOG: List[Dict[str, Any]] = [
     {"id": "gamepad_cart", "label": "Gamepad & Dev Cart", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("gamepad", "play", "test_game", "run_main_scene")},
     {"id": "cutting_mat", "label": "Kami's Cutting Mat", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("companion_studio", "edit_file", "write_file", "forge", "studio")},
     {"id": "bridge_toolbox", "label": "Bridge Toolbox", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("app_bridge_action", "bridge", "install")},
+    {"id": "corridor_card_table", "label": "Corridor Card Table (Game Night)", "slot": "left", "layer": "fore", "category": "tool", "unlock_xp": 15, "tool_bindings": ("game_night", "uno", "poker"), "default_action": {"kind": "open_dialog", "target": "game_night"}},
+    {"id": "commission_board", "label": "Commission Corkboard (Requests)", "slot": "right", "layer": "fore", "category": "tool", "unlock_xp": 0, "tool_bindings": ("commissions", "requests", "gifts"), "default_action": {"kind": "open_dialog", "target": "commissions"}},
+    {"id": "architect_blueprint_scroll", "label": "Architect Blueprint (N, H & Agy)", "slot": "right", "layer": "fore", "category": "cozy", "unlock_xp": 0, "gift_only": True, "tool_bindings": ("architect", "blueprint"), "default_action": {"kind": "open_dialog", "target": "commissions"}},
     # Cozy XP-Unlock Room Decor (Sheet 2)
     {"id": "beanbag_chair", "label": "Pastel Beanbag Cushion", "slot": "left", "layer": "back", "category": "cozy", "unlock_xp": 20, "tool_bindings": ()},
     {"id": "desk_plant", "label": "Potted Succulent Plant", "slot": "right", "layer": "back", "category": "cozy", "unlock_xp": 0, "tool_bindings": ()},
@@ -227,10 +230,24 @@ def resolve_prop_for_tool(tool_name: str, app_id: Optional[str] = None) -> str:
     }.get(low_a, "bridge_toolbox")
 
 
-def get_unlocked_room_items(bond_xp: int) -> Dict[str, List[str]]:
-    """Return lists of unlocked furniture and wallpaper ids at ``bond_xp``."""
+def get_unlocked_room_items(
+    bond_xp: int,
+    unlocked_gifts: Optional[Any] = None,
+    sandbox_unlock_all: bool = False,
+) -> Dict[str, List[str]]:
+    """Return lists of unlocked furniture and wallpaper ids at ``bond_xp`` (+ gifts / sandbox)."""
+    if sandbox_unlock_all:
+        return {
+            "furniture": [f["id"] for f in FURNITURE_CATALOG],
+            "wallpapers": [w["id"] for w in WALLPAPER_CATALOG],
+        }
     xp = max(0, int(bond_xp or 0))
-    furniture = [f["id"] for f in FURNITURE_CATALOG if int(f.get("unlock_xp", 0)) <= xp]
+    gift_set = {str(g).strip().lower() for g in (unlocked_gifts or ()) if str(g).strip()}
+    furniture = [
+        f["id"]
+        for f in FURNITURE_CATALOG
+        if (f["id"] in gift_set) or (not f.get("gift_only") and int(f.get("unlock_xp", 0)) <= xp)
+    ]
     wallpapers = [w["id"] for w in WALLPAPER_CATALOG if int(w.get("unlock_xp", 0)) <= xp]
     return {"furniture": furniture, "wallpapers": wallpapers}
 

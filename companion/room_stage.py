@@ -16,6 +16,7 @@ from pathlib import Path
 import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .commissions import load_player_sanctuary
 from .decor import (
     DEFAULT_ASSETS_DIR,
     DEFAULT_ROOMS_DIR,
@@ -348,6 +349,16 @@ class InteractiveRoomStage:
             return custom[0] * self.stage_w, custom[1] * self.stage_h, bsz
         return default_x, default_y, bsz
 
+    def _unlocked_furniture_set(self) -> set[str]:
+        sanc = load_player_sanctuary(rooms_dir=self.rooms_dir)
+        return set(
+            get_unlocked_room_items(
+                self.bond_xp,
+                unlocked_gifts=sanc.get("unlocked_gifts"),
+                sandbox_unlock_all=bool(sanc.get("sandbox_unlock_all")),
+            )["furniture"]
+        )
+
     def on_pointer_press(self, x: float, y: float, shift_held: bool = False) -> bool:
         """Hit-test foreground props, Shift-drag back decor, or visiting guest; returns True if consumed."""
         if not self.enabled:
@@ -359,7 +370,7 @@ class InteractiveRoomStage:
         # Shift-drag repositions back-wall decor items (saved in room_back_positions)
         if shift_held and self.back_decor_ids:
             furn_map = self._furn_lookup()
-            unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
+            unlocked = self._unlocked_furniture_set()
             for idx, fid in enumerate(self.back_decor_ids):
                 info = furn_map.get(fid)
                 if not info:
@@ -665,7 +676,7 @@ class InteractiveRoomStage:
         resolved_fstyle = resolve_furniture_style(self.furniture_style, self.app_id)
         furn_map = self._furn_lookup()
 
-        unlocked = set(get_unlocked_room_items(self.bond_xp)["furniture"])
+        unlocked = self._unlocked_furniture_set()
         back_furniture: List[Dict[str, Any]] = []
         for idx, fid in enumerate(self.back_decor_ids):
             info = furn_map.get(fid)

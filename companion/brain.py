@@ -772,6 +772,11 @@ def ask_companion(
     room_ctx_snip = format_room_context_snippet(profile["app_id"], decor_cfg, rooms_dir=rooms_dir)
     room_ctx_section = f"Room Stage:\n{room_ctx_snip}\n\n" if room_ctx_snip else ""
 
+    from .corridor import format_corridor_bonds_snippet
+
+    bonds_snip = format_corridor_bonds_snippet(profile["app_id"], rooms_dir=rooms_dir)
+    bonds_section = f"Corridor Bonds:\n{bonds_snip}\n\n" if bonds_snip else ""
+
     med_block = (
         str(medium_term_memory).strip()
         if medium_term_memory is not None
@@ -990,6 +995,7 @@ def ask_companion(
         f"{med_section}"
         f"{practice_section}"
         f"{room_ctx_section}"
+        f"{bonds_section}"
         f"{rag_section}"
         f"Recent Chat:\n{hist_block}\n\n"
         f"Recent Action History:\n{act_block}\n\n"

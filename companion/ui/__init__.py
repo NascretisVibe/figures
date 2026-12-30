@@ -3,6 +3,7 @@
 from .dialogs import (
     open_asset_finder_dialog,
     open_audacity_finder_dialog,
+    open_commissions_dialog,
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_kami_hub_dialog,
@@ -21,6 +22,7 @@ __all__ = [
     "build_schema_grid",
     "open_asset_finder_dialog",
     "open_audacity_finder_dialog",
+    "open_commissions_dialog",
     "open_companion_studio_dialog",
     "open_decor_dialog",
     "open_fx_motion_opts_dialog",

@@ -98,6 +98,7 @@ from .ui import (  # noqa: E402
     build_schema_grid,
     open_asset_finder_dialog,
     open_audacity_finder_dialog,
+    open_commissions_dialog,
     open_companion_studio_dialog,
     open_decor_dialog,
     open_fx_motion_opts_dialog,
@@ -301,6 +302,7 @@ from .corridor import (  # noqa: E402
     fanout_corridor_guests,
     format_signals_snippet,
     post_passing_handoff,
+    record_companion_relationship_event,
     run_ambient_hallway_banter,
     send_signal,
 )
@@ -2770,6 +2772,8 @@ def run_companion_app(
                     "room_hub": _open_room_hub_dialog,
                     "peer_hub": _open_peer_hub_dialog,
                     "companion_studio": _open_companion_studio_dialog,
+                    "game_night": _open_game_night_dialog,
+                    "commissions": _open_commissions_dialog,
                     "settings": _open_settings_window,
                     "bridge_setup": lambda: _open_bridge_setup_dialog(state["app_id"]),
                 }
@@ -2825,6 +2829,15 @@ def run_companion_app(
             _open_companion_studio_dialog()
         elif prop_id in ("bookshelf_rag", "pinboard_mem"):
             _open_room_hub_dialog()
+        elif prop_id == "corridor_card_table":
+            _open_game_night_dialog()
+        elif prop_id == "commission_board":
+            _open_commissions_dialog()
+        elif prop_id == "architect_blueprint_scroll":
+            msg = "Blueprint sealed by Neon, Helium & Antigravity-tan: 'Proud of our little cardboard core — keep it modular, Kami!'"
+            status_lbl.set_text(msg)
+            if mascot_win.get_visible():
+                _speak_in_bubble(msg, mood="happy")
         else:
             _open_bridge_setup_dialog(state["app_id"])
 
@@ -2835,7 +2848,11 @@ def run_companion_app(
             _speak_in_bubble(line, mood="alert")
 
     def _on_room_guest_clicked(_guest_app_id, line):
-        room_stage.award_bond_xp(3, reason="guest_banter")
+        room_stage.award_bond_xp(1, reason="guest_banter")
+        try:
+            record_companion_relationship_event(state["app_id"], _guest_app_id, "banter", summary=str(line)[:120])
+        except Exception:
+            pass
         _save_voice_decor()
         if mascot_win.get_visible():
             _speak_in_bubble(line, mood="happy")
@@ -3492,6 +3509,7 @@ def run_companion_app(
             "apply_ui_mode": _apply_ui_mode,
             "adjust_mascot_scale": _adjust_mascot_scale,
             "append_chat": _append_chat,
+            "speak_in_bubble": _speak_in_bubble,
             "send_prompt": lambda txt: _run_llm_turn(
                 str(txt or "").strip(),
                 escalate=escalate_check.get_active(),
@@ -3518,6 +3536,7 @@ def run_companion_app(
             "open_audacity_finder": _open_audacity_finder_dialog,
             "open_asset_finder": _open_asset_finder_dialog,
             "open_game_night": _open_game_night_dialog,
+            "open_commissions": _open_commissions_dialog,
             "open_voice_opts": _open_voice_opts_dialog,
             "open_settings": _open_settings_window,
             "copy_sprites_to_room": _on_copy_sprites_to_room,
@@ -3572,6 +3591,9 @@ def run_companion_app(
 
     def _open_game_night_dialog():
         open_game_night_dialog(_make_ui_ctx())
+
+    def _open_commissions_dialog(*_a):
+        open_commissions_dialog(_make_ui_ctx())
 
     def _refresh_app_specific_ui():
         clean_app = state["app_id"]
