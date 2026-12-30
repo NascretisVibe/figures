@@ -14,13 +14,26 @@ from companion.cc0_credits import (
     load_cc0_sources,
 )
 from companion.commissions import (
+    active_xp_cap_for,
     complete_commission,
+    is_theme_creator_unlocked,
     list_commissions,
+    list_exams_for_app,
     load_player_sanctuary,
+    pass_exam,
     reset_commission,
     save_player_sanctuary,
     set_sandbox_unlock_all,
     toggle_sanctuary_gift,
+)
+from companion.theming import (
+    THEME_PRESETS,
+    delete_custom_theme,
+    is_custom_theme,
+    list_themes,
+    resolve_theme,
+    sanitize_theme_id,
+    save_custom_theme,
 )
 from companion.corridor import (
     append_corridor_chronicle,
@@ -84,6 +97,7 @@ def open_kami_hub_dialog(ctx: dict) -> None:
         flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
     )
     dlg.set_default_size(680, 470)
+    dlg.add_button("Theme Studio...", 5)
     dlg.add_button("Close", Gtk.ResponseType.CLOSE)
     box = dlg.get_content_area()
     box.set_spacing(8)
@@ -94,8 +108,11 @@ def open_kami_hub_dialog(ctx: dict) -> None:
     tab_req = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     tab_req.set_border_width(8)
     triage_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    theme_studio_btn = Gtk.Button(label="Theme Studio...")
+    theme_studio_btn.connect("clicked", lambda _b: ctx["open_theme_creator"]() if callable(ctx.get("open_theme_creator")) else None)
     triage_btn = Gtk.Button(label="Ask Kami to Triage")
     triage_bar.pack_end(triage_btn, False, False, 0)
+    triage_bar.pack_end(theme_studio_btn, False, False, 0)
     triage_bar.pack_start(Gtk.Label(label="Pending & resolved requests from companions:", xalign=0.0), True, True, 0)
     tab_req.pack_start(triage_bar, False, False, 0)
 
@@ -1034,7 +1051,7 @@ def open_decor_dialog(ctx: dict) -> None:
             room_en_cb.set_active(True)
             cand = pick_visit_candidate(state["app_id"])
             room_stage.invite_guest(cand, duration_s=50.0)
-            prog = room_stage.award_bond_xp(2, reason="guest_visit")
+            prog = room_stage.award_bond_xp(2, reason="guest_visit", enforce_exam_cap=True)
             v_summary = f"{get_profile(cand)['mascot_name']} visited {get_profile(state['app_id'])['mascot_name']}'s room"
             try:
                 record_companion_relationship_event(state["app_id"], cand, "visit", summary=v_summary)
@@ -1893,8 +1910,12 @@ def open_commissions_dialog(ctx: dict) -> None:
     show_all_cb = Gtk.CheckButton(label="Show requests from all companions")
     show_all_cb.set_active(False)
     stats_lbl = Gtk.Label(xalign=1.0)
+    theme_open_btn = Gtk.Button(label="Open Theme Studio")
+    theme_open_btn.set_tooltip_text("Create & live-preview custom Figures GTK themes")
+    theme_open_btn.connect("clicked", lambda _b: ctx["open_theme_creator"]() if callable(ctx.get("open_theme_creator")) else None)
     filter_row.pack_start(show_all_cb, False, False, 0)
     filter_row.pack_start(stats_lbl, True, True, 0)
+    filter_row.pack_end(theme_open_btn, False, False, 0)
     req_page.pack_start(filter_row, False, False, 0)
 
     req_scroll = Gtk.ScrolledWindow()
@@ -1907,6 +1928,19 @@ def open_commissions_dialog(ctx: dict) -> None:
     sandbox_cb.set_active(bool(load_player_sanctuary().get("sandbox_unlock_all", False)))
     req_page.pack_start(sandbox_cb, False, False, 0)
     nb.append_page(req_page, Gtk.Label(label="Companion Requests"))
+
+    # --- Tab 2: Threshold Exams (25 / 60 / 120 XP Soft Caps) ---
+    exam_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    exam_page.set_border_width(8)
+    exam_status_lbl = Gtk.Label(xalign=0.0)
+    exam_status_lbl.set_line_wrap(True)
+    exam_page.pack_start(exam_status_lbl, False, False, 0)
+    exam_scroll = Gtk.ScrolledWindow()
+    exam_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    exam_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    exam_scroll.add(exam_box)
+    exam_page.pack_start(exam_scroll, True, True, 0)
+    nb.append_page(exam_page, Gtk.Label(label="Threshold Exams"))
 
     # --- Tab 2: Corridor Chronicle & Bonds ---
     chron_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -2009,10 +2043,13 @@ def open_commissions_dialog(ctx: dict) -> None:
             def _on_partial(_b, cid=it["id"]):
                 res = complete_commission(cid, app_id=state["app_id"], partial=True)
                 if res.get("ok"):
-                    room_stage.award_bond_xp(int(res.get("xp_awarded", 0)), reason="commission_partial")
+                    prog = room_stage.award_bond_xp(int(res.get("xp_awarded", 0)), reason="commission_partial", enforce_exam_cap=True)
                     if callable(ctx.get("save_voice_decor")):
                         ctx["save_voice_decor"]()
-                    _announce(res["message"], mood="happy")
+                    msg = res["message"]
+                    if prog.get("capped") and prog.get("exam_gate"):
+                        msg += f" Reached {prog['exam_gate']['threshold']} XP cap — check the Threshold Exams tab!"
+                    _announce(msg, mood="happy")
                     _refresh_all()
             p_btn.connect("clicked", _on_partial)
             foot.pack_start(p_btn, False, False, 0)
@@ -2031,12 +2068,15 @@ def open_commissions_dialog(ctx: dict) -> None:
                 def _on_complete(_b, cid=it["id"]):
                     res = complete_commission(cid, app_id=state["app_id"], partial=False)
                     if res.get("ok"):
+                        msg = res["message"]
                         if res.get("xp_awarded", 0):
-                            room_stage.award_bond_xp(int(res["xp_awarded"]), reason="commission_done")
+                            prog = room_stage.award_bond_xp(int(res["xp_awarded"]), reason="commission_done", enforce_exam_cap=True)
+                            if prog.get("capped") and prog.get("exam_gate"):
+                                msg += f" Reached {prog['exam_gate']['threshold']} XP cap — check the Threshold Exams tab!"
                         if callable(ctx.get("save_voice_decor")):
                             ctx["save_voice_decor"]()
                         canvas.queue_draw()
-                        _announce(res["message"], mood="happy")
+                        _announce(msg, mood="happy")
                         _refresh_all()
                 c_btn.connect("clicked", _on_complete)
                 foot.pack_start(c_btn, False, False, 0)
@@ -2044,7 +2084,77 @@ def open_commissions_dialog(ctx: dict) -> None:
             row.pack_start(foot, False, False, 0)
             fr.add(row)
             req_list_box.pack_start(fr, False, False, 0)
+        theme_open_btn.set_sensitive(is_theme_creator_unlocked())
         req_list_box.show_all()
+
+    def _refresh_exams():
+        _clear(exam_box)
+        cur_app = state["app_id"]
+        mascot_n = get_profile(cur_app)["mascot_name"]
+        cap = active_xp_cap_for(cur_app)
+        if cap is None:
+            sanc = load_player_sanctuary()
+            if sanc.get("sandbox_unlock_all"):
+                exam_status_lbl.set_markup(f"<b>{GLib.markup_escape_text(mascot_n)}</b> · Bond: <b>{room_stage.bond_xp} XP</b> · <i>Sandbox: Exam caps bypassed.</i>")
+            else:
+                exam_status_lbl.set_markup(f"<b>{GLib.markup_escape_text(mascot_n)}</b> · Bond: <b>{room_stage.bond_xp} XP</b> · <b>All 3 Exam tiers passed!</b>")
+        else:
+            ready_txt = " (Exam Ready!)" if room_stage.bond_xp >= int(cap["threshold"]) else ""
+            exam_status_lbl.set_markup(
+                f"<b>{GLib.markup_escape_text(mascot_n)}</b> · Bond: <b>{room_stage.bond_xp} XP</b> · "
+                f"Active soft cap: <b>{cap['threshold']} XP</b>{ready_txt}"
+            )
+        for ex in list_exams_for_app(cur_app, current_xp=room_stage.bond_xp):
+            fr = Gtk.Frame()
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            row.set_border_width(8)
+            badge = (
+                "<span color='#2b8a3e'><b>[Passed]</b></span>"
+                if ex["passed"]
+                else ("<span color='#e67700'><b>[Ready]</b></span>" if ex["ready"] else f"<small>Unlocks at {ex['threshold']} XP</small>")
+            )
+            hdr = Gtk.Label(xalign=0.0)
+            hdr.set_markup(
+                f"<b>{GLib.markup_escape_text(ex['title'])}</b>  (Cap: {ex['threshold']} XP · +{ex['bonus_xp']} Bonus XP)  {badge}"
+            )
+            row.pack_start(hdr, False, False, 0)
+            desc = Gtk.Label(label=ex["task_text"], xalign=0.0)
+            desc.set_line_wrap(True)
+            row.pack_start(desc, False, False, 0)
+            if ex.get("reward_feature"):
+                rl = Gtk.Label(xalign=0.0)
+                rl.set_markup(f"<small><b>Bonus Unlock:</b> Figures Theme Studio</small>")
+                row.pack_start(rl, False, False, 0)
+            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            rev_btn = Gtk.Button(label="Ask Companion to Review Live")
+            def _on_review(_b, e=ex):
+                if callable(ctx.get("send_prompt")):
+                    ctx["send_prompt"](
+                        f"I'm checking in for my {e['title']} ({e['threshold']} XP cap): {e['task_text']} Give me a tiny encouraging tip or review!"
+                    )
+                    status_lbl.set_text(f"Asked {mascot_n} for a live {e['title']} review!")
+            rev_btn.connect("clicked", _on_review)
+            foot.pack_start(rev_btn, False, False, 0)
+            if not ex["passed"]:
+                pass_btn = Gtk.Button(label=f"Pass Exam & Lift Cap (+{ex['bonus_xp']} XP)")
+                pass_btn.get_style_context().add_class("suggested-action")
+                pass_btn.set_sensitive(bool(ex["ready"]))
+                def _on_pass(_b, eid=ex["id"]):
+                    res = pass_exam(cur_app, eid)
+                    if res.get("ok"):
+                        if res.get("bonus_xp", 0):
+                            room_stage.award_bond_xp(int(res["bonus_xp"]), reason="exam_pass", enforce_exam_cap=False)
+                        if callable(ctx.get("save_voice_decor")):
+                            ctx["save_voice_decor"]()
+                        canvas.queue_draw()
+                        _announce(res["message"], mood="happy")
+                        _refresh_all()
+                pass_btn.connect("clicked", _on_pass)
+                foot.pack_end(pass_btn, False, False, 0)
+            row.pack_start(foot, False, False, 0)
+            fr.add(row)
+            exam_box.pack_start(fr, False, False, 0)
+        exam_box.show_all()
 
     def _refresh_chronicle():
         _clear(bonds_box)
@@ -2127,16 +2237,18 @@ def open_commissions_dialog(ctx: dict) -> None:
 
     def _refresh_all():
         _refresh_requests()
+        _refresh_exams()
         _refresh_chronicle()
         _refresh_sanctuary()
 
     def _on_sandbox(cb):
         set_sandbox_unlock_all(cb.get_active())
         canvas.queue_draw()
+        _refresh_all()
         status_lbl.set_text(
-            "Sandbox unlock-all enabled (all furniture & wallpapers available)."
+            "Sandbox unlock-all enabled (all furniture, wallpapers, exams & Theme Studio unlocked)."
             if cb.get_active()
-            else "Sandbox unlock-all disabled (back to Bond XP & Commission Gifts)."
+            else "Sandbox unlock-all disabled (back to Bond XP, Exams & Commission Gifts)."
         )
 
     def _on_family_checkin(_b):
@@ -2162,4 +2274,208 @@ def open_commissions_dialog(ctx: dict) -> None:
     dlg.connect("response", lambda d, _r: d.destroy())
 
     _refresh_all()
+    dlg.show_all()
+
+
+def open_theme_creator_dialog(ctx: dict) -> None:
+    """Kami's unlockable Figures GTK Theme Studio (pickers, radius, optional CSS, live preview & CRUD)."""
+    Gtk = ctx["Gtk"]
+    state = ctx["state"]
+    chat_win = ctx["chat_win"]
+    mascot_win = ctx["mascot_win"]
+    status_lbl = ctx["status_lbl"]
+
+    parent = chat_win if chat_win.get_visible() else mascot_win
+    if not is_theme_creator_unlocked():
+        mdlg = Gtk.MessageDialog(
+            transient_for=parent,
+            flags=0,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Kami's Figures Theme Studio is Locked",
+        )
+        mdlg.format_secondary_text(
+            "Complete Kami's 'Paint Your Own Figures Theme' commission or pass Kami's Tier 1 Exam (25 XP) — "
+            "or enable Sandbox: Unlock All inside Commissions — to unlock custom GTK themes!"
+        )
+        mdlg.add_button("Open Commissions & Exams", 1)
+        mdlg.add_button("Close", Gtk.ResponseType.CLOSE)
+        resp = mdlg.run()
+        mdlg.destroy()
+        if resp == 1 and callable(ctx.get("open_commissions")):
+            ctx["open_commissions"]()
+        return
+
+    from gi.repository import Gdk  # local GTK import keeps headless tests clean
+
+    def _parse_rgba(css_val: str, fallback: str = "#4cc9f0") -> Any:
+        rgba = Gdk.RGBA()
+        if not rgba.parse(str(css_val or fallback)):
+            rgba.parse(fallback)
+        return rgba
+
+    def _rgba_to_css(rgba: Any, include_alpha: bool = False) -> str:
+        r = max(0, min(255, int(round(rgba.red * 255))))
+        g = max(0, min(255, int(round(rgba.green * 255))))
+        b = max(0, min(255, int(round(rgba.blue * 255))))
+        if include_alpha:
+            return f"rgba({r}, {g}, {b}, {round(float(rgba.alpha), 2)})"
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def _rgba_with_alpha(rgba: Any, alpha: float) -> str:
+        r = max(0, min(255, int(round(rgba.red * 255))))
+        g = max(0, min(255, int(round(rgba.green * 255))))
+        b = max(0, min(255, int(round(rgba.blue * 255))))
+        return f"rgba({r}, {g}, {b}, {round(float(alpha), 2)})"
+
+    dlg = Gtk.Dialog(
+        title="Kami's Figures Theme Studio",
+        transient_for=parent,
+        modal=False,
+    )
+    dlg.set_default_size(560, 480)
+    dlg.add_button("Delete Custom", 3)
+    dlg.add_button("Live Preview", 2)
+    dlg.add_button("Save & Apply", 1)
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    area = dlg.get_content_area()
+    area.set_border_width(12)
+    area.set_spacing(8)
+
+    grid = Gtk.Grid(column_spacing=10, row_spacing=7)
+    base_combo = Gtk.ComboBoxText()
+    for tid, tlbl in list_themes().items():
+        base_combo.append(tid, tlbl)
+    base_combo.set_active_id(str(state.get("figures_theme") or "default"))
+    grid.attach(Gtk.Label(label="Start From:", xalign=1.0), 0, 0, 1, 1)
+    grid.attach(base_combo, 1, 0, 3, 1)
+
+    label_entry = Gtk.Entry()
+    label_entry.set_placeholder_text("Cozy Rainy Studio")
+    id_entry = Gtk.Entry()
+    id_entry.set_placeholder_text("cozy_rainy_studio (auto if blank)")
+    grid.attach(Gtk.Label(label="Theme Name:", xalign=1.0), 0, 1, 1, 1)
+    grid.attach(label_entry, 1, 1, 1, 1)
+    grid.attach(Gtk.Label(label="ID Slug:", xalign=1.0), 2, 1, 1, 1)
+    grid.attach(id_entry, 3, 1, 1, 1)
+
+    bg_btn = Gtk.ColorButton()
+    bg_btn.set_use_alpha(True)
+    surf_btn = Gtk.ColorButton()
+    surf_btn.set_use_alpha(True)
+    acc_btn = Gtk.ColorButton()
+    txt_btn = Gtk.ColorButton()
+    grid.attach(Gtk.Label(label="Bubble BG:", xalign=1.0), 0, 2, 1, 1)
+    grid.attach(bg_btn, 1, 2, 1, 1)
+    grid.attach(Gtk.Label(label="Input Surface:", xalign=1.0), 2, 2, 1, 1)
+    grid.attach(surf_btn, 3, 2, 1, 1)
+    grid.attach(Gtk.Label(label="Accent:", xalign=1.0), 0, 3, 1, 1)
+    grid.attach(acc_btn, 1, 3, 1, 1)
+    grid.attach(Gtk.Label(label="Text Color:", xalign=1.0), 2, 3, 1, 1)
+    grid.attach(txt_btn, 3, 3, 1, 1)
+
+    radius_spin = Gtk.SpinButton.new_with_range(4, 24, 1)
+    radius_spin.set_value(14)
+    grid.attach(Gtk.Label(label="Corner Radius:", xalign=1.0), 0, 4, 1, 1)
+    grid.attach(radius_spin, 1, 4, 1, 1)
+    area.pack_start(grid, False, False, 0)
+
+    css_frame = Gtk.Frame(label="Optional Custom GTK CSS (max 2000 chars)")
+    css_scroll = Gtk.ScrolledWindow()
+    css_scroll.set_min_content_height(105)
+    css_view = Gtk.TextView()
+    css_view.set_monospace(True)
+    css_scroll.add(css_view)
+    css_frame.add(css_scroll)
+    area.pack_start(css_frame, True, True, 0)
+
+    info_lbl = Gtk.Label(xalign=0.0)
+    info_lbl.set_line_wrap(True)
+    area.pack_start(info_lbl, False, False, 0)
+
+    def _load_from_id(tid: str):
+        doc = resolve_theme(tid)
+        is_cust = is_custom_theme(tid)
+        label_entry.set_text(str(doc.get("label") or "") if is_cust else f"{doc.get('label', 'Custom')} Copy")
+        id_entry.set_text(tid if is_cust else "")
+        bg_btn.set_rgba(_parse_rgba(doc.get("bg", ""), "rgba(20,24,34,0.94)"))
+        surf_btn.set_rgba(_parse_rgba(doc.get("surface", ""), "rgba(12,15,22,0.70)"))
+        acc_btn.set_rgba(_parse_rgba(doc.get("accent", ""), "#4cc9f0"))
+        txt_btn.set_rgba(_parse_rgba(doc.get("text", ""), "#f4f6fa"))
+        radius_spin.set_value(int(doc.get("radius", 14) or 14))
+        css_view.get_buffer().set_text(str(doc.get("custom_css") or ""))
+        dlg.set_response_sensitive(3, is_cust)
+        info_lbl.set_text(
+            "Editing saved custom theme." if is_cust else "Starting from built-in preset (saving creates a custom JSON copy)."
+        )
+
+    def _collect_draft() -> dict:
+        acc_rgba = acc_btn.get_rgba()
+        buf = css_view.get_buffer()
+        s_it, e_it = buf.get_bounds()
+        nm = label_entry.get_text().strip() or "My Custom Theme"
+        slug = sanitize_theme_id(id_entry.get_text().strip() or nm)
+        if slug in THEME_PRESETS:
+            slug = sanitize_theme_id(f"{slug}_custom")
+        return {
+            "id": slug,
+            "label": nm,
+            "bg": _rgba_to_css(bg_btn.get_rgba(), include_alpha=True),
+            "surface": _rgba_to_css(surf_btn.get_rgba(), include_alpha=True),
+            "accent": _rgba_to_css(acc_rgba, include_alpha=False),
+            "accent_soft": _rgba_with_alpha(acc_rgba, 0.20),
+            "accent_border": _rgba_with_alpha(acc_rgba, 0.72),
+            "text": _rgba_to_css(txt_btn.get_rgba(), include_alpha=False),
+            "radius": int(radius_spin.get_value()),
+            "custom_css": buf.get_text(s_it, e_it, False).strip()[:2000],
+        }
+
+    def _refresh_base_combo(select_id: str):
+        base_combo.remove_all()
+        for tid, tlbl in list_themes().items():
+            base_combo.append(tid, tlbl)
+        base_combo.set_active_id(select_id)
+
+    base_combo.connect("changed", lambda c: _load_from_id(c.get_active_id() or "default") if c.get_active_id() else None)
+    _load_from_id(str(state.get("figures_theme") or "default"))
+
+    def _on_resp(_d, rid):
+        if rid == 2:
+            draft = _collect_draft()
+            if callable(ctx.get("apply_theme_doc")):
+                ctx["apply_theme_doc"](draft)
+            info_lbl.set_text(f"Live previewing '{draft['label']}' (not saved yet).")
+        elif rid == 1:
+            draft = _collect_draft()
+            res = save_custom_theme(draft)
+            if res.get("ok"):
+                saved_id = res["theme"]["id"]
+                if callable(ctx.get("refresh_theme_combo")):
+                    ctx["refresh_theme_combo"]()
+                if callable(ctx.get("apply_theme")):
+                    ctx["apply_theme"](saved_id, persist=True)
+                _refresh_base_combo(saved_id)
+                dlg.set_response_sensitive(3, True)
+                info_lbl.set_text(f"Saved & applied '{res['theme']['label']}' ({res['path']}).")
+                status_lbl.set_text(f"Theme saved -> {res['theme']['label']}")
+            else:
+                info_lbl.set_text(f"Save failed: {res.get('error')}")
+        elif rid == 3:
+            target = sanitize_theme_id(base_combo.get_active_id() or id_entry.get_text())
+            res = delete_custom_theme(target)
+            if res.get("ok"):
+                if callable(ctx.get("refresh_theme_combo")):
+                    ctx["refresh_theme_combo"]()
+                if callable(ctx.get("apply_theme")):
+                    ctx["apply_theme"]("default", persist=True)
+                _refresh_base_combo("default")
+                _load_from_id("default")
+                status_lbl.set_text(f"Deleted custom theme '{target}'.")
+            else:
+                info_lbl.set_text(f"Delete failed: {res.get('error')}")
+        else:
+            dlg.destroy()
+
+    dlg.connect("response", _on_resp)
     dlg.show_all()

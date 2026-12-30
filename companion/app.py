@@ -107,6 +107,7 @@ from .ui import (  # noqa: E402
     open_kdenlive_effects_dialog,
     open_peer_hub_dialog,
     open_room_hub_dialog,
+    open_theme_creator_dialog,
 )
 from .extensions import (  # noqa: E402
     CORE_API_VERSION,
@@ -340,7 +341,13 @@ from .engine_settings import (  # noqa: E402
     resolve_engine_params,
 )
 from .music_snippets import MUSIC_GENRE_LABELS  # noqa: E402
-from .theming import build_gtk_theme_css, list_themes, resolve_theme  # noqa: E402
+from .theming import (  # noqa: E402
+    build_gtk_theme_css,
+    build_irc_chat_css,
+    format_irc_line_parts,
+    list_themes,
+    resolve_theme,
+)
 from .xeyes_context import (  # noqa: E402
     InteractionContextTracker,
     compute_gaze_vector,
@@ -363,6 +370,8 @@ from .threads import (  # noqa: E402
     set_active_thread,
 )
 from .speech import (  # noqa: E402
+    SPEECH_CADENCE_LABELS,
+    SPEECH_CADENCE_MODES,
     VOICE_MODE_LABELS,
     VOICE_MODES,
     TypewriterSpeechController,
@@ -560,6 +569,12 @@ def run_companion_app(
         "roam_synced": False,
         "animalese_bank": str(initial_decor.get("animalese_bank") or "default"),
         "voice_stride": max(1, min(4, int(initial_decor.get("voice_stride") or 2))),
+        "voice_cadence": (
+            str(initial_decor.get("voice_cadence") or "syllable").strip().lower()
+            if str(initial_decor.get("voice_cadence") or "syllable").strip().lower() in SPEECH_CADENCE_MODES
+            else "syllable"
+        ),
+        "chat_style": "irc" if str(cfg.get("companion_chat_style") or "standard").strip().lower() == "irc" else "standard",
         "utau_bank": str(initial_decor.get("utau_bank") or ""),
         "bytebeat_preset": str(initial_decor.get("bytebeat_preset") or "42_melody"),
         "bytebeat_formula": str(initial_decor.get("bytebeat_formula") or ""),
@@ -638,6 +653,10 @@ def run_companion_app(
     # --- CSS for mascot speech bubble & inline quick-chat bar (semantic theming) ---
     css = Gtk.CssProvider()
 
+    def _apply_theme_doc(theme_doc):
+        if isinstance(theme_doc, dict):
+            css.load_from_data(build_gtk_theme_css(theme_doc).encode("utf-8"))
+
     def _apply_theme(theme_id="default", persist=False):
         theme_doc = resolve_theme(theme_id)
         css.load_from_data(build_gtk_theme_css(theme_doc).encode("utf-8"))
@@ -653,6 +672,12 @@ def run_companion_app(
     _apply_theme(state["figures_theme"], persist=False)
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER
+    )
+
+    irc_css = Gtk.CssProvider()
+    irc_css.load_from_data(build_irc_chat_css().encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), irc_css, Gtk.STYLE_PROVIDER_PRIORITY_USER + 2
     )
 
     bubble_font_css = Gtk.CssProvider()
@@ -999,6 +1024,9 @@ def run_companion_app(
     new_thread_btn.set_tooltip_text("Start a new split conversation thread (chat/dev/research)")
     groups_recall_btn = Gtk.Button(label="Groups & Recall...")
     groups_recall_btn.set_tooltip_text("Manage thread groups, edit medium-term memory, and search past threads")
+    irc_toggle_btn = Gtk.ToggleButton(label="IRC")
+    irc_toggle_btn.set_active(state.get("chat_style") == "irc")
+    irc_toggle_btn.set_tooltip_text("Toggle authentic monospace IRC chat look ([HH:MM] <Nick>)")
     corridor_combo = _shrinkable_combo(Gtk.ComboBoxText(), 80)
     corridor_combo.append("", "Solo")
     corridor_combo.set_active_id("")
@@ -1012,7 +1040,21 @@ def run_companion_app(
     thread_bar.pack_start(crew_btn, False, False, 0)
     thread_bar.pack_start(new_thread_btn, False, False, 0)
     thread_bar.pack_start(groups_recall_btn, False, False, 0)
+    thread_bar.pack_start(irc_toggle_btn, False, False, 0)
     root.pack_start(thread_bar, False, False, 0)
+
+    irc_topic_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    irc_topic_bar.get_style_context().add_class("figures-irc-topic")
+    irc_topic_lbl = Gtk.Label(label="#figures", xalign=0.0)
+    irc_topic_lbl.set_ellipsize(3)
+    irc_topic_bar.pack_start(irc_topic_lbl, True, True, 0)
+    irc_topic_bar.set_no_show_all(True)
+    if state.get("chat_style") == "irc":
+        irc_topic_bar.show()
+        irc_topic_lbl.show()
+    else:
+        irc_topic_bar.hide()
+    root.pack_start(irc_topic_bar, False, False, 0)
 
     # Chat transcript
     chat_scroll = Gtk.ScrolledWindow()
@@ -1668,6 +1710,29 @@ def run_companion_app(
         ),
     )
 
+    def _refresh_theme_combo():
+        prev_sync = state.get("syncing_ui", False)
+        state["syncing_ui"] = True
+        try:
+            theme_combo.remove_all()
+            for _th_id, _th_lbl in list_themes().items():
+                theme_combo.append(_th_id, _th_lbl)
+            theme_combo.set_active_id(state.get("figures_theme") or "default")
+        finally:
+            state["syncing_ui"] = prev_sync
+
+    theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    theme_row.pack_start(theme_combo, True, True, 0)
+    theme_studio_settings_btn = Gtk.Button(label="Theme Studio...")
+    theme_studio_settings_btn.set_tooltip_text("Kami's unlockable GTK theme creator & live preview")
+    theme_studio_settings_btn.connect("clicked", lambda _b: _open_theme_creator_dialog())
+    theme_row.pack_start(theme_studio_settings_btn, False, False, 0)
+
+    chat_style_combo = _compact_combo(Gtk.ComboBoxText())
+    chat_style_combo.append("standard", "Standard Cards")
+    chat_style_combo.append("irc", "IRC Terminal ([HH:MM] <Nick>)")
+    chat_style_combo.set_active_id(state.get("chat_style") or "standard")
+
     tone_lean_combo = _compact_combo(Gtk.ComboBoxText())
     for _tl_id, _tl_lbl in (
         ("lean_casual", "Lean Casual"),
@@ -1776,8 +1841,9 @@ def run_companion_app(
         ([(Gtk.Label(label="Thinking:", xalign=1.0), 0, 1), (thinking_combo, 1, 1), (decision_router_check, 2, 1)], g_beh_grid, 0),
         ([(decision_mood_check, 1, 1), (autostart_kami_check, 2, 1)], g_beh_grid, 1),
         ([(follow_focus_check, 1, 1), (thread_emb_check, 2, 1)], g_beh_grid, 2),
-        ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_combo, 1, 2)], g_beh_grid, 3),
-        ([(vision_opt_check, 1, 2)], g_beh_grid, 4),
+        ([(Gtk.Label(label="Theme:", xalign=1.0), 0, 1), (theme_row, 1, 2)], g_beh_grid, 3),
+        ([(Gtk.Label(label="Chat Look:", xalign=1.0), 0, 1), (chat_style_combo, 1, 2)], g_beh_grid, 4),
+        ([(vision_opt_check, 1, 2)], g_beh_grid, 5),
     ):
         for _w, _col, _span in _row_widgets:
             _detach(_w)
@@ -2490,11 +2556,91 @@ def run_companion_app(
             pass
         return False
 
+    def _update_irc_topic():
+        aid = state.get("app_id") or "pepako_puppet"
+        prof = get_profile(aid)
+        partner = str(corridor_combo.get_active_id() or "").strip()
+        p_txt = get_profile(partner)["mascot_name"] if partner else "solo"
+        irc_topic_lbl.set_text(f"#figures-{aid}  |  {prof['mascot_name']} ({state.get('mode_id', 'auto')})  |  corridor: {p_txt}")
+
+    def _get_irc_tag(tag_name, **props):
+        tbl = chat_buf.get_tag_table()
+        tag = tbl.lookup(tag_name)
+        if tag is None:
+            tag = chat_buf.create_tag(tag_name, **props)
+        return tag
+
     def _append_chat(speaker, text):
         end_iter = chat_buf.get_end_iter()
         prefix = "\n" if chat_buf.get_char_count() > 0 else ""
-        chat_buf.insert(end_iter, f"{prefix}[{speaker}] {text}\n")
+        if state.get("chat_style") == "irc":
+            parts = format_irc_line_parts(speaker, text)
+            if prefix:
+                chat_buf.insert(end_iter, prefix)
+            ts_tag = _get_irc_tag("irc_ts", foreground="#64748b")
+            chat_buf.insert_with_tags(chat_buf.get_end_iter(), f"[{parts['ts']}] ", ts_tag)
+            if parts["kind"] == "notice":
+                nt_tag = _get_irc_tag("irc_notice", foreground="#94a3b8")
+                chat_buf.insert_with_tags(chat_buf.get_end_iter(), f"-!- {parts['body']}\n", nt_tag)
+            elif parts["kind"] == "action":
+                nick_tag = _get_irc_tag(f"irc_n_{parts['color'].lstrip('#')}", foreground=parts["color"], weight=700)
+                act_tag = _get_irc_tag("irc_action", foreground="#cbd5e1", style=2)
+                chat_buf.insert_with_tags(chat_buf.get_end_iter(), f"* {parts['nick']} ", nick_tag)
+                chat_buf.insert_with_tags(chat_buf.get_end_iter(), f"{parts['body']}\n", act_tag)
+            else:
+                nick_tag = _get_irc_tag(f"irc_n_{parts['color'].lstrip('#')}", foreground=parts["color"], weight=700)
+                chat_buf.insert_with_tags(chat_buf.get_end_iter(), f"<{parts['nick']}> ", nick_tag)
+                chat_buf.insert(chat_buf.get_end_iter(), f"{parts['body']}\n")
+        else:
+            chat_buf.insert(end_iter, f"{prefix}[{speaker}] {text}\n")
         GLib.idle_add(_scroll_chat_to_bottom)
+
+    def _apply_chat_style(style_name, persist=True):
+        clean_st = "irc" if str(style_name or "standard").strip().lower() == "irc" else "standard"
+        state["chat_style"] = clean_st
+        sc = chat_view.get_style_context()
+        if clean_st == "irc":
+            sc.add_class("figures-chat-irc")
+            _update_irc_topic()
+            irc_topic_bar.show()
+            irc_topic_lbl.show()
+        else:
+            sc.remove_class("figures-chat-irc")
+            irc_topic_bar.hide()
+        prev_sync = state.get("syncing_ui", False)
+        state["syncing_ui"] = True
+        try:
+            irc_toggle_btn.set_active(clean_st == "irc")
+            chat_style_combo.set_active_id(clean_st)
+        finally:
+            state["syncing_ui"] = prev_sync
+        if persist:
+            cfg["companion_chat_style"] = clean_st
+            try:
+                save_config(cfg)
+            except Exception:
+                pass
+        # Re-render current thread transcript in the chosen format
+        chat_buf.set_text("")
+        hist = list(state.get("history") or ())
+        if hist:
+            for t in hist:
+                _append_chat(t["role"], t["text"])
+        else:
+            prof = get_profile(state["app_id"])
+            _append_chat(prof["mascot_name"], prof["greeting"])
+
+    if state.get("chat_style") == "irc":
+        chat_view.get_style_context().add_class("figures-chat-irc")
+        _update_irc_topic()
+    irc_toggle_btn.connect(
+        "toggled",
+        lambda b: None if state.get("syncing_ui") else _apply_chat_style("irc" if b.get_active() else "standard", persist=True),
+    )
+    chat_style_combo.connect(
+        "changed",
+        lambda c: None if state.get("syncing_ui") else _apply_chat_style(c.get_active_id() or "standard", persist=True),
+    )
 
     def _voice_opts_from_state():
         circ = compute_circadian_profile() if circadian_check.get_active() else None
@@ -2519,6 +2665,7 @@ def run_companion_app(
             "voice_pitch": max(0.5, min(2.0, base_pitch * p_mult)),
             "voice_speed": max(0.5, min(2.2, base_speed * s_mult)),
             "voice_volume": max(0.0, min(1.5, float(state.get("voice_volume", 0.85) if state.get("voice_volume") is not None else 0.85))),
+            "voice_cadence": str(state.get("voice_cadence") or "syllable"),
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
             "voice_ipa_enabled": bool(ipa_check.get_active()),
@@ -2601,7 +2748,7 @@ def run_companion_app(
                 )
                 if dur_s > 0.05:
                     cps = max(12.0, min(65.0, len((text or "").strip()) / dur_s))
-                    typewriter.start(text, chars_per_sec=cps, blip_stride=state["voice_stride"])
+                    typewriter.start(text, chars_per_sec=cps, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
                     state["sentence_audio_active"] = True
                     tts_cached_started = True
             elif api_key:
@@ -2641,7 +2788,7 @@ def run_companion_app(
                 status_lbl.set_text("Gemini TTS needs a Gemini API key in Settings (falling back to blips).")
 
             if not tts_cached_started:
-                typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"])
+                typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
 
         elif sound_engine.enabled and eff_mode == "animalese":
             started_sync = False
@@ -2655,19 +2802,23 @@ def run_companion_app(
                     mood=mood,
                 )
                 if dur_s > 0.05:
-                    cps = max(12.0, min(65.0, len((text or "").strip()) / dur_s))
-                    typewriter.start(text, chars_per_sec=cps, blip_stride=state["voice_stride"])
+                    cps = (
+                        34.0 * eff_speed
+                        if state["voice_cadence"] == "stinger"
+                        else max(12.0, min(65.0, len((text or "").strip()) / dur_s))
+                    )
+                    typewriter.start(text, chars_per_sec=cps, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
                     state["sentence_audio_active"] = True
                     started_sync = True
             except Exception as exc:
                 status_lbl.set_text(f"Voice engine '{eff_mode}' error: {str(exc)[:80]}")
             if not started_sync:
-                typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"])
+                typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
 
         elif sound_engine.enabled and eff_mode:
             # Render bytebeat, tracker_mod, gibberlink, and utau asynchronously to keep GTK lag-free
             state["sentence_audio_active"] = True
-            typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"])
+            typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
             cur_app = state["app_id"]
             cur_bank = state["animalese_bank"]
             opts_snap = dict(resolved_opts)
@@ -2685,7 +2836,7 @@ def run_companion_app(
                     def _done_cb():
                         if state["tts_req_seq"] != req_seq:
                             return False
-                        if dur_s > 0.05:
+                        if dur_s > 0.05 and state["voice_cadence"] != "stinger":
                             cps = max(12.0, min(65.0, len((text or "").strip()) / dur_s))
                             typewriter.chars_per_sec = cps
                         return False
@@ -2701,7 +2852,7 @@ def run_companion_app(
 
             threading.Thread(target=_async_engine_worker, daemon=True).start()
         else:
-            typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"])
+            typewriter.start(text, chars_per_sec=34.0 * eff_speed, blip_stride=state["voice_stride"], cadence=state["voice_cadence"])
         sm.say(text, duration_s=99.0)
         if mascot_win.get_visible():
             bubble_lbl.set_text("")
@@ -2848,7 +2999,7 @@ def run_companion_app(
             _speak_in_bubble(line, mood="alert")
 
     def _on_room_guest_clicked(_guest_app_id, line):
-        room_stage.award_bond_xp(1, reason="guest_banter")
+        room_stage.award_bond_xp(1, reason="guest_banter", enforce_exam_cap=True)
         try:
             record_companion_relationship_event(state["app_id"], _guest_app_id, "banter", summary=str(line)[:120])
         except Exception:
@@ -2868,6 +3019,7 @@ def run_companion_app(
         decor["voice_mode"] = state["voice_mode"]
         decor["animalese_bank"] = state["animalese_bank"]
         decor["voice_stride"] = int(state["voice_stride"])
+        decor["voice_cadence"] = str(state.get("voice_cadence") or "syllable")
         decor["bubble_font"] = state["bubble_font"]
         decor["roam_enabled"] = bool(state["roam_enabled"])
         decor["sprite_style"] = str(state.get("sprite_style") or "")
@@ -3030,6 +3182,8 @@ def run_companion_app(
             vm = "auto"
         state["voice_mode"] = vm
         state["voice_stride"] = max(1, min(4, int(decor.get("voice_stride") or 2)))
+        vcad = str(decor.get("voice_cadence") or "syllable").strip().lower()
+        state["voice_cadence"] = vcad if vcad in SPEECH_CADENCE_MODES else "syllable"
         state["bubble_font"] = str(decor.get("bubble_font") or "")
         desired_style = str(decor.get("sprite_style") or "")
         state["sprite_style"] = desired_style
@@ -3537,6 +3691,10 @@ def run_companion_app(
             "open_asset_finder": _open_asset_finder_dialog,
             "open_game_night": _open_game_night_dialog,
             "open_commissions": _open_commissions_dialog,
+            "open_theme_creator": _open_theme_creator_dialog,
+            "refresh_theme_combo": _refresh_theme_combo,
+            "apply_theme": _apply_theme,
+            "apply_theme_doc": _apply_theme_doc,
             "open_voice_opts": _open_voice_opts_dialog,
             "open_settings": _open_settings_window,
             "copy_sprites_to_room": _on_copy_sprites_to_room,
@@ -3594,6 +3752,9 @@ def run_companion_app(
 
     def _open_commissions_dialog(*_a):
         open_commissions_dialog(_make_ui_ctx())
+
+    def _open_theme_creator_dialog(*_a):
+        open_theme_creator_dialog(_make_ui_ctx())
 
     def _refresh_app_specific_ui():
         clean_app = state["app_id"]
@@ -7996,6 +8157,12 @@ def run_companion_app(
         top_mode_row.pack_start(vfx_combo, False, False, 0)
         box.pack_start(top_mode_row, False, False, 0)
 
+        cadence_mode_combo = _compact_combo(Gtk.ComboBoxText())
+        for _cm in SPEECH_CADENCE_MODES:
+            cadence_mode_combo.append(_cm, SPEECH_CADENCE_LABELS[_cm])
+        cadence_mode_combo.set_active_id(str(state.get("voice_cadence") or "syllable"))
+        cadence_mode_combo.set_tooltip_text("Avoid per-letter chatter by picking Syllable, Word Beats, or a 1-3 chirp Phrase Stinger")
+
         cadence_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
         cadence_grid.set_border_width(8)
         cadence_grid.attach(Gtk.Label(label="Pitch (x):", xalign=1.0), 0, 0, 1, 1)
@@ -8006,15 +8173,17 @@ def run_companion_app(
         cadence_grid.attach(speed_scale, 1, 1, 4, 1)
         cadence_grid.attach(Gtk.Label(label="Volume (x):", xalign=1.0), 0, 2, 1, 1)
         cadence_grid.attach(vol_scale, 1, 2, 4, 1)
-        cadence_grid.attach(chopped_global_check, 0, 3, 3, 1)
-        cadence_grid.attach(s_ipa_check, 3, 3, 2, 1)
+        cadence_grid.attach(Gtk.Label(label="Cadence:", xalign=1.0), 0, 3, 1, 1)
+        cadence_grid.attach(cadence_mode_combo, 1, 3, 4, 1)
+        cadence_grid.attach(chopped_global_check, 0, 4, 3, 1)
+        cadence_grid.attach(s_ipa_check, 3, 4, 2, 1)
         ipa_preview_lbl = Gtk.Label(xalign=0.0)
         ipa_preview_lbl.set_ellipsize(3)
         _sample_ipa = text_to_ipa("hello knight through bridge")
         ipa_preview_lbl.set_markup(
             f'<small>IPA [{get_ipa_backend_name()}]: "hello knight through bridge" → /{GLib.markup_escape_text(_sample_ipa)}/</small>'
         )
-        cadence_grid.attach(ipa_preview_lbl, 0, 4, 5, 1)
+        cadence_grid.attach(ipa_preview_lbl, 0, 5, 5, 1)
         cadence_frame = Gtk.Frame(label="Playback & Cadence")
         cadence_frame.add(cadence_grid)
         box.pack_start(cadence_frame, False, False, 0)
@@ -8448,6 +8617,8 @@ def run_companion_app(
             state["voice_volume"] = round(float(vol_scale.get_value()), 2)
             sound_engine.set_volume(state["voice_volume"])
             state["voice_stride"] = max(1, min(4, int(s_stride_spin.get_value())))
+            picked_cad = str(cadence_mode_combo.get_active_id() or "syllable").strip().lower()
+            state["voice_cadence"] = picked_cad if picked_cad in SPEECH_CADENCE_MODES else "syllable"
             state["gibberlink_protocol"] = int(gl_proto_combo.get_active_id() or "1")
             state["gibberlink_handshake"] = bool(gl_hs_check.get_active())
             state["utau_bank"] = utau_combo.get_active_id() or ""
@@ -9797,6 +9968,7 @@ def run_companion_app(
                 decor,
                 available_states=(state.get("pack") or {}).get("available_states"),
                 app_active=_app_active_now,
+                base_only=bool(state.get("base_only")),
             )
             if picked:
                 _execute_special_interaction(picked)

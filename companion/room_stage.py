@@ -16,7 +16,7 @@ from pathlib import Path
 import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .commissions import load_player_sanctuary
+from .commissions import active_xp_cap_for, load_player_sanctuary
 from .decor import (
     DEFAULT_ASSETS_DIR,
     DEFAULT_ROOMS_DIR,
@@ -600,11 +600,23 @@ class InteractiveRoomStage:
         for pid in to_remove:
             self.props.pop(pid, None)
 
-    def award_bond_xp(self, delta: int = 5, reason: str = "") -> Dict[str, Any]:
-        """Increment room bond XP and report any newly unlocked furniture/wallpapers."""
+    def award_bond_xp(self, delta: int = 5, reason: str = "", enforce_exam_cap: bool = False) -> Dict[str, Any]:
+        """Increment room bond XP (with optional soft-cap Exam gate) and report unlocks."""
         prev_xp = int(self.bond_xp)
         prev_u = get_unlocked_room_items(prev_xp)
-        self.bond_xp = max(0, prev_xp + int(delta or 0))
+        raw_delta = int(delta or 0)
+        target_xp = max(0, prev_xp + raw_delta)
+        capped = False
+        exam_gate: Optional[Dict[str, Any]] = None
+        if enforce_exam_cap and raw_delta > 0:
+            cap_info = active_xp_cap_for(self.app_id, rooms_dir=self.rooms_dir)
+            if cap_info is not None:
+                thresh = int(cap_info["threshold"])
+                if target_xp > thresh:
+                    target_xp = max(prev_xp, thresh)
+                    capped = True
+                    exam_gate = cap_info
+        self.bond_xp = target_xp
         new_u = get_unlocked_room_items(self.bond_xp)
         new_furn = [f for f in new_u["furniture"] if f not in prev_u["furniture"]]
         new_wps = [w for w in new_u["wallpapers"] if w not in prev_u["wallpapers"]]
@@ -615,6 +627,8 @@ class InteractiveRoomStage:
             "xp_in_level": cur_in_lvl,
             "xp_span": span,
             "reason": str(reason or ""),
+            "capped": capped,
+            "exam_gate": exam_gate,
             "unlocked_furniture": new_furn,
             "unlocked_wallpapers": new_wps,
         }

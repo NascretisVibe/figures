@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .corridor import append_corridor_chronicle
 from .rooms import DEFAULT_ROOMS_DIR, _atomic_write_text, sanitize_room_id
@@ -34,6 +35,17 @@ COMMISSION_CATALOG: List[Dict[str, Any]] = [
         "partial_xp": PARTIAL_CREDIT_XP,
         "gift_prop_id": "corridor_card_table",
         "gift_note": "Unlocks the clickable Corridor Card Table (launches Game Night!).",
+    },
+    {
+        "id": "kami_theme_studio",
+        "app_id": "pepako_puppet",
+        "title": "Paint Your Own Figures Theme",
+        "tiny_step": "Pick 2 colors that feel cozy to your eyes today — unlocks Kami's Figures Theme Studio!",
+        "reward_xp": FULL_COMMISSION_XP,
+        "partial_xp": PARTIAL_CREDIT_XP,
+        "gift_prop_id": "palette_tray",
+        "reward_feature": "figures_theme_creator",
+        "gift_note": "Unlocks Kami's Figures Theme Studio in Settings & Kami Hub!",
     },
     {
         "id": "firefox_close_3_tabs",
@@ -229,6 +241,96 @@ DEFAULT_SANCTUARY: Dict[str, Any] = {
     "completed_commissions": [],
     "partial_checkins": 0,
     "total_commission_xp": 0,
+    "last_game_night_xp_date": "",
+    "passed_exams": {},
+    "unlocked_rewards": [],
+}
+
+EXAM_TIERS: Tuple[Dict[str, Any], ...] = (
+    {
+        "id": "tier_1_25",
+        "tier": 1,
+        "threshold": 25,
+        "bonus_xp": 10,
+        "title": "Tier 1 Check-In Exam",
+        "prompt_hint": "Show or tell your companion one tiny thing you tried (or want to try next) to unlock Bond XP past 25.",
+    },
+    {
+        "id": "tier_2_60",
+        "tier": 2,
+        "threshold": 60,
+        "bonus_xp": 15,
+        "title": "Tier 2 Workshop Exam",
+        "prompt_hint": "Do a quick 2-minute mini-showcase or live review with your companion to unlock Bond XP past 60.",
+    },
+    {
+        "id": "tier_3_120",
+        "tier": 3,
+        "threshold": 120,
+        "bonus_xp": 20,
+        "title": "Tier 3 Studio Mastery Exam",
+        "prompt_hint": "Share a tiny finished moment (even messy!) or teach your companion one trick to lift the 120 XP cap.",
+    },
+)
+
+_EXAM_MAP: Dict[str, Dict[str, Any]] = {e["id"]: e for e in EXAM_TIERS}
+
+EXAM_APP_FLAVOR: Dict[str, Dict[str, str]] = {
+    "pepako_puppet": {
+        "tier_1_25": "Check one room or companion setup with Kami — passing unlocks Figures Theme Studio!",
+        "tier_2_60": "Tweak a companion phrase, theme, or custom prop with Kami.",
+        "tier_3_120": "Organize a cozy Corridor crew or build a tiny custom companion preset.",
+    },
+    "audacity": {
+        "tier_1_25": "Record or load one short clip and check the waveform peaks.",
+        "tier_2_60": "Apply one gentle cleanup step (Noise Reduction or Normalize).",
+        "tier_3_120": "Export a tiny finished audio snippet — rough drafts totally count!",
+    },
+    "kdenlive": {
+        "tier_1_25": "Drop one clip on the timeline and make a single cut or marker.",
+        "tier_2_60": "Trim one pause and add a simple transition or title card.",
+        "tier_3_120": "Render a short test clip (even 5 seconds!).",
+    },
+    "lmms": {
+        "tier_1_25": "Tap a 4-step beat pattern and press Play once.",
+        "tier_2_60": "Add a second instrument line or tweak one knob until it sounds fun.",
+        "tier_3_120": "Export a cozy loop (even 4 bars!).",
+    },
+    "gimp": {
+        "tier_1_25": "Create a layer mask or doodle on a fresh transparent layer.",
+        "tier_2_60": "Try one filter/adjustment layer without flattening.",
+        "tier_3_120": "Export a PNG of any small experiment.",
+    },
+    "krita": {
+        "tier_1_25": "Open a canvas, sketch anything messy, and hit M to flip once.",
+        "tier_2_60": "Test one brush preset and one alpha-lock shading pass.",
+        "tier_3_120": "Finish a small doodle or color thumbnail.",
+    },
+    "firefox": {
+        "tier_1_25": "Close 3 forgotten tabs or save one useful bookmark.",
+        "tier_2_60": "Inspect an extension or organize one bookmark folder.",
+        "tier_3_120": "Do a tidy tab session reset with Kit.",
+    },
+    "steam": {
+        "tier_1_25": "Launch one backlog game just to the title screen.",
+        "tier_2_60": "Play 5 guilt-free minutes or tweak a controller/Proton setting.",
+        "tier_3_120": "Write one quick vibe note on a game you poked at.",
+    },
+    "cachyos": {
+        "tier_1_25": "Check disk space or one cache folder with Cachy-tan.",
+        "tier_2_60": "Inspect failed services or run a dry update check.",
+        "tier_3_120": "Tidy one small folder or verify system health is green.",
+    },
+    "obsidian": {
+        "tier_1_25": "Write one messy 1-line note or daily brain-dump.",
+        "tier_2_60": "Connect two notes with a single [[wikilink]].",
+        "tier_3_120": "Distill one tiny project index card.",
+    },
+    "godot": {
+        "tier_1_25": "Open a scene and nudge one node or property.",
+        "tier_2_60": "Connect one signal or print one line from _ready().",
+        "tier_3_120": "Hit F5 and run a tiny playable test scene.",
+    },
 }
 
 
@@ -275,6 +377,30 @@ def _normalize_sanctuary(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     out["completed_commissions"] = done
     out["partial_checkins"] = max(0, int(src.get("partial_checkins", 0) or 0))
     out["total_commission_xp"] = max(0, int(src.get("total_commission_xp", 0) or 0))
+    out["last_game_night_xp_date"] = str(src.get("last_game_night_xp_date") or "").strip()[:10]
+
+    raw_exams = src.get("passed_exams")
+    passed_exams: Dict[str, List[str]] = {}
+    if isinstance(raw_exams, dict):
+        for k, vals in raw_exams.items():
+            ck = sanitize_room_id(str(k))
+            if not ck or not isinstance(vals, list):
+                continue
+            cleaned_vals: List[str] = []
+            for eid in vals:
+                es = str(eid).strip()
+                if es and es not in cleaned_vals:
+                    cleaned_vals.append(es)
+            if cleaned_vals:
+                passed_exams[ck] = cleaned_vals
+    out["passed_exams"] = passed_exams
+
+    rewards: List[str] = []
+    for rw in src.get("unlocked_rewards") or ():
+        rs = str(rw).strip().lower()
+        if rs and rs not in rewards:
+            rewards.append(rs)
+    out["unlocked_rewards"] = rewards
     return out
 
 
@@ -390,7 +516,9 @@ def complete_commission(
 
     xp = int(entry.get("reward_xp", FULL_COMMISSION_XP) or FULL_COMMISSION_XP)
     gift_id = str(entry.get("gift_prop_id") or "").strip().lower()
+    reward_feat = str(entry.get("reward_feature") or "").strip().lower()
     new_gift = ""
+    new_feat = ""
 
     sanc["completed_commissions"].append(cid)
     sanc["total_commission_xp"] = int(sanc.get("total_commission_xp", 0) or 0) + xp
@@ -399,13 +527,17 @@ def complete_commission(
         if gift_id not in sanc["placed_gifts"]:
             sanc["placed_gifts"].append(gift_id)
         new_gift = gift_id
+    if reward_feat and reward_feat not in sanc["unlocked_rewards"]:
+        sanc["unlocked_rewards"].append(reward_feat)
+        new_feat = reward_feat
 
     saved = save_player_sanctuary(sanc, rooms_dir=rooms_dir)
     gift_txt = f" Gift unlocked: {gift_id.replace('_', ' ')}!" if new_gift else ""
+    feat_txt = f" Feature unlocked: {new_feat.replace('_', ' ')}!" if new_feat else ""
     append_corridor_chronicle(
         "commission",
         [actor],
-        f"Completed '{entry['title']}' (+{xp} XP).{gift_txt}",
+        f"Completed '{entry['title']}' (+{xp} XP).{gift_txt}{feat_txt}",
         rooms_dir=rooms_dir,
     )
     return {
@@ -415,8 +547,9 @@ def complete_commission(
         "already_completed": False,
         "xp_awarded": xp,
         "unlocked_gift": new_gift,
+        "unlocked_feature": new_feat,
         "gift_prop_id": gift_id,
-        "message": f"Nice! '{entry['title']}' done (+{xp} Bond XP).{gift_txt}",
+        "message": f"Nice! '{entry['title']}' done (+{xp} Bond XP).{gift_txt}{feat_txt}",
         "sanctuary": saved,
     }
 
@@ -428,3 +561,140 @@ def reset_commission(commission_id: str, rooms_dir=None) -> Dict[str, Any]:
     if cid in sanc["completed_commissions"]:
         sanc["completed_commissions"] = [x for x in sanc["completed_commissions"] if x != cid]
     return save_player_sanctuary(sanc, rooms_dir=rooms_dir)
+
+
+def claim_daily_game_night_xp(
+    today_str: Optional[str] = None,
+    xp: int = 4,
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Allow Game Night Bond XP once per calendar day so game breaks stay cozy, not spammy."""
+    day = str(today_str or date.today().isoformat()).strip()[:10]
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    if sanc.get("last_game_night_xp_date") == day:
+        return {
+            "awarded": False,
+            "xp": 0,
+            "date": day,
+            "already_claimed_today": True,
+        }
+    sanc["last_game_night_xp_date"] = day
+    save_player_sanctuary(sanc, rooms_dir=rooms_dir)
+    return {
+        "awarded": True,
+        "xp": max(0, int(xp or 0)),
+        "date": day,
+        "already_claimed_today": False,
+    }
+
+
+def list_exams_for_app(
+    app_id: str,
+    current_xp: int = 0,
+    rooms_dir=None,
+) -> List[Dict[str, Any]]:
+    """Return the 25 / 60 / 120 XP soft-cap Exams enriched for ``app_id``."""
+    clean_app = sanitize_room_id(app_id) or "pepako_puppet"
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    passed_set = set((sanc.get("passed_exams") or {}).get(clean_app) or ())
+    sandbox = bool(sanc.get("sandbox_unlock_all", False))
+    flavor = EXAM_APP_FLAVOR.get(clean_app) or {}
+    xp_val = max(0, int(current_xp or 0))
+    out: List[Dict[str, Any]] = []
+    for tier in EXAM_TIERS:
+        eid = tier["id"]
+        is_passed = eid in passed_set
+        feat = "figures_theme_creator" if (clean_app == "pepako_puppet" and eid == "tier_1_25") else ""
+        out.append(
+            {
+                **tier,
+                "app_id": clean_app,
+                "passed": is_passed,
+                "ready": (not is_passed) and (sandbox or xp_val >= int(tier["threshold"])),
+                "task_text": flavor.get(eid) or tier["prompt_hint"],
+                "reward_feature": feat,
+            }
+        )
+    return out
+
+
+def active_xp_cap_for(app_id: str, rooms_dir=None) -> Optional[Dict[str, Any]]:
+    """Return the lowest unpassed Exam soft-cap dict for ``app_id``, or None when uncapped/sandbox."""
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    if bool(sanc.get("sandbox_unlock_all", False)):
+        return None
+    clean_app = sanitize_room_id(app_id) or "pepako_puppet"
+    passed_set = set((sanc.get("passed_exams") or {}).get(clean_app) or ())
+    for tier in EXAM_TIERS:
+        if tier["id"] not in passed_set:
+            return dict(tier)
+    return None
+
+
+def pass_exam(
+    app_id: str,
+    exam_id: str,
+    rooms_dir=None,
+) -> Dict[str, Any]:
+    """Mark a Threshold Exam passed for ``app_id``, lifting its soft cap & unlocking perks."""
+    clean_app = sanitize_room_id(app_id) or "pepako_puppet"
+    eid = str(exam_id or "").strip()
+    meta = _EXAM_MAP.get(eid)
+    if meta is None:
+        return {"ok": False, "error": f"Unknown exam: {eid!r}"}
+
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    passed_map = {k: list(v) for k, v in (sanc.get("passed_exams") or {}).items()}
+    cur_list = passed_map.setdefault(clean_app, [])
+    if eid in cur_list:
+        return {
+            "ok": True,
+            "already_passed": True,
+            "exam_id": eid,
+            "bonus_xp": 0,
+            "unlocked_feature": "",
+            "message": f"Already passed {meta['title']}!",
+            "sanctuary": sanc,
+        }
+
+    cur_list.append(eid)
+    sanc["passed_exams"] = passed_map
+    bonus = int(meta.get("bonus_xp", 10) or 10)
+    sanc["total_commission_xp"] = int(sanc.get("total_commission_xp", 0) or 0) + bonus
+
+    new_feat = ""
+    if clean_app == "pepako_puppet" and eid == "tier_1_25":
+        if "figures_theme_creator" not in sanc["unlocked_rewards"]:
+            sanc["unlocked_rewards"].append("figures_theme_creator")
+            new_feat = "figures_theme_creator"
+
+    saved = save_player_sanctuary(sanc, rooms_dir=rooms_dir)
+    feat_note = " Unlocked: Figures Theme Studio!" if new_feat else ""
+    append_corridor_chronicle(
+        "exam",
+        [clean_app],
+        f"Passed {meta['title']} (+{bonus} XP) — soft cap lifted!{feat_note}",
+        rooms_dir=rooms_dir,
+    )
+    return {
+        "ok": True,
+        "already_passed": False,
+        "exam_id": eid,
+        "bonus_xp": bonus,
+        "unlocked_feature": new_feat,
+        "message": f"Passed {meta['title']}! (+{bonus} Bonus XP){feat_note}",
+        "sanctuary": saved,
+    }
+
+
+def is_theme_creator_unlocked(rooms_dir=None) -> bool:
+    """Return True if Kami's Figures Theme Studio reward is unlocked (or Sandbox is active)."""
+    sanc = load_player_sanctuary(rooms_dir=rooms_dir)
+    if bool(sanc.get("sandbox_unlock_all", False)):
+        return True
+    if "figures_theme_creator" in (sanc.get("unlocked_rewards") or ()):
+        return True
+    if "kami_theme_studio" in (sanc.get("completed_commissions") or ()):
+        return True
+    kami_exams = (sanc.get("passed_exams") or {}).get("pepako_puppet") or ()
+    return "tier_1_25" in kami_exams

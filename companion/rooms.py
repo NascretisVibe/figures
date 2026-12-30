@@ -67,6 +67,7 @@ DEFAULT_DECOR = {
     "voice_pitch": 1.0,
     "voice_speed": 1.0,
     "voice_volume": 0.85,
+    "voice_cadence": "syllable",
     "passive_report_mode": "quiet_bubble",
     "gibberlink_handshake": True,
     "gibberlink_protocol": 1,

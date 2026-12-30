@@ -777,6 +777,17 @@ def ask_companion(
     bonds_snip = format_corridor_bonds_snippet(profile["app_id"], rooms_dir=rooms_dir)
     bonds_section = f"Corridor Bonds:\n{bonds_snip}\n\n" if bonds_snip else ""
 
+    roster_section = ""
+    if profile["app_id"] == "pepako_puppet":
+        try:
+            from .interactions import format_kami_roster_pulse_snippet
+
+            roster_snip = format_kami_roster_pulse_snippet(rooms_dir=rooms_dir)
+            if roster_snip:
+                roster_section = f"Roster Pulse:\n{roster_snip}\n\n"
+        except Exception:
+            roster_section = ""
+
     med_block = (
         str(medium_term_memory).strip()
         if medium_term_memory is not None
@@ -996,6 +1007,7 @@ def ask_companion(
         f"{practice_section}"
         f"{room_ctx_section}"
         f"{bonds_section}"
+        f"{roster_section}"
         f"{rag_section}"
         f"Recent Chat:\n{hist_block}\n\n"
         f"Recent Action History:\n{act_block}\n\n"

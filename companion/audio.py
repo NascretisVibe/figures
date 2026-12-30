@@ -18,6 +18,7 @@ from .speech import (
     DEFAULT_EXTERNAL_AUDIO_ROOT,
     resolve_external_audio_root,
     VOICE_MODES,
+    apply_cadence_to_speech_text,
     build_microchop_bank,
     discover_letter_bank,
     find_akwf_waveform,
@@ -1378,11 +1379,13 @@ class SoundEngine:
         pitch_mult = float(opts.get("voice_pitch", 1.0) or 1.0)
         speed_mult = float(opts.get("voice_speed", 1.0) or 1.0)
         use_ipa = bool(opts.get("voice_ipa_enabled", False))
-        spoken_text = text
+        cadence = str(opts.get("voice_cadence") or "letter").strip().lower()
+        paced_raw = text if mode in ("gemini_tts", "dandy", "music_snippets") else apply_cadence_to_speech_text(text, cadence)
+        spoken_text = paced_raw
         if use_ipa and mode in ("animalese", "wavetable", "microchop", "synth"):
             from .voice_pipeline import ipa_to_animalese_letters
 
-            spoken_text = ipa_to_animalese_letters(text)
+            spoken_text = apply_cadence_to_speech_text(ipa_to_animalese_letters(text), cadence)
         if mode == "auto":
             if clean in ("krita", "antigravity_tan"):
                 mode = "animalese"
@@ -1395,7 +1398,11 @@ class SoundEngine:
             if use_ipa and mode in ("animalese", "wavetable", "microchop", "synth"):
                 from .voice_pipeline import ipa_to_animalese_letters
 
-                spoken_text = ipa_to_animalese_letters(text)
+                spoken_text = apply_cadence_to_speech_text(ipa_to_animalese_letters(text), cadence)
+            else:
+                spoken_text = apply_cadence_to_speech_text(text, cadence)
+        text = paced_raw or text
+        spoken_text = spoken_text or paced_raw or text
 
         if "voice_volume" in opts and opts.get("voice_volume") is not None:
             self.set_volume(opts.get("voice_volume"))

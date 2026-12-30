@@ -1,14 +1,41 @@
-"""Basic semantic GTK theming presets + custom JSON theme loader for Figures."""
+"""Basic semantic GTK theming presets, custom theme CRUD & IRC chat formatting for Figures."""
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
+import re
 from typing import Any, Dict, Optional
+import zlib
 
 from shared.ai_lab.config import resolve_figures_config_dir
 
 DEFAULT_THEMES_DIR = resolve_figures_config_dir() / "themes"
+
+IRC_NICK_PALETTE = (
+    "#60a5fa",  # blue
+    "#34d399",  # emerald
+    "#fbbf24",  # amber
+    "#f472b6",  # pink
+    "#a78bfa",  # violet
+    "#2dd4bf",  # teal
+    "#fb923c",  # orange
+    "#4ade80",  # lime
+    "#38bdf8",  # sky
+    "#e879f9",  # fuchsia
+    "#facc15",  # yellow
+    "#fb7185",  # rose
+)
+
+_IRC_META_SPEAKERS = frozenset({
+    "system",
+    "tools used",
+    "kami action",
+    "kami inbox",
+    "paper-doll rig",
+    "theme studio",
+})
 
 THEME_PRESETS: Dict[str, Dict[str, Any]] = {
     "default": {
@@ -170,20 +197,28 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
     """Render GTK3 CSS stylesheet from a semantic theme dictionary."""
     t = dict(THEME_PRESETS["default"])
     if isinstance(theme, dict):
-        t.update({k: v for k, v in theme.items() if v})
+        t.update({k: v for k, v in theme.items() if v not in (None, "")})
     bg = t["bg"]
     surface = t["surface"]
     accent = t["accent"]
     accent_soft = t["accent_soft"]
     accent_border = t["accent_border"]
     text = t["text"]
+    try:
+        radius = max(4, min(24, int(t.get("radius", 14) or 14)))
+    except (TypeError, ValueError):
+        radius = 14
+    btn_radius = max(3, radius - 5)
+    entry_radius = max(3, radius - 4)
+    custom_css = str(t.get("custom_css") or "").strip()[:2000]
+    extra_block = f"\n        {custom_css}\n" if custom_css else ""
     return f"""
         .companion-bubble,
         .companion-bubble:backdrop {{
             background-color: {bg};
             color: {text};
             border: 2px solid {accent};
-            border-radius: 14px;
+            border-radius: {radius}px;
             padding: 9px 13px;
         }}
         .companion-bubble label,
@@ -198,7 +233,7 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
         .companion-quickbar {{
             background-color: {bg};
             border: 1.5px solid {accent_border};
-            border-radius: 14px;
+            border-radius: {radius}px;
             padding: 3px 6px;
         }}
         .companion-quick-entry {{
@@ -206,7 +241,7 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
             background-color: {surface};
             color: {text};
             border: 1px solid {accent_border};
-            border-radius: 10px;
+            border-radius: {entry_radius}px;
             padding: 3px 8px;
             font-size: 11px;
         }}
@@ -214,7 +249,7 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
             background-color: {accent_soft};
             color: {text};
             border: 1px solid {accent_border};
-            border-radius: 9px;
+            border-radius: {btn_radius}px;
             padding: 2px 7px;
             min-height: 0;
             min-width: 0;
@@ -225,5 +260,170 @@ def build_gtk_theme_css(theme: Dict[str, Any]) -> str:
         }}
         .figures-themed {{
             border-color: {accent_border};
-        }}
+        }}{extra_block}
+    """
+
+
+def sanitize_theme_id(raw_id: str) -> str:
+    """Normalize a theme slug to lowercase ``[a-z0-9_]`` (max 40 chars)."""
+    slug = re.sub(r"[^a-z0-9]+", "_", str(raw_id or "").strip().lower()).strip("_")
+    return slug[:40]
+
+
+def is_custom_theme(theme_id: str, themes_dir: Optional[Path | str] = None) -> bool:
+    """Return True if ``theme_id`` corresponds to a saved custom theme JSON."""
+    clean = sanitize_theme_id(theme_id)
+    if not clean or clean in THEME_PRESETS:
+        return False
+    return clean in _load_custom_themes(themes_dir=themes_dir)
+
+
+def save_custom_theme(
+    theme_doc: Dict[str, Any],
+    themes_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Validate and atomically save a custom Figures theme JSON under ``themes_dir``."""
+    if not isinstance(theme_doc, dict):
+        return {"ok": False, "error": "Theme document must be a dict."}
+    raw_label = str(theme_doc.get("label") or "").strip()[:64]
+    raw_id = str(theme_doc.get("id") or raw_label).strip()
+    tid = sanitize_theme_id(raw_id)
+    if not tid:
+        return {"ok": False, "error": "Please enter a theme name or ID."}
+    if tid in THEME_PRESETS:
+        tid = sanitize_theme_id(f"{tid}_custom")
+
+    merged = dict(THEME_PRESETS["default"])
+    for key in ("bg", "surface", "accent", "accent_soft", "accent_border", "text"):
+        val = str(theme_doc.get(key) or "").strip()
+        if val:
+            merged[key] = val[:80]
+    try:
+        merged["radius"] = max(4, min(24, int(theme_doc.get("radius", 14) or 14)))
+    except (TypeError, ValueError):
+        merged["radius"] = 14
+    merged["custom_css"] = str(theme_doc.get("custom_css") or "").strip()[:2000]
+    merged["id"] = tid
+    merged["label"] = raw_label or tid.replace("_", " ").title()
+
+    root = Path(themes_dir).expanduser() if themes_dir is not None else Path(DEFAULT_THEMES_DIR).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    out_path = root / f"{tid}.json"
+    tmp_path = out_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp_path.replace(out_path)
+    return {"ok": True, "theme": merged, "path": str(out_path)}
+
+
+def delete_custom_theme(
+    theme_id: str,
+    themes_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Delete a custom theme JSON file (refuses to delete built-in presets)."""
+    clean = sanitize_theme_id(theme_id)
+    if not clean:
+        return {"ok": False, "error": "Theme ID is required."}
+    if clean in THEME_PRESETS:
+        return {"ok": False, "error": "Built-in theme presets cannot be deleted."}
+    root = Path(themes_dir).expanduser() if themes_dir is not None else Path(DEFAULT_THEMES_DIR).expanduser()
+    target = root / f"{clean}.json"
+    if not target.is_file():
+        return {"ok": False, "error": f"Custom theme '{clean}' not found."}
+    target.unlink()
+    return {"ok": True, "deleted": clean}
+
+
+def irc_nick_color(speaker: str) -> str:
+    """Return a deterministic high-contrast IRC nick color for ``speaker``."""
+    low = str(speaker or "").strip().lower()
+    if low == "you":
+        return "#ffffff"
+    if low in _IRC_META_SPEAKERS:
+        return "#94a3b8"
+    idx = zlib.crc32(low.encode("utf-8")) % len(IRC_NICK_PALETTE)
+    return IRC_NICK_PALETTE[idx]
+
+
+def format_irc_line_parts(
+    speaker: str,
+    text: str,
+    timestamp_hhmm: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Format a chat turn into authentic IRC message/action/notice parts."""
+    ts = str(timestamp_hhmm or datetime.now().strftime("%H:%M")).strip()
+    spk_clean = str(speaker or "anon").strip()
+    body_raw = str(text or "")
+    spk_low = spk_clean.lower()
+    short_nick = re.sub(r"\s+", "_", spk_clean)[:22] or "anon"
+
+    if spk_low in _IRC_META_SPEAKERS:
+        body = body_raw if spk_low == "system" else f"[{spk_clean}] {body_raw}"
+        return {
+            "ts": ts,
+            "kind": "notice",
+            "nick": "-!-",
+            "color": "#94a3b8",
+            "body": body,
+            "plain": f"[{ts}] -!- {body}",
+        }
+
+    stripped = body_raw.strip()
+    if stripped.lower().startswith("/me "):
+        act = stripped[4:].strip()
+        return {
+            "ts": ts,
+            "kind": "action",
+            "nick": short_nick,
+            "color": irc_nick_color(spk_clean),
+            "body": act,
+            "plain": f"[{ts}] * {short_nick} {act}",
+        }
+    if (
+        len(stripped) >= 3
+        and stripped.startswith("*")
+        and stripped.endswith("*")
+        and "\n" not in stripped
+        and stripped.count("*") == 2
+    ):
+        act = stripped[1:-1].strip()
+        return {
+            "ts": ts,
+            "kind": "action",
+            "nick": short_nick,
+            "color": irc_nick_color(spk_clean),
+            "body": act,
+            "plain": f"[{ts}] * {short_nick} {act}",
+        }
+
+    return {
+        "ts": ts,
+        "kind": "msg",
+        "nick": short_nick,
+        "color": irc_nick_color(spk_clean),
+        "body": body_raw,
+        "plain": f"[{ts}] <{short_nick}> {body_raw}",
+    }
+
+
+def build_irc_chat_css() -> str:
+    """Return compact monospace IRC terminal CSS scoped to `.figures-chat-irc`."""
+    return """
+        .figures-chat-irc,
+        .figures-chat-irc text {
+            background-color: #11141a;
+            color: #e2e8f0;
+            font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+            font-size: 9.5pt;
+        }
+        .figures-irc-topic {
+            background-color: #1e2430;
+            border: 1px solid #334155;
+            border-radius: 4px;
+            padding: 3px 8px;
+        }
+        .figures-irc-topic label {
+            color: #4cc9f0;
+            font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+            font-size: 8.5pt;
+        }
     """

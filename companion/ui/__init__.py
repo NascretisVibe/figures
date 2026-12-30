@@ -9,6 +9,7 @@ from .dialogs import (
     open_kami_hub_dialog,
     open_kdenlive_effects_dialog,
     open_room_hub_dialog,
+    open_theme_creator_dialog,
 )
 from .game_night_dialog import open_game_night_dialog
 from .mascot_menu import QUICK_LOOK_PRESETS, build_mascot_context_menu
@@ -31,4 +32,5 @@ __all__ = [
     "open_kdenlive_effects_dialog",
     "open_peer_hub_dialog",
     "open_room_hub_dialog",
+    "open_theme_creator_dialog",
 ]

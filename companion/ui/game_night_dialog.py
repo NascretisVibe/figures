@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from companion.commissions import claim_daily_game_night_xp
 from companion.corridor import record_game_night_outcome
 from companion.game_night import (
     UNO_COLORS,
@@ -255,6 +256,7 @@ def open_game_night_dialog(ctx: dict) -> None:
         "alive": True,
         "pending_wild_idx": None,
         "awarded_round": False,
+        "last_xp_note": "",
         "banter_overrides": {},
         "llm_busy": False,
     }
@@ -290,9 +292,9 @@ def open_game_night_dialog(ctx: dict) -> None:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _award_bond_once(winner_label: str = "", winner_app_id: str = ""):
+    def _award_bond_once(winner_label: str = "", winner_app_id: str = "") -> str:
         if rt["awarded_round"]:
-            return
+            return str(rt.get("last_xp_note") or "")
         rt["awarded_round"] = True
         try:
             record_game_night_outcome(
@@ -303,14 +305,21 @@ def open_game_night_dialog(ctx: dict) -> None:
             )
         except Exception:
             pass
-        if room_stage is None:
-            return
+        note = "Daily XP already claimed — pure fun!"
         try:
-            room_stage.award_bond_xp(4, reason="game_night")
-            if callable(ctx.get("save_voice_decor")):
-                ctx["save_voice_decor"]()
+            daily = claim_daily_game_night_xp(xp=4)
+            if daily.get("awarded"):
+                note = f"+{daily['xp']} Daily Bond XP"
+                if room_stage is not None:
+                    prog = room_stage.award_bond_xp(int(daily["xp"]), reason="game_night", enforce_exam_cap=True)
+                    if prog.get("capped"):
+                        note += " · Exam Ready!"
+                    if callable(ctx.get("save_voice_decor")):
+                        ctx["save_voice_decor"]()
         except Exception:
             pass
+        rt["last_xp_note"] = note
+        return note
 
     def _make_avatar(app_id: str) -> Optional[Any]:
         try:
@@ -409,10 +418,12 @@ def open_game_night_dialog(ctx: dict) -> None:
                 win_seat_obj = snap["seats"][snap["winner_seat"]]
                 wname = win_seat_obj["name"]
                 wapp = "" if snap["winner_seat"] == 0 else str(win_seat_obj.get("app_id") or "")
+                xp_note = _award_bond_once(winner_label=wname, winner_app_id=wapp)
                 wlbl = Gtk.Label()
-                wlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(wname)} wins UNO! (+4 Bond XP)</b></span>")
+                wlbl.set_markup(
+                    f"<span color='#ffe066'><b>{GLib.markup_escape_text(wname)} wins UNO! ({GLib.markup_escape_text(xp_note)})</b></span>"
+                )
                 center_box.pack_start(wlbl, False, False, 0)
-                _award_bond_once(winner_label=wname, winner_app_id=wapp)
 
             my_turn = snap["current_seat"] == 0 and snap["winner_seat"] is None
             human_status_lbl.set_markup(
@@ -481,11 +492,13 @@ def open_game_night_dialog(ctx: dict) -> None:
             center_box.pack_start(comm_row, False, False, 0)
 
             if snap["last_result"]:
+                xp_note = _award_bond_once(winner_label=str(snap["last_result"])[:64])
                 rlbl = Gtk.Label()
-                rlbl.set_markup(f"<span color='#ffe066'><b>{GLib.markup_escape_text(snap['last_result'])} (+4 Bond XP)</b></span>")
+                rlbl.set_markup(
+                    f"<span color='#ffe066'><b>{GLib.markup_escape_text(snap['last_result'])} ({GLib.markup_escape_text(xp_note)})</b></span>"
+                )
                 rlbl.set_line_wrap(True)
                 center_box.pack_start(rlbl, False, False, 0)
-                _award_bond_once(winner_label=str(snap["last_result"])[:64])
 
             my_hand_lbl = human_seat.get("hand_label") or ""
             human_status_lbl.set_markup(

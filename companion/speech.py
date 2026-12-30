@@ -58,6 +58,67 @@ VOICE_MODE_LABELS = {
     "synth": "Procedural Synth Blips",
 }
 
+SPEECH_CADENCE_MODES = ("letter", "syllable", "word", "stinger")
+SPEECH_CADENCE_LABELS = {
+    "letter": "Classic Letter (Every Char / Stride)",
+    "syllable": "Syllable Smooth (Default)",
+    "word": "Word Beats (1 Chirp / Word)",
+    "stinger": "Phrase Stinger (1-3 Chirps)",
+}
+
+
+def apply_cadence_to_speech_text(text: str, cadence: str = "syllable") -> str:
+    """Condense text into syllable, word, or 1-3 chirp phrase stinger units for voice synths."""
+    raw = str(text or "")
+    cad = str(cadence or "letter").strip().lower()
+    if cad == "letter" or cad not in SPEECH_CADENCE_MODES:
+        return raw
+    clean = " ".join(raw.split())
+    if not clean:
+        return ""
+    tokens = re.findall(r"[A-Za-z0-9]+|[,.!?;:]+", clean)
+    if not tokens:
+        return ""
+
+    if cad == "stinger":
+        words = [t for t in tokens if t[0].isalnum()]
+        if not words:
+            return ""
+        n = 1 if len(clean) <= 18 else (2 if len(clean) <= 55 else 3)
+        picks: List[str] = []
+        if len(words) <= n:
+            chosen_words = words
+        elif n == 2:
+            chosen_words = [words[0], words[-1]]
+        else:
+            chosen_words = [words[0], words[len(words) // 2], words[-1]]
+        for wd in chosen_words:
+            v = re.search(r"[aeiouyAEIOUY]", wd)
+            picks.append((v.group(0) if v else wd[0]).lower())
+        tail = ""
+        if "?" in clean[-6:]:
+            tail = "?"
+        elif "!" in clean[-6:]:
+            tail = "!"
+        return " ".join(picks) + tail
+
+    out_parts: List[str] = []
+    for tok in tokens:
+        if not tok[0].isalnum():
+            if out_parts:
+                out_parts[-1] = out_parts[-1] + tok[0]
+            continue
+        if cad == "word":
+            v = re.search(r"[aeiouyAEIOUY]", tok)
+            out_parts.append((v.group(0) if v else tok[0]).lower())
+        else:
+            # syllable: vowel-cluster nuclei (max 3 per word to keep cadence crisp & bouncy)
+            nuc = [m.group(0)[0].lower() for m in re.finditer(r"[aeiouyAEIOUY]+", tok)]
+            if not nuc:
+                nuc = [tok[0].lower()]
+            out_parts.append("".join(nuc[:3]))
+    return " ".join(out_parts)
+
 DEFAULT_EXTERNAL_AUDIO_ROOT = Path.home() / "Desktop" / "other stuff"
 _DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ai_gimp_addons" / "config.json"
 
@@ -980,7 +1041,7 @@ def render_microchop_sentence_wav(
 
 
 class TypewriterSpeechController:
-    """Character-by-character speech reveal controller with stride & inflection."""
+    """Character-by-character speech reveal controller with stride, cadence & inflection."""
 
     def __init__(self):
         self.full_text = ""
@@ -989,26 +1050,39 @@ class TypewriterSpeechController:
         self.revealing = False
         self.chars_per_sec = 34.0
         self.blip_stride = 2
+        self.cadence = "letter"
         self._cursor = 0
         self._accum_s = 0.0
         self._pause_s = 0.0
         self._linger_s = 0.0
         self._alnum_count = 0
+        self._in_word = False
+        self._in_vowel = False
+        self._stinger_emitted = 0
+        self._stinger_cap = 2
 
     def start(
         self,
         text: str,
         chars_per_sec: float = 34.0,
         blip_stride: int = 2,
+        cadence: str = "letter",
     ) -> None:
         """Begin revealing ``text`` in the speech bubble."""
         self.full_text = (text or "").strip()
         self.chars_per_sec = max(8.0, float(chars_per_sec))
         self.blip_stride = max(1, int(blip_stride))
+        cad_clean = str(cadence or "letter").strip().lower()
+        self.cadence = cad_clean if cad_clean in SPEECH_CADENCE_MODES else "letter"
         self._cursor = 0
         self._accum_s = 0.0
         self._pause_s = 0.0
         self._alnum_count = 0
+        self._in_word = False
+        self._in_vowel = False
+        self._stinger_emitted = 0
+        flen = len(self.full_text)
+        self._stinger_cap = 1 if flen <= 18 else (2 if flen <= 55 else 3)
         self.visible_text = ""
         if not self.full_text:
             self.active = False
@@ -1103,10 +1177,28 @@ class TypewriterSpeechController:
             self._cursor += 1
 
             if ch.isalnum():
-                if self._alnum_count % self.blip_stride == 0 and trigger_char is None:
-                    trigger_char = ch.lower()
+                low_ch = ch.lower()
+                is_vowel = low_ch in "aeiouy"
+                should_emit = False
+                if self.cadence == "letter":
+                    should_emit = (self._alnum_count % self.blip_stride == 0)
+                elif self.cadence == "word":
+                    should_emit = not self._in_word
+                elif self.cadence == "syllable":
+                    should_emit = (not self._in_word) or (is_vowel and not self._in_vowel)
+                elif self.cadence == "stinger":
+                    should_emit = (not self._in_word) and (self._stinger_emitted < self._stinger_cap)
+                if should_emit and trigger_char is None:
+                    trigger_char = low_ch
                     inflection = self._current_inflection(self._cursor - 1)
+                    if self.cadence == "stinger":
+                        self._stinger_emitted += 1
                 self._alnum_count += 1
+                self._in_word = True
+                self._in_vowel = is_vowel
+            else:
+                self._in_word = False
+                self._in_vowel = False
 
             if ch in (".", "!", "?"):
                 self._pause_s = 0.20

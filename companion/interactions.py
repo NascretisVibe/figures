@@ -143,6 +143,21 @@ BUILTIN_INTERACTIONS: List[Dict[str, Any]] = [
         "sound_event": "happy",
     },
     {
+        "id": "kami_roster_meta",
+        "app_ids": ["pepako_puppet"],
+        "label": "Roster Roll Call Meta-Talk",
+        "description": "Kami comments playfully on whether the house feels solo, cozy, lively, or full of dusty roommates.",
+        "intrusive": False,
+        "cooldown_s": 420.0,
+        "mood": "thinking",
+        "speech_lines": [
+            "Checking the hallway lights...",
+        ],
+        "motion_trigger": "spin_gaze",
+        "particles": "question",
+        "sound_event": "",
+    },
+    {
         "id": "cachy_chill_check",
         "app_ids": ["cachyos"],
         "label": "Quick Pacman Reminder",
@@ -393,6 +408,137 @@ def load_room_interactions(app_id: str, rooms_dir=None) -> List[Dict[str, Any]]:
     return out
 
 
+def analyze_roster_pulse(
+    rooms_dir=None,
+    base_only: bool = False,
+    installed_ids=None,
+    stale_days: float = 7.0,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Inspect companion room activity so Kami can comment on solo, lively, or dusty hallways."""
+    import time as _time
+    from .profiles import get_profile, is_variant_companion, list_profile_ids
+
+    now = float(now_ts if now_ts is not None else _time.time())
+    stale_cutoff = max(0.0, float(stale_days or 7.0)) * 86400.0
+    if installed_ids is None:
+        raw_ids = list_profile_ids(base_only=bool(base_only))
+        ids = [pid for pid in raw_ids if not is_variant_companion(pid)]
+    else:
+        ids = [sanitize_room_id(str(pid)) for pid in installed_ids if sanitize_room_id(str(pid))]
+    peers = [pid for pid in ids if pid != "pepako_puppet"]
+
+    active_ids: List[str] = []
+    dusty_ids: List[str] = []
+    for pid in peers:
+        rdir = get_room_dir(pid, rooms_dir=rooms_dir)
+        turns = 0
+        last_ts = 0.0
+        candidates = [rdir / "chat_history.json", rdir / "memory.md"]
+        threads_dir = rdir / "threads"
+        if threads_dir.is_dir():
+            candidates.extend(threads_dir.glob("*.json"))
+        for fp in candidates:
+            if not fp.is_file():
+                continue
+            try:
+                st = fp.stat()
+                if st.st_mtime > last_ts:
+                    last_ts = float(st.st_mtime)
+                if fp.suffix == ".json" and st.st_size > 2:
+                    data = json.loads(fp.read_text(encoding="utf-8"))
+                    if isinstance(data, list):
+                        turns += len(data)
+                    elif isinstance(data, dict) and isinstance(data.get("messages"), list):
+                        turns += len(data["messages"])
+            except (OSError, json.JSONDecodeError):
+                continue
+        if turns == 0 or (stale_cutoff > 0.0 and (now - last_ts) > stale_cutoff):
+            dusty_ids.append(pid)
+        else:
+            active_ids.append(pid)
+
+    if base_only or len(peers) == 0:
+        status = "solo"
+    elif len(peers) >= 6 and len(dusty_ids) >= max(3, len(peers) // 2):
+        status = "crowded_dusty"
+    elif len(active_ids) >= 3:
+        status = "lively"
+    else:
+        status = "cozy"
+
+    def _name(pid: str) -> str:
+        try:
+            return str(get_profile(pid).get("mascot_name") or pid)
+        except Exception:
+            return pid
+
+    return {
+        "status": status,
+        "total_peers": len(peers),
+        "active_ids": active_ids,
+        "dusty_ids": dusty_ids,
+        "sample_dusty_names": [_name(p) for p in dusty_ids[:3]],
+        "sample_active_names": [_name(p) for p in active_ids[:3]],
+    }
+
+
+def pick_kami_roster_meta_lines(
+    pulse: Dict[str, Any],
+    rng: Optional[random.Random] = None,
+) -> tuple[str, str]:
+    """Return ``(mood, speech_line)`` matching the live companion roster pulse."""
+    r = rng or random
+    status = str((pulse or {}).get("status") or "cozy")
+    dusty_names = list((pulse or {}).get("sample_dusty_names") or ())
+    active_names = list((pulse or {}).get("sample_active_names") or ())
+    total_peers = int((pulse or {}).get("total_peers", 0) or 0)
+    dusty_n = len((pulse or {}).get("dusty_ids") or ())
+    active_n = len((pulse or {}).get("active_ids") or ())
+
+    if status == "solo":
+        choices = [
+            ("idle", "Echo... echo... Kinda peaceful having the whole hallway to myself today."),
+            ("thinking", "Just me and the cutting mat in here. Ready to recruit our first roommate whenever you are!"),
+            ("sleepy", "Whole corridor's quiet as a library. Cozy solo shift."),
+        ]
+    elif status == "crowded_dusty":
+        names_txt = " and ".join(dusty_names[:2]) if dusty_names else "half the hallway"
+        choices = [
+            ("thinking", f"We have {total_peers} roommates and {dusty_n} doors haven't opened in ages—I think I heard {names_txt} dusting cobwebs."),
+            ("alert", f"Hallway audit: {names_txt} might be forgetting what you sound like! Even a quick wave counts."),
+            ("happy", f"It's a full house ({total_peers} rooms!), though {names_txt} could use a hallway hello sometime."),
+        ]
+    elif status == "lively":
+        names_txt = ", ".join(active_names[:3]) if active_names else f"{active_n} rooms"
+        choices = [
+            ("happy", f"Love how busy the corridor is lately! {names_txt} have all been buzzing."),
+            ("happy", f"Now *this* feels like a proper studio hallway—{active_n} roommates active this week!"),
+        ]
+    else:
+        choices = [
+            ("idle", f"Nice cozy hallway size right now ({total_peers} neighbor(s)). Everyone's room is neat."),
+            ("happy", "Not too loud, not too quiet—just right for tinkering."),
+        ]
+    return r.choice(choices)
+
+
+def format_kami_roster_pulse_snippet(
+    rooms_dir=None,
+    base_only: bool = False,
+    installed_ids=None,
+) -> str:
+    """Compact ~18-token Roster Pulse summary for Kami's prompt."""
+    p = analyze_roster_pulse(rooms_dir=rooms_dir, base_only=base_only, installed_ids=installed_ids)
+    st = p["status"]
+    if st == "solo":
+        return "Solo mode — only Kami in the house (quiet hallway)."
+    d_n = len(p["dusty_ids"])
+    a_n = len(p["active_ids"])
+    eg = f" (e.g. {', '.join(p['sample_dusty_names'][:2])})" if p["sample_dusty_names"] else ""
+    return f"{p['total_peers']} roommates installed; {d_n} quiet/dusty{eg}; {a_n} recently active."
+
+
 class AutonomyScheduler:
     """Selects unprompted and special companion interactions with intrusive opt-in gating."""
 
@@ -428,10 +574,19 @@ class AutonomyScheduler:
         interaction: Dict[str, Any],
         rng: random.Random,
         available_states=None,
+        rooms_dir=None,
+        base_only: bool = False,
     ) -> Dict[str, Any]:
         payload = dict(interaction)
-        lines = payload.get("speech_lines") or []
-        payload["speech"] = rng.choice(lines) if lines else ""
+        if payload.get("id") == "kami_roster_meta":
+            pulse = analyze_roster_pulse(rooms_dir=rooms_dir, base_only=base_only)
+            mood_m, line_m = pick_kami_roster_meta_lines(pulse, rng=rng)
+            payload["mood"] = mood_m
+            payload["speech"] = line_m
+            payload["roster_pulse"] = pulse
+        else:
+            lines = payload.get("speech_lines") or []
+            payload["speech"] = rng.choice(lines) if lines else ""
         req_sp = str(payload.get("required_sprite") or "").strip().lower()
         if req_sp and available_states is not None:
             avail = {str(s).strip().lower() for s in available_states}
@@ -449,6 +604,7 @@ class AutonomyScheduler:
         min_global_interval_s: Optional[float] = None,
         available_states=None,
         app_active: Optional[bool] = None,
+        base_only: bool = False,
         force: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Pick an eligible unprompted interaction respecting idle chatter mode, cooldowns, and intrusive lock."""
@@ -488,7 +644,7 @@ class AutonomyScheduler:
         chosen = r.choice(eligible)
         self._last_global_ts[clean_id] = now
         self._last_item_ts[(clean_id, chosen["id"])] = now
-        return self._materialize(chosen, r, available_states=available_states)
+        return self._materialize(chosen, r, available_states=available_states, rooms_dir=rooms_dir, base_only=base_only)
 
     def trigger(
         self,
@@ -500,6 +656,7 @@ class AutonomyScheduler:
         force: bool = False,
         rng: Optional[random.Random] = None,
         available_states=None,
+        base_only: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Trigger a named interaction directly; bypasses cooldown/intrusive lock only when force=True."""
         clean_id = sanitize_room_id(app_id)
@@ -519,4 +676,4 @@ class AutonomyScheduler:
                 return None
         self._last_global_ts[clean_id] = now
         self._last_item_ts[(clean_id, found["id"])] = now
-        return self._materialize(found, rng or random, available_states=available_states)
+        return self._materialize(found, rng or random, available_states=available_states, rooms_dir=rooms_dir, base_only=base_only)
