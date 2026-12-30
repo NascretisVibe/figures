@@ -26,6 +26,8 @@ class MascotRoamer:
         self.target: Optional[Tuple[float, float]] = None
         self.wait_timer: float = 2.0
         self.hover_phase: float = 0.0
+        self.last_dx: float = 0.0
+        self.is_moving: bool = False
         self._last_emitted: Optional[Tuple[int, int]] = None
 
     def set_enabled(self, enabled: bool) -> None:
@@ -106,6 +108,8 @@ class MascotRoamer:
 
         if self.wait_timer > 0:
             self.wait_timer = max(0.0, self.wait_timer - dt)
+            self.is_moving = False
+            self.last_dx = 0.0
             return None
 
         if self.target is None:
@@ -119,6 +123,8 @@ class MascotRoamer:
         if dist <= 3.0:
             self.x, self.y = tx, ty
             self.target = None
+            self.is_moving = False
+            self.last_dx = 0.0
             self.wait_timer = (
                 self.rng.uniform(5.5, 13.0)
                 if self.fairy_mode
@@ -129,8 +135,11 @@ class MascotRoamer:
             speed = 48.0 if self.fairy_mode else 38.0
             factor = max(0.35, dist / 45.0) if dist < 45.0 else 1.0
             step = min(dist, speed * factor * dt)
-            self.x += (dx / dist) * step
+            move_x = (dx / dist) * step
+            self.x += move_x
             self.y += (dy / dist) * step
+            self.last_dx = move_x
+            self.is_moving = True
             ox, oy = self.x, self.y
             if self.fairy_mode:
                 self.hover_phase += dt * 3.2

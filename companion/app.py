@@ -384,6 +384,10 @@ from .voice_engines import (  # noqa: E402
     validate_bytebeat_formula,
 )
 from .narrators import (  # noqa: E402
+    DynamicNarratorController,
+    analyze_audio_dsp,
+    capture_desktop_audio_wav,
+    load_narrator_config,
     run_audio_narrator,
     run_visual_narrator,
 )
@@ -492,6 +496,7 @@ def run_companion_app(
     bridge_overrides = BridgeOverrideController()
     autonomy = AutonomyScheduler()
     proactive_ctrl = ProactiveController()
+    dynamic_narrator = DynamicNarratorController()
     micro_rx = MicroReactionEngine()
     _obs_rooms_dir = (sb_root / "rooms") if sb_root is not None else None
     if _obs_rooms_dir is None:
@@ -506,6 +511,7 @@ def run_companion_app(
         min_cooldown_s=45.0,
     )
     sound_engine = SoundEngine(enabled=bool(cfg.get("companion_sound_enabled", True)))
+    sound_engine.set_volume(float(initial_decor.get("voice_volume", 0.85) if initial_decor.get("voice_volume") is not None else 0.85))
     room_jukebox = RoomJukebox()
 
     available_fonts = sync_companion_fonts()
@@ -561,6 +567,11 @@ def run_companion_app(
         "tts_voice": str(initial_decor.get("tts_voice") or "Kore"),
         "voice_pitch": float(initial_decor.get("voice_pitch", 1.0) or 1.0),
         "voice_speed": float(initial_decor.get("voice_speed", 1.0) or 1.0),
+        "voice_volume": float(initial_decor.get("voice_volume", 0.85) if initial_decor.get("voice_volume") is not None else 0.85),
+        "passive_report_mode": str(initial_decor.get("passive_report_mode") or "quiet_bubble"),
+        "last_hook_bubble_ts": 0.0,
+        "last_hook_bubble_text": "",
+        "hook_burst_count": 0,
         "gibberlink_handshake": bool(initial_decor.get("gibberlink_handshake", True)),
         "gibberlink_protocol": int(initial_decor.get("gibberlink_protocol", 1)),
         "bytebeat_rate": int(initial_decor.get("bytebeat_rate", 8000) or 8000),
@@ -1689,6 +1700,19 @@ def run_companion_app(
     idle_chatter_box.pack_start(Gtk.Label(label="Idle Chatter:"), False, False, 0)
     idle_chatter_box.pack_start(idle_chatter_combo, True, True, 0)
 
+    passive_report_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    passive_report_combo = _compact_combo(Gtk.ComboBoxText())
+    for _pr_id, _pr_lbl in (
+        ("silent", "Silent (Status & Log Only)"),
+        ("quiet_bubble", "Quiet Bubble Only (No Voice)"),
+        ("spoken", "Spoken (25s Cooldown)"),
+    ):
+        passive_report_combo.append(_pr_id, _pr_lbl)
+    passive_report_combo.set_active_id(str(initial_decor.get("passive_report_mode") or "quiet_bubble"))
+    passive_report_combo.set_tooltip_text("Controls whether background hook events and passive reports speak out loud (stops burst voice spam!)")
+    passive_report_box.pack_start(Gtk.Label(label="Passive Reports:"), False, False, 0)
+    passive_report_box.pack_start(passive_report_combo, True, True, 0)
+
     ipa_check = Gtk.CheckButton(label="IPA Phoneme Layer")
     ipa_check.set_active(bool(initial_decor.get("voice_ipa_enabled", False)))
     ipa_check.set_tooltip_text("Run speech text through the composable rule-based IPA/phoneme front-end layer")
@@ -2036,7 +2060,8 @@ def run_companion_app(
         (ambient_banter_check, 0, 5, 1),
         (edge_peek_check, 1, 5, 1),
         (idle_chatter_box, 0, 6, 2),
-        (refresh_phrases_btn, 0, 7, 2),
+        (passive_report_box, 0, 7, 2),
+        (refresh_phrases_btn, 0, 8, 2),
     ):
         _detach(_w)
         sensor_grid.attach(_w, _col, _r, _span, 1)
@@ -2491,6 +2516,7 @@ def run_companion_app(
             "tts_voice": state.get("tts_voice", "Kore"),
             "voice_pitch": max(0.5, min(2.0, base_pitch * p_mult)),
             "voice_speed": max(0.5, min(2.2, base_speed * s_mult)),
+            "voice_volume": max(0.0, min(1.5, float(state.get("voice_volume", 0.85) if state.get("voice_volume") is not None else 0.85))),
             "gibberlink_handshake": bool(state.get("gibberlink_handshake", True)),
             "gibberlink_protocol": int(state.get("gibberlink_protocol", 1)),
             "voice_ipa_enabled": bool(ipa_check.get_active()),
@@ -2535,11 +2561,20 @@ def run_companion_app(
     def _is_animalese_effective(app_id, voice_mode):
         return _effective_sentence_mode(app_id, voice_mode) == "animalese"
 
-    def _speak_in_bubble(text, mood="idle", *, thinking_glow=False):
+    def _speak_in_bubble(text, mood="idle", *, thinking_glow=False, silent=False):
         sm.set_mood(mood, thinking_glow=thinking_glow)
         state["sentence_audio_active"] = False
         state["tts_req_seq"] += 1
         req_seq = state["tts_req_seq"]
+        if silent:
+            sound_engine.stop_voice()
+            state["sentence_audio_active"] = True
+            typewriter.start(text, chars_per_sec=44.0, blip_stride=999)
+            sm.say(text, duration_s=10.0)
+            if mascot_win.get_visible():
+                bubble_lbl.set_text("")
+                _show_widget_tree(bubble_box)
+            return
         raw_opts = _voice_opts_from_state()
         resolved_mode, resolved_opts = resolve_voice_for_mood(
             state["voice_mode"], raw_opts, mood=mood
@@ -2828,6 +2863,9 @@ def run_companion_app(
         decor["tts_voice"] = str(state.get("tts_voice") or "Kore")
         decor["voice_pitch"] = float(state.get("voice_pitch", 1.0) or 1.0)
         decor["voice_speed"] = float(state.get("voice_speed", 1.0) or 1.0)
+        decor["voice_volume"] = float(state.get("voice_volume", 0.85) if state.get("voice_volume") is not None else 0.85)
+        decor["passive_report_mode"] = str(passive_report_combo.get_active_id() or "quiet_bubble")
+        state["passive_report_mode"] = decor["passive_report_mode"]
         decor["gibberlink_handshake"] = bool(state.get("gibberlink_handshake", True))
         decor["gibberlink_protocol"] = int(state.get("gibberlink_protocol", 1))
         decor["bytebeat_rate"] = int(state.get("bytebeat_rate", 8000) or 8000)
@@ -2924,19 +2962,36 @@ def run_companion_app(
 
     _refresh_style_combo(profile["app_id"], initial_style)
 
+    def _is_wayland_display():
+        try:
+            disp = mascot_win.get_display()
+            return bool(disp is not None and "wayland" in type(disp).__name__.lower())
+        except Exception:
+            return False
+
     def _set_roam_enabled(enabled, persist=True):
         en = bool(enabled)
         state["roam_enabled"] = en
         roamer.set_enabled(en)
         roamer.set_fairy_mode(state["app_id"] == "antigravity_tan")
-        if mascot_win.get_visible():
-            try:
-                roamer.sync_position(*mascot_win.get_position(), pause_s=1.0)
-                state["roam_synced"] = True
-            except Exception:
-                state["roam_synced"] = False
+        on_wl = _is_wayland_display()
+        if on_wl:
+            canvas.set_roam_stage(en)
+            if canvas.refresh_canvas_size():
+                state["last_mascot_h"] = None
+                mascot_win.resize(1, 1)
+            roamer.sync_position(0.0, 0.0, pause_s=0.8)
+            state["roam_synced"] = True
         else:
-            state["roam_synced"] = False
+            canvas.set_roam_stage(False)
+            if mascot_win.get_visible():
+                try:
+                    roamer.sync_position(*mascot_win.get_position(), pause_s=1.0)
+                    state["roam_synced"] = True
+                except Exception:
+                    state["roam_synced"] = False
+            else:
+                state["roam_synced"] = False
         state["syncing_ui"] = True
         try:
             roam_check.set_active(en)
@@ -2944,9 +2999,12 @@ def run_companion_app(
             state["syncing_ui"] = False
         if persist:
             _save_voice_decor()
-        status_lbl.set_text(
-            "Idle screen roaming enabled." if en else "Idle screen roaming disabled."
-        )
+        if en and on_wl:
+            status_lbl.set_text("Idle roaming enabled (Wayland in-stage stroll; use --xwayland for full-screen roam).")
+        else:
+            status_lbl.set_text(
+                "Idle screen roaming enabled." if en else "Idle screen roaming disabled."
+            )
 
     def _sync_voice_ui_from_room(app_id):
         decor = load_room_decor(app_id)
@@ -2967,6 +3025,10 @@ def run_companion_app(
         state["tts_voice"] = str(decor.get("tts_voice") or "Kore")
         state["voice_pitch"] = float(decor.get("voice_pitch", 1.0) or 1.0)
         state["voice_speed"] = float(decor.get("voice_speed", 1.0) or 1.0)
+        state["voice_volume"] = float(decor.get("voice_volume", 0.85) if decor.get("voice_volume") is not None else 0.85)
+        sound_engine.set_volume(state["voice_volume"])
+        state["passive_report_mode"] = str(decor.get("passive_report_mode") or "quiet_bubble")
+        dynamic_narrator.reset()
         state["gibberlink_handshake"] = bool(decor.get("gibberlink_handshake", True))
         state["gibberlink_protocol"] = int(decor.get("gibberlink_protocol", 1))
         state["bytebeat_rate"] = int(decor.get("bytebeat_rate", 8000) or 8000)
@@ -3045,6 +3107,7 @@ def run_companion_app(
             proactive_check.set_active(bool(decor.get("proactive_enabled", False)))
             narrator_spin.set_value(int(decor.get("narrator_interval_s", 0) or 0))
             idle_chatter_combo.set_active_id(str(decor.get("idle_chatter_mode") or "contextual"))
+            passive_report_combo.set_active_id(str(decor.get("passive_report_mode") or "quiet_bubble"))
             ipa_check.set_active(bool(decor.get("voice_ipa_enabled", False)))
             state["voice_fx_layer"] = str(decor.get("voice_fx_layer") or "none")
             fresh_maturity_check.set_active(bool(decor.get("fresh_maturity_mode", False)))
@@ -3076,7 +3139,13 @@ def run_companion_app(
         state["roam_enabled"] = roam_en
         roamer.set_enabled(roam_en)
         roamer.set_fairy_mode(app_id == "antigravity_tan")
-        state["roam_synced"] = False
+        if _is_wayland_display():
+            canvas.set_roam_stage(roam_en)
+            roamer.sync_position(0.0, 0.0, pause_s=0.6)
+            state["roam_synced"] = True
+        else:
+            canvas.set_roam_stage(False)
+            state["roam_synced"] = False
 
         state["syncing_ui"] = True
         try:
@@ -6155,10 +6224,29 @@ def run_companion_app(
                         mood == "thinking"
                         and merged.get("event") in ("PreInvocation", "PreToolUse", "PostToolUse")
                     )
-                    if bubble_txt:
-                        _speak_in_bubble(bubble_txt, mood=mood, thinking_glow=active_work)
-                    else:
-                        sm.set_mood(mood, thinking_glow=active_work)
+                    pmode = str(load_room_decor(state["app_id"]).get("passive_report_mode") or "quiet_bubble").lower()
+                    sm.set_mood(mood, thinking_glow=active_work)
+                    if bubble_txt and pmode != "silent":
+                        now_hk = time.monotonic()
+                        is_urgent_hk = (merged.get("turn_state") == "error")
+                        min_cd_hk = 25.0 if pmode == "spoken" else 15.0
+                        elapsed_hk = now_hk - float(state.get("last_hook_bubble_ts", 0.0) or 0.0)
+                        is_dup_hk = (bubble_txt == state.get("last_hook_bubble_text") and elapsed_hk < 60.0)
+                        if (not is_urgent_hk and elapsed_hk < min_cd_hk) or is_dup_hk:
+                            state["hook_burst_count"] = int(state.get("hook_burst_count", 0) or 0) + 1
+                            silent_obs.add(state["app_id"], bubble_txt, kind="hook")
+                        else:
+                            extra_n = int(state.get("hook_burst_count", 0) or 0)
+                            state["hook_burst_count"] = 0
+                            state["last_hook_bubble_ts"] = now_hk
+                            state["last_hook_bubble_text"] = bubble_txt
+                            disp_txt = f"{bubble_txt} (+{extra_n} quiet)" if extra_n > 0 else bubble_txt
+                            _speak_in_bubble(
+                                disp_txt,
+                                mood=mood,
+                                thinking_glow=active_work,
+                                silent=(pmode != "spoken"),
+                            )
                 else:
                     mood = reaction.get("mood") or "idle"
                     active_work = bool(
@@ -7853,6 +7941,13 @@ def run_companion_app(
         speed_scale.set_hexpand(True)
         speed_scale.set_digits(2)
 
+        vol_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 1.50, 0.05)
+        vol_scale.set_value(max(0.0, min(1.5, float(state.get("voice_volume", 0.85) if state.get("voice_volume") is not None else 0.85))))
+        vol_scale.set_hexpand(True)
+        vol_scale.set_digits(2)
+        vol_scale.set_tooltip_text("Speech playback volume (0.00 = muted, 1.00 = 100%, up to 1.50 boost)")
+        vol_scale.connect("value-changed", lambda sc: sound_engine.set_volume(float(sc.get_value())))
+
         s_stride_spin = Gtk.SpinButton.new_with_range(1, 4, 1)
         s_stride_spin.set_value(int(state.get("voice_stride", 2) or 2))
 
@@ -7887,15 +7982,17 @@ def run_companion_app(
         cadence_grid.attach(s_stride_spin, 4, 0, 1, 1)
         cadence_grid.attach(Gtk.Label(label="Speed (x):", xalign=1.0), 0, 1, 1, 1)
         cadence_grid.attach(speed_scale, 1, 1, 4, 1)
-        cadence_grid.attach(chopped_global_check, 0, 2, 3, 1)
-        cadence_grid.attach(s_ipa_check, 3, 2, 2, 1)
+        cadence_grid.attach(Gtk.Label(label="Volume (x):", xalign=1.0), 0, 2, 1, 1)
+        cadence_grid.attach(vol_scale, 1, 2, 4, 1)
+        cadence_grid.attach(chopped_global_check, 0, 3, 3, 1)
+        cadence_grid.attach(s_ipa_check, 3, 3, 2, 1)
         ipa_preview_lbl = Gtk.Label(xalign=0.0)
         ipa_preview_lbl.set_ellipsize(3)
         _sample_ipa = text_to_ipa("hello knight through bridge")
         ipa_preview_lbl.set_markup(
             f'<small>IPA [{get_ipa_backend_name()}]: "hello knight through bridge" → /{GLib.markup_escape_text(_sample_ipa)}/</small>'
         )
-        cadence_grid.attach(ipa_preview_lbl, 0, 3, 5, 1)
+        cadence_grid.attach(ipa_preview_lbl, 0, 4, 5, 1)
         cadence_frame = Gtk.Frame(label="Playback & Cadence")
         cadence_frame.add(cadence_grid)
         box.pack_start(cadence_frame, False, False, 0)
@@ -8326,6 +8423,8 @@ def run_companion_app(
                 music_genre_combo.set_active_id(state["music_genre"])
             state["voice_pitch"] = round(float(pitch_scale.get_value()), 2)
             state["voice_speed"] = round(float(speed_scale.get_value()), 2)
+            state["voice_volume"] = round(float(vol_scale.get_value()), 2)
+            sound_engine.set_volume(state["voice_volume"])
             state["voice_stride"] = max(1, min(4, int(s_stride_spin.get_value())))
             state["gibberlink_protocol"] = int(gl_proto_combo.get_active_id() or "1")
             state["gibberlink_handshake"] = bool(gl_hs_check.get_active())
@@ -9149,6 +9248,7 @@ def run_companion_app(
         _m2_cb.connect("toggled", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     tone_lean_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     idle_chatter_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
+    passive_report_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     music_genre_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     corridor_combo.connect("changed", lambda _c: None if state.get("syncing_ui") else _save_voice_decor())
     narrator_spin.connect("value-changed", lambda _s: None if state.get("syncing_ui") else _save_voice_decor())
@@ -9283,33 +9383,55 @@ def run_companion_app(
                 or menu_open
             )
             if not paused:
-                if not state["roam_synced"]:
+                if _is_wayland_display():
+                    if not state["roam_synced"]:
+                        roamer.sync_position(0.0, 0.0, pause_s=0.0)
+                        state["roam_synced"] = True
+                    span_x = 140.0 if room_stage.enabled else float(getattr(canvas, "_roam_stage_span_x", 280.0) or 280.0)
+                    span_y = 26.0 if roamer.fairy_mode else 0.0
+                    in_bounds = (-span_x * 0.5, -span_y, span_x, max(1.0, span_y))
+                    prev_m = roamer.margin
+                    roamer.margin = 0
                     try:
-                        roamer.sync_position(*mascot_win.get_position(), pause_s=0.0)
-                    except Exception:
-                        pass
-                    state["roam_synced"] = True
-                try:
-                    display = mascot_win.get_display()
-                    gdk_win = mascot_win.get_window()
-                    mon = (
-                        display.get_monitor_at_window(gdk_win)
-                        if (display and gdk_win)
-                        else (display.get_primary_monitor() if display else None)
-                    )
-                    wa = mon.get_workarea() if mon else None
-                    bounds = (wa.x, wa.y, wa.width, wa.height) if wa else (0, 0, 1920, 1080)
-                    win_size = mascot_win.get_size()
-                except Exception:
-                    bounds = (0, 0, 1920, 1080)
-                    win_size = (220, 260)
-                pos = roamer.tick(dt, bounds, win_size, paused=False)
-                if pos is not None:
-                    state["suppress_anchor"] = True
-                    try:
-                        mascot_win.move(pos[0], pos[1])
+                        roamer.tick(dt, in_bounds, (0, 0), paused=False)
                     finally:
-                        state["suppress_anchor"] = False
+                        roamer.margin = prev_m
+                    canvas.set_roam_offset(
+                        roamer.x or 0.0,
+                        roamer.y or 0.0,
+                        facing=(-1 if roamer.last_dx < -0.1 else 1),
+                        walking=roamer.is_moving,
+                        dt=dt,
+                    )
+                else:
+                    if not state["roam_synced"]:
+                        try:
+                            roamer.sync_position(*mascot_win.get_position(), pause_s=0.0)
+                        except Exception:
+                            pass
+                        state["roam_synced"] = True
+                    try:
+                        display = mascot_win.get_display()
+                        gdk_win = mascot_win.get_window()
+                        mon = (
+                            display.get_monitor_at_window(gdk_win)
+                            if (display and gdk_win)
+                            else (display.get_primary_monitor() if display else None)
+                        )
+                        wa = mon.get_workarea() if mon else None
+                        bounds = (wa.x, wa.y, wa.width, wa.height) if wa else (0, 0, 1920, 1080)
+                        win_size = mascot_win.get_size()
+                    except Exception:
+                        bounds = (0, 0, 1920, 1080)
+                        win_size = (220, 260)
+                    pos = roamer.tick(dt, bounds, win_size, paused=False)
+                    canvas.set_roam_offset(0.0, 0.0, facing=(-1 if roamer.last_dx < -0.1 else 1), walking=roamer.is_moving, dt=dt)
+                    if pos is not None:
+                        state["suppress_anchor"] = True
+                        try:
+                            mascot_win.move(pos[0], pos[1])
+                        finally:
+                            state["suppress_anchor"] = False
         canvas.queue_draw()
         return True
 
@@ -9535,10 +9657,11 @@ def run_companion_app(
                         )
                         if gr.get("ok") and gr.get("note"):
                             silent_obs.add(cur_app, gr["note"])
-                            if gr.get("urgent"):
+                            pmode_gr = str(decor.get("passive_report_mode") or "quiet_bubble").lower()
+                            if gr.get("urgent") and pmode_gr != "silent":
                                 GLib.idle_add(
                                     lambda: (
-                                        _speak_in_bubble(gr["note"], mood=gr.get("mood") or "alert"),
+                                        _speak_in_bubble(gr["note"], mood=gr.get("mood") or "alert", silent=(pmode_gr != "spoken")),
                                         status_lbl.set_text(f"Gemma reporter: {gr['note'][:80]}"),
                                         False,
                                     )[-1]
@@ -9607,15 +9730,39 @@ def run_companion_app(
                     cur_cfg = dict(cfg)
                     acts = action_history.recent(8)
                     astate = state["app_states"].get(cur_app)
+                    n_cfg = load_narrator_config(cur_app)
+                    n_sensors = set(n_cfg.get("sensors") or ())
+                    ev = dynamic_narrator.evaluate_tick(
+                        now_m,
+                        cfg=n_cfg,
+                        user_idle_s=idle_now,
+                        bridge_state=astate if "bridge" in n_sensors else None,
+                    )
+                    if not ev.get("should_narrate"):
+                        if ev.get("reason") not in ("cooldown",):
+                            return True
+                    else:
+                        def _narr_worker():
+                            nr = run_screen_narrator(cur_app, cur_cfg, acts, app_state=astate, interval_s=narr_iv)
+                            smode_n = str(n_cfg.get("speak_mode") or "silent_log").lower()
+                            if nr.get("digest"):
+                                silent_obs.add(cur_app, nr["digest"])
+                            if nr.get("speak") and nr.get("opener") and smode_n != "silent_log":
+                                proactive_ctrl.note_proactive_fired()
+                                GLib.idle_add(
+                                    lambda: (
+                                        _speak_in_bubble(
+                                            nr["opener"],
+                                            mood=nr.get("mood") or "idle",
+                                            silent=(smode_n != "spoken"),
+                                        ),
+                                        _append_chat(get_profile(cur_app)["mascot_name"], nr["opener"]),
+                                        False,
+                                    )[-1]
+                                )
 
-                    def _narr_worker():
-                        nr = run_screen_narrator(cur_app, cur_cfg, acts, app_state=astate, interval_s=narr_iv)
-                        if nr.get("speak") and nr.get("opener"):
-                            proactive_ctrl.note_proactive_fired()
-                            GLib.idle_add(lambda: (_speak_in_bubble(nr["opener"], mood=nr.get("mood") or "idle"), _append_chat(get_profile(cur_app)["mascot_name"], nr["opener"]), False)[-1])
-
-                    threading.Thread(target=_narr_worker, daemon=True).start()
-                    return True
+                        threading.Thread(target=_narr_worker, daemon=True).start()
+                        return True
             _host_always_on = state["app_id"] in ("pepako_puppet", "cachyos", "antigravity_tan", "antigravity")
             _app_active_now = (
                 is_target_app_running(state["app_id"])

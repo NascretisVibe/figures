@@ -679,6 +679,27 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             },
         },
         {
+            "name": "configure_narrator",
+            "description": (
+                "Inspect or tune this companion's dynamic change-gated narrator sensing profile "
+                "(sensors: visual/audio/bridge, visual_focus, audio_focus, min_visual_change_pct, "
+                "min_interval_s, afk_pause_s, speak_mode: silent_log|quiet_bubble|spoken)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {"type": "STRING", "description": "'get' (default) or 'update'."},
+                    "sensors": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Subset of ['visual','audio','bridge']."},
+                    "visual_focus": {"type": "STRING", "description": "Short prompt telling the visual narrator what to watch."},
+                    "audio_focus": {"type": "STRING", "description": "Short prompt telling the audio narrator what to listen for."},
+                    "min_visual_change_pct": {"type": "NUMBER", "description": "Minimum pixel diff % (1-50)."},
+                    "min_interval_s": {"type": "NUMBER", "description": "Base cooldown in seconds (15-600)."},
+                    "afk_pause_s": {"type": "NUMBER", "description": "Pause narration when idle this many seconds (30-1800)."},
+                    "speak_mode": {"type": "STRING", "description": "silent_log | quiet_bubble | spoken"},
+                },
+            },
+        },
+        {
             "name": "request_kami_feature",
             "description": (
                 "Submit a feature, asset, sprite, interaction, setting, or code request to Kami's inbox "
@@ -2419,6 +2440,28 @@ def execute_agent_tool(
                 "summary": res["summary"],
                 "has_crop_b64": bool(res.get("b64")),
             }
+
+        if tname == "configure_narrator":
+            from .narrators import load_narrator_config, save_narrator_config
+
+            act_n = str(a.get("action") or "get").strip().lower()
+            if act_n == "update":
+                updates = {
+                    k: a[k]
+                    for k in (
+                        "sensors",
+                        "visual_focus",
+                        "audio_focus",
+                        "min_visual_change_pct",
+                        "min_interval_s",
+                        "afk_pause_s",
+                        "speak_mode",
+                    )
+                    if k in a
+                }
+                saved = save_narrator_config(clean_app, updates, rooms_dir=rooms_dir)
+                return {"ok": True, "app_id": clean_app, "narrator_config": saved}
+            return {"ok": True, "app_id": clean_app, "narrator_config": load_narrator_config(clean_app, rooms_dir=rooms_dir)}
 
         if tname == "run_shell":
             cmd = str(a.get("command") or "")

@@ -1846,6 +1846,12 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self.sprite_fx = "none"
             self.sprite_fx_speed = 1.0
             self.stage_frame = "none"
+            self._roam_stage_active = False
+            self._roam_stage_span_x = 280.0
+            self._roam_offset_x = 0.0
+            self._roam_offset_y = 0.0
+            self._roam_facing = 1
+            self._roam_walk_phase = 0.0
             self._decor_pb_cache = {}
             self._styled_furn_cache = {}
             self._mesh3d_cache = {}
@@ -2050,21 +2056,47 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             self._fx_pb_cache[ckey] = fx_pb
             return fx_pb
 
+        def set_roam_stage(self, active=False, span_x=280.0):
+            en = bool(active)
+            span = max(80.0, float(span_x or 280.0))
+            changed = (en != self._roam_stage_active) or (abs(span - self._roam_stage_span_x) > 1.0)
+            self._roam_stage_active = en
+            self._roam_stage_span_x = span
+            if not en:
+                self._roam_offset_x = 0.0
+                self._roam_offset_y = 0.0
+                self._roam_facing = 1
+                self._roam_walk_phase = 0.0
+            if changed:
+                self.refresh_canvas_size()
+                self.queue_draw()
+            return changed
+
+        def set_roam_offset(self, dx=0.0, dy=0.0, facing=1, walking=False, dt=0.033):
+            self._roam_offset_x = float(dx or 0.0)
+            self._roam_offset_y = float(dy or 0.0)
+            self._roam_facing = -1 if int(facing or 1) < 0 else 1
+            if walking:
+                self._roam_walk_phase = (self._roam_walk_phase + float(dt or 0.033) * 8.5) % math.tau
+            else:
+                self._roam_walk_phase = 0.0
+
         def refresh_canvas_size(self):
             dw, dh = self.pack["display_size"]
             has_room = bool(self.room_stage is not None and self.room_stage.enabled)
             has_decor = bool(self.decor_stage and self.decor_stage.has_active_decor())
             has_stage = self.stage_frame in ("desk", "portal", "line")
+            extra_roam = int(self._roam_stage_span_x) if (self._roam_stage_active and not has_room) else 0
             if has_room:
                 target_w, target_h = max(360, dw + 168), max(296, dh + 96)
             elif has_decor:
-                target_w, target_h = dw + 116, dh + 42
+                target_w, target_h = dw + 116 + extra_roam, dh + 42
             elif has_stage:
-                target_w, target_h = dw + 40, dh + 36
+                target_w, target_h = dw + 40 + extra_roam, dh + 36
             else:
-                target_w, target_h = dw, dh + 28
+                target_w, target_h = dw + extra_roam, dh + 28
             self.set_size_request(target_w, target_h)
-            cur_mode = (has_room, has_decor or has_stage)
+            cur_mode = (has_room, has_decor or has_stage, bool(self._roam_stage_active))
             changed = cur_mode != self._last_has_decor
             self._last_has_decor = cur_mode
             return changed
@@ -2936,7 +2968,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 cr.stroke()
                 cr.restore()
             elif self.stage_frame == "desk":
-                dw_bar = pw * 1.12
+                dw_bar = pw * 1.12 + (self._roam_stage_span_x if self._roam_stage_active else 0.0)
                 dx = anchor_x - dw_bar / 2.0
                 dy = anchor_y - 14.0
                 cr.save()
@@ -3514,13 +3546,16 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
             ph = pb.get_height()
             hover_y = self.sm.hover_offset_y() if hasattr(self.sm, "hover_offset_y") else 0.0
             amp = abs(float(getattr(self.sm, "float_amplitude", 0.0) or 0.0))
-            anchor_x = alloc.width / 2.0 + pose["shake_x"]
-            anchor_y = alloc.height - 8.0 - amp + pose["bounce_y"] + hover_y
+            stage_x = alloc.width / 2.0
+            stage_y = alloc.height - 8.0 - amp
+            walk_bob = (-abs(math.sin(self._roam_walk_phase)) * 4.0) if (self._roam_walk_phase > 0.0) else 0.0
+            anchor_x = stage_x + pose["shake_x"] + self._roam_offset_x
+            anchor_y = stage_y + pose["bounce_y"] + hover_y + self._roam_offset_y + walk_bob
 
             room_plan = None
             if self.room_stage is not None and self.room_stage.enabled:
                 room_plan = self.room_stage.compute_room_plan(
-                    alloc.width, alloc.height, anchor_x, anchor_y, pw, ph
+                    alloc.width, alloc.height, stage_x, stage_y, pw, ph
                 )
                 self._draw_room_backdrop(cr, room_plan, alloc)
                 for b_furn in room_plan["back_furniture"]:
@@ -3528,11 +3563,13 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 if room_plan.get("guest"):
                     self._draw_room_guest(cr, room_plan["guest"])
 
-            self._draw_stage_back(cr, anchor_x, anchor_y, pw, ph)
+            self._draw_stage_back(cr, stage_x, stage_y, pw, ph)
 
             decor_plan = None
             if self.decor_stage is not None and self.decor_stage.has_active_decor():
-                decor_plan = self.decor_stage.compute_render_plan(anchor_x, anchor_y, pw, ph)
+                decor_plan = self.decor_stage.compute_render_plan(
+                    anchor_x, anchor_y, pw, ph, stage_anchor=(stage_x, stage_y)
+                )
                 for charm in decor_plan["behind"]:
                     self._draw_charm(cr, charm)
                 for furn in decor_plan["furniture"]:
@@ -3568,10 +3605,10 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
 
             cr.save()
             if self.stage_frame == "portal":
-                cr.rectangle(0.0, 0.0, alloc.width, anchor_y - 2.0)
+                cr.rectangle(0.0, 0.0, alloc.width, stage_y - 2.0)
                 cr.clip()
             elif self.stage_frame == "desk":
-                cr.rectangle(0.0, 0.0, alloc.width, anchor_y - 4.0)
+                cr.rectangle(0.0, 0.0, alloc.width, stage_y - 4.0)
                 cr.clip()
             eng = getattr(self, "_sprite_engine", None)
             use_rig = bool(eng is not None and getattr(eng, "uses_rig", False))
@@ -3651,7 +3688,8 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 cr.rotate(pose["tilt_rad"])
                 if abs(pose.get("head_shear", 0.0)) > 1e-4:
                     cr.transform(cairo.Matrix(1.0, 0.0, pose["head_shear"], 1.0, 0.0, 0.0))
-                cr.scale(pose["scale_x"], pose["scale_y"])
+                flip_x = -1.0 if self._roam_facing < 0 else 1.0
+                cr.scale(pose["scale_x"] * flip_x, pose["scale_y"])
                 cr.translate(-pw / 2.0, -ph)
                 Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
                 cr.paint()
@@ -3661,7 +3699,7 @@ def create_pngtuber_canvas(pack, state_machine, decor_stage=None, room_stage=Non
                 eng.draw_overlay(cr, self.sm, anchor_x, anchor_y, pw, ph)
 
             self._draw_accessory_overlay(cr, anchor_x, anchor_y, pw, ph)
-            self._draw_stage_front(cr, anchor_x, anchor_y, pw, ph)
+            self._draw_stage_front(cr, stage_x, stage_y, pw, ph)
 
             if decor_plan is not None:
                 for charm in decor_plan["front"]:

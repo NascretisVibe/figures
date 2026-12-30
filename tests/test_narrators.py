@@ -138,6 +138,72 @@ class TestNarratorsAndIdleGating(unittest.TestCase):
         self.assertIsNone(sched.pick_unprompted("lmms", 9999.0, {"idle_chatter_mode": "quiet"}, app_active=True))
         self.assertIsNotNone(sched.pick_unprompted("lmms", 9999.0, {"idle_chatter_mode": "quiet"}, app_active=False, force=True))
 
+    def test_dynamic_narrator_afk_backoff_change_gate_and_agent_tool(self):
+        from companion.agent_tools import execute_agent_tool
+        from companion.narrators import (
+            DynamicNarratorController,
+            load_narrator_config,
+            save_narrator_config,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rooms = Path(tmp) / "rooms"
+            # Defaults match companion archetype
+            agy_def = load_narrator_config("antigravity_tan", rooms_dir=rooms)
+            self.assertEqual(agy_def["sensors"], ["bridge"])
+            lmms_def = load_narrator_config("lmms", rooms_dir=rooms)
+            self.assertIn("audio", lmms_def["sensors"])
+
+            # Agent tool can read and update narrator sensing config
+            upd = execute_agent_tool(
+                "configure_narrator",
+                {
+                    "action": "update",
+                    "sensors": ["visual", "bridge"],
+                    "visual_focus": "Watch the brush canvas only.",
+                    "min_visual_change_pct": 8,
+                    "speak_mode": "quiet_bubble",
+                },
+                app_id="krita",
+                rooms_dir=rooms,
+            )
+            self.assertTrue(upd["ok"])
+            reloaded = load_narrator_config("krita", rooms_dir=rooms)
+            self.assertEqual(reloaded["visual_focus"], "Watch the brush canvas only.")
+            self.assertEqual(reloaded["min_visual_change_pct"], 8.0)
+            self.assertEqual(reloaded["speak_mode"], "quiet_bubble")
+
+            cfg = save_narrator_config(
+                "gimp",
+                {"sensors": ["visual", "audio", "bridge"], "min_interval_s": 30.0, "afk_pause_s": 120.0, "min_visual_change_pct": 5.0},
+                rooms_dir=rooms,
+            )
+            ctrl = DynamicNarratorController()
+            img_a = Image.new("RGB", (64, 64), (20, 20, 20))
+            img_b = Image.new("RGB", (64, 64), (220, 220, 220))
+
+            # AFK pauses narration
+            afk = ctrl.evaluate_tick(100.0, cfg=cfg, user_idle_s=300.0, pil_rgb=img_a)
+            self.assertFalse(afk["should_narrate"])
+            self.assertEqual(afk["reason"], "afk_paused")
+
+            # Seed baseline (no change yet -> backoff increments)
+            t1 = ctrl.evaluate_tick(110.0, cfg=cfg, user_idle_s=10.0, bridge_state={"summary": "idle"}, pil_rgb=img_a, audio_dsp={"ok": True, "activity": "silent"})
+            self.assertFalse(t1["should_narrate"])
+            self.assertEqual(ctrl.quiet_streak, 1)
+
+            # Real visual change + bridge change triggers immediately
+            t2 = ctrl.evaluate_tick(120.0, cfg=cfg, user_idle_s=5.0, bridge_state={"summary": "brush"}, pil_rgb=img_b, audio_dsp={"ok": True, "activity": "silent"})
+            self.assertTrue(t2["should_narrate"])
+            self.assertIn("visual", t2["triggers"])
+            self.assertIn("bridge", t2["triggers"])
+            self.assertEqual(ctrl.quiet_streak, 0)
+
+            # Immediate re-poll hits cooldown
+            t3 = ctrl.evaluate_tick(125.0, cfg=cfg, user_idle_s=5.0, bridge_state={"summary": "new"}, pil_rgb=img_a)
+            self.assertFalse(t3["should_narrate"])
+            self.assertEqual(t3["reason"], "cooldown")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 {
   "schema": "figures-clean-release/v1",
-  "generated_at": "2026-12-30T00:47:13.973298+00:00",
+  "generated_at": "2026-12-30T01:00:38.699266+00:00",
   "core_app_ids": [
     "pepako_puppet"
   ],
@@ -31,6 +31,7 @@
     "kori_custom",
     "libresprite_custom",
     "libtas_custom",
+    "lmms_custom",
     "nano_banana_helper",
     "neon_agent",
     "neon_orchestrator",

@@ -21,6 +21,293 @@ from ai_lab.segmentation import prepare_image_for_api
 
 _MAX_AUDIO_UPLOAD_BYTES = 512 * 1024  # 512 KiB safety cap for inline WAV payloads
 
+_VALID_NARRATOR_SENSORS = frozenset({"visual", "audio", "bridge"})
+_VALID_NARRATOR_SPEAK_MODES = frozenset({"silent_log", "quiet_bubble", "spoken"})
+
+DEFAULT_NARRATOR_PROFILES: Dict[str, Dict[str, Any]] = {
+    "antigravity_tan": {
+        "sensors": ["bridge"],
+        "visual_focus": "Summarize active code/plan view only if explicitly asked.",
+        "audio_focus": "",
+        "min_visual_change_pct": 12.0,
+        "min_interval_s": 60.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "antigravity": {
+        "sensors": ["bridge"],
+        "visual_focus": "Summarize active code/plan view only if explicitly asked.",
+        "audio_focus": "",
+        "min_visual_change_pct": 12.0,
+        "min_interval_s": 60.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "lmms": {
+        "sensors": ["audio", "bridge"],
+        "visual_focus": "Focus on Beat+Bassline, Piano Roll, Song Editor, or FX Mixer.",
+        "audio_focus": "Focus on groove, BPM feel, low-end mud, balance, and clipping.",
+        "min_visual_change_pct": 6.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "audacity": {
+        "sensors": ["audio", "bridge"],
+        "visual_focus": "Focus on waveform clips, track labels, and selection highlights.",
+        "audio_focus": "Focus on clipping, hum, sibilance, loudness, and background noise.",
+        "min_visual_change_pct": 6.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "gimp": {
+        "sensors": ["visual", "bridge"],
+        "visual_focus": "Focus on the active canvas artwork, values, layers, and color balance.",
+        "audio_focus": "",
+        "min_visual_change_pct": 5.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "krita": {
+        "sensors": ["visual", "bridge"],
+        "visual_focus": "Focus on drawing silhouette, grayscale values, lighting, and brush work.",
+        "audio_focus": "",
+        "min_visual_change_pct": 5.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "inkscape": {
+        "sensors": ["visual", "bridge"],
+        "visual_focus": "Focus on clean vector curves, layout alignment, and contrast.",
+        "audio_focus": "",
+        "min_visual_change_pct": 5.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "kdenlive": {
+        "sensors": ["visual", "audio", "bridge"],
+        "visual_focus": "Focus on the video preview monitor, pacing, text framing, and effects.",
+        "audio_focus": "Focus on dialogue clarity, clipping, and broadcast/music balance.",
+        "min_visual_change_pct": 6.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "blender": {
+        "sensors": ["visual", "bridge"],
+        "visual_focus": "Focus on 3D silhouette, viewport shading, lighting, and topology cues.",
+        "audio_focus": "",
+        "min_visual_change_pct": 5.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+    "libresprite": {
+        "sensors": ["visual", "bridge"],
+        "visual_focus": "Focus on pixel sprite readability, palette contrast, and clusters.",
+        "audio_focus": "",
+        "min_visual_change_pct": 4.0,
+        "min_interval_s": 45.0,
+        "afk_pause_s": 180.0,
+        "speak_mode": "silent_log",
+    },
+}
+
+_FALLBACK_NARRATOR_PROFILE: Dict[str, Any] = {
+    "sensors": ["bridge"],
+    "visual_focus": "Describe what is actually visible on the user's active display.",
+    "audio_focus": "Describe what is playing and note any clipping or balance cues.",
+    "min_visual_change_pct": 6.0,
+    "min_interval_s": 60.0,
+    "afk_pause_s": 180.0,
+    "speak_mode": "silent_log",
+}
+
+
+def _normalize_narrator_config(raw: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(base)
+    if isinstance(raw.get("sensors"), list):
+        clean_s = [str(x).strip().lower() for x in raw["sensors"] if str(x).strip().lower() in _VALID_NARRATOR_SENSORS]
+        out["sensors"] = sorted(set(clean_s), key=lambda k: ("visual", "audio", "bridge").index(k))
+    for fk in ("visual_focus", "audio_focus"):
+        if fk in raw and raw[fk] is not None:
+            out[fk] = str(raw[fk]).strip()[:260]
+    for nk, lo, hi in (
+        ("min_visual_change_pct", 1.0, 50.0),
+        ("min_interval_s", 15.0, 600.0),
+        ("afk_pause_s", 30.0, 1800.0),
+    ):
+        if nk in raw and raw[nk] is not None:
+            try:
+                out[nk] = max(lo, min(hi, float(raw[nk])))
+            except (TypeError, ValueError):
+                pass
+    if "speak_mode" in raw and str(raw["speak_mode"]).strip().lower() in _VALID_NARRATOR_SPEAK_MODES:
+        out["speak_mode"] = str(raw["speak_mode"]).strip().lower()
+    return out
+
+
+def load_narrator_config(app_id: str, rooms_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Load per-companion dynamic narrator sensing profile merged over defaults."""
+    from .rooms import get_room_dir, sanitize_room_id
+
+    clean_app = sanitize_room_id(app_id)
+    base = dict(DEFAULT_NARRATOR_PROFILES.get(clean_app, _FALLBACK_NARRATOR_PROFILE))
+    base["sensors"] = list(base.get("sensors") or ["bridge"])
+    cfg_file = get_room_dir(clean_app, rooms_dir=rooms_dir) / "narrator_config.json"
+    if cfg_file.is_file():
+        try:
+            loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return _normalize_narrator_config(loaded, base)
+        except (OSError, json.JSONDecodeError):
+            pass
+    return base
+
+
+def save_narrator_config(
+    app_id: str,
+    updates: Dict[str, Any],
+    rooms_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Persist validated companion-tunable narrator sensing config atomically."""
+    from .rooms import _atomic_write_text, get_room_dir, sanitize_room_id
+
+    clean_app = sanitize_room_id(app_id)
+    current = load_narrator_config(clean_app, rooms_dir=rooms_dir)
+    merged = _normalize_narrator_config(updates if isinstance(updates, dict) else {}, current)
+    rdir = get_room_dir(clean_app, rooms_dir=rooms_dir)
+    rdir.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(rdir / "narrator_config.json", json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+    return merged
+
+
+class DynamicNarratorController:
+    """Change-gated, AFK-aware narrator scheduler with exponential quiet-tick backoff."""
+
+    def __init__(self) -> None:
+        self.last_narrated_ts: float = 0.0
+        self.last_eval_ts: float = 0.0
+        self.quiet_streak: int = 0
+        self._last_bridge_sig: str = ""
+        self._last_audio_sig: str = ""
+        self._last_thumb = None
+
+    def reset(self) -> None:
+        self.last_narrated_ts = 0.0
+        self.last_eval_ts = 0.0
+        self.quiet_streak = 0
+        self._last_bridge_sig = ""
+        self._last_audio_sig = ""
+        self._last_thumb = None
+
+    def note_activity(self, now_s: float) -> None:
+        """Reset quiet backoff when user becomes active again."""
+        self.quiet_streak = 0
+        self.last_eval_ts = min(self.last_eval_ts, float(now_s)) if self.last_eval_ts > 0.0 else 0.0
+
+    def evaluate_tick(
+        self,
+        now_s: float,
+        *,
+        cfg: Dict[str, Any],
+        user_idle_s: float = 0.0,
+        bridge_state: Optional[Dict[str, Any]] = None,
+        pil_rgb=None,
+        audio_dsp: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Return whether dynamic narration should fire right now based on real changes & AFK state."""
+        now = float(now_s)
+        sensors = set(cfg.get("sensors") or ())
+        min_iv = max(15.0, float(cfg.get("min_interval_s", 45.0) or 45.0))
+        afk_cap = max(30.0, float(cfg.get("afk_pause_s", 180.0) or 180.0))
+        min_vis_pct = max(1.0, float(cfg.get("min_visual_change_pct", 5.0) or 5.0))
+        backoff_iv = min(600.0, min_iv * (1.8 ** min(self.quiet_streak, 4)))
+
+        bridge_changed = False
+        bridge_sig = ""
+        if "bridge" in sensors and isinstance(bridge_state, dict):
+            bridge_sig = json.dumps(
+                {
+                    "summary": str(bridge_state.get("summary") or "")[:160],
+                    "image_name": str(bridge_state.get("image_name") or "")[:80],
+                    "active_title": str(bridge_state.get("active_title") or "")[:80],
+                    "hook_event": str(bridge_state.get("hook_event") or ""),
+                    "turn_state": str(bridge_state.get("turn_state") or ""),
+                },
+                sort_keys=True,
+            )
+            if bridge_sig and bridge_sig != self._last_bridge_sig:
+                bridge_changed = bool(self._last_bridge_sig)
+                self._last_bridge_sig = bridge_sig
+
+        if float(user_idle_s) >= afk_cap and not bridge_changed:
+            return {
+                "should_narrate": False,
+                "reason": "afk_paused",
+                "triggers": [],
+                "visual_change_pct": 0.0,
+                "next_min_wait_s": round(backoff_iv, 1),
+            }
+
+        if self.last_narrated_ts > 0.0 and (now - self.last_narrated_ts) < backoff_iv:
+            return {
+                "should_narrate": False,
+                "reason": "cooldown",
+                "triggers": [],
+                "visual_change_pct": 0.0,
+                "next_min_wait_s": round(backoff_iv - (now - self.last_narrated_ts), 1),
+            }
+
+        triggers: List[str] = []
+        vis_pct = 0.0
+        if bridge_changed:
+            triggers.append("bridge")
+
+        if "visual" in sensors and pil_rgb is not None:
+            thumb = pil_rgb.convert("L").resize((64, 64))
+            if self._last_thumb is not None:
+                a = np.asarray(self._last_thumb, dtype=np.float32)
+                b = np.asarray(thumb, dtype=np.float32)
+                vis_pct = round(float(np.mean(np.abs(a - b)) / 255.0 * 100.0), 2)
+                if vis_pct >= min_vis_pct:
+                    triggers.append("visual")
+            self._last_thumb = thumb
+
+        if "audio" in sensors and isinstance(audio_dsp, dict) and audio_dsp.get("ok"):
+            act = str(audio_dsp.get("activity") or "silent")
+            if act != "silent":
+                a_sig = f"{act}:{int(audio_dsp.get('estimated_bpm') or 0) // 10}:{audio_dsp.get('tone_label', '')}:{audio_dsp.get('clipping_pct', 0) > 0.05}"
+                if a_sig != self._last_audio_sig:
+                    self._last_audio_sig = a_sig
+                    triggers.append("audio")
+
+        self.last_eval_ts = now
+        if not triggers:
+            self.quiet_streak = min(4, self.quiet_streak + 1)
+            next_wait = min(600.0, min_iv * (1.8 ** self.quiet_streak))
+            return {
+                "should_narrate": False,
+                "reason": "no_meaningful_change",
+                "triggers": [],
+                "visual_change_pct": vis_pct,
+                "next_min_wait_s": round(next_wait, 1),
+            }
+
+        self.quiet_streak = 0
+        self.last_narrated_ts = now
+        return {
+            "should_narrate": True,
+            "reason": "changed",
+            "triggers": triggers,
+            "visual_change_pct": vis_pct,
+            "next_min_wait_s": round(min_iv, 1),
+        }
+
 
 def _local_visual_summary(pil_rgb) -> Dict[str, Any]:
     """Zero-token offline visual summary used when local_only or no Gemini key is set."""
@@ -46,6 +333,7 @@ def run_visual_narrator(
     app_id: str = "gimp",
     config: Optional[Dict[str, Any]] = None,
     chat_fn=None,
+    focus_prompt: str = "",
 ) -> Dict[str, Any]:
     """Turn a screen/window capture into a concise factual scene description for any companion model."""
     if pil_rgb is None:
@@ -70,8 +358,11 @@ def run_visual_narrator(
             "mime_type": mime_type,
         }
 
+    eff_focus = str(focus_prompt or "").strip() or str(load_narrator_config(app_id).get("visual_focus") or "")
+    focus_line = f"Sensing focus: {eff_focus}\n" if eff_focus else ""
     prompt = (
         f"Active companion room: {app_id}.\n"
+        f"{focus_line}"
         "Describe factually what is actually on the user's screen right now in 1-2 crisp sentences. "
         "Ignore any small floating desktop mascot or chat window overlay if visible. "
         'Reply JSON ONLY: {"scene":"1-2 sentences","app_hint":"short app/page name","notable":"short detail or empty"}'
@@ -372,6 +663,7 @@ def run_audio_narrator(
     config: Optional[Dict[str, Any]] = None,
     duration_s: float = 3.0,
     chat_fn=None,
+    focus_prompt: str = "",
 ) -> Dict[str, Any]:
     """Listen to a short desktop audio clip via local DSP + optional Gemini multimodal audio narrator."""
     cfg = config or {}
@@ -434,8 +726,11 @@ def run_audio_narrator(
             }
 
         b64_wav = base64.b64encode(raw_bytes).decode("ascii")
+        eff_afocus = str(focus_prompt or "").strip() or str(load_narrator_config(app_id).get("audio_focus") or "")
+        afocus_line = f"Sensing focus: {eff_afocus}\n" if eff_afocus else ""
         prompt = (
             f"Active companion room: {app_id}.\n"
+            f"{afocus_line}"
             f"Local DSP stats: {dsp['dsp_summary']}.\n"
             "Listen briefly and describe what you hear in 1-2 short factual sentences, plus an optional tiny mix/sound tip. "
             'Reply JSON ONLY: {"description":"1-2 sentences","mix_tip":"short tip or empty","mood":"idle|happy|thinking|alert"}'

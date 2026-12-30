@@ -760,7 +760,9 @@ class RoomDecorStage:
         anchor_y: float,
         mascot_w: float,
         mascot_h: float,
+        stage_anchor: Optional[Tuple[float, float]] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
+        fx_base, fy_base = stage_anchor if stage_anchor is not None else (anchor_x, anchor_y)
         behind: List[Dict[str, Any]] = []
         front: List[Dict[str, Any]] = []
 
@@ -775,8 +777,8 @@ class RoomDecorStage:
             st = temp_info.get("state") or "idle"
             badge = temp_info.get("badge") or ""
             mult = side_offsets[idx % len(side_offsets)]
-            ax = anchor_x + mult * (mascot_w * 0.44)
-            ay = anchor_y - 2.0 + phys["hop_y"]
+            ax = fx_base + mult * (mascot_w * 0.44)
+            ay = fy_base - 2.0 + phys["hop_y"]
             sprite_path = resolve_decor_asset_path(
                 "mini_agents",
                 aid,
@@ -859,16 +861,16 @@ class RoomDecorStage:
             if not info:
                 continue
             if info["slot"] == "left":
-                fx = anchor_x - mascot_w * 0.47 - left_idx * 26.0
+                fx = fx_base - mascot_w * 0.47 - left_idx * 26.0
                 left_idx += 1
             else:
-                fx = anchor_x + mascot_w * 0.47 + right_idx * 26.0
+                fx = fx_base + mascot_w * 0.47 + right_idx * 26.0
                 right_idx += 1
             furniture.append(
                 {
                     "id": fid,
                     "x": fx,
-                    "y": anchor_y - 4.0,
+                    "y": fy_base - 4.0,
                     "size": 40.0,
                     "style_hint": furn_style,
                     "furniture_style": resolved_fstyle,

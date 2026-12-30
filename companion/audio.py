@@ -963,6 +963,7 @@ class SoundEngine:
         self.rooms_dir = Path(rooms_dir) if rooms_dir else None
         self.assets_sounds_dir = Path(assets_sounds_dir) if assets_sounds_dir else None
         self.external_audio_root = resolve_external_audio_root(external_audio_root)
+        self.volume = 0.85
         self._last_play_ts = 0.0
         self._speech_last_ts = 0.0
         self._speech_min_gap_s = 0.065
@@ -985,6 +986,14 @@ class SoundEngine:
     def get_player_name(self):
         """Return detected player basename or 'none'."""
         return Path(self._player).name if self._player else "none"
+
+    def set_volume(self, vol):
+        """Set playback volume multiplier clamped to 0.0..1.5."""
+        try:
+            self.volume = max(0.0, min(1.5, float(vol)))
+        except (TypeError, ValueError):
+            self.volume = 0.85
+        return self.volume
 
     def _wav_for(self, style, variant=0):
         path = self.cache_dir / f"{style}_{variant}.wav"
@@ -1213,21 +1222,70 @@ class SoundEngine:
             return wt
         return self._wav_for(clean, variant=var), "synth"
 
-    def _spawn_file(self, audio_path, steal_voice=False):
+    def _spawn_file(self, audio_path, steal_voice=False, volume=None):
         audio_path = Path(audio_path)
+        try:
+            vol = max(0.0, min(1.5, float(self.volume if volume is None else volume)))
+        except (TypeError, ValueError):
+            vol = self.volume
+        if vol <= 0.005:
+            return True
+
+        play_path = audio_path
         ext = audio_path.suffix.lower()
         cmd = None
         if ext == ".mp3" or (ext != ".wav" and self._player and Path(self._player).name == "aplay"):
             ffplay = shutil.which("ffplay")
             mpv = shutil.which("mpv")
             if ffplay:
-                cmd = [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", str(audio_path)]
+                cmd = [
+                    ffplay,
+                    "-nodisp",
+                    "-autoexit",
+                    "-loglevel",
+                    "quiet",
+                    "-volume",
+                    str(int(round(min(1.0, vol) * 100))),
+                    str(audio_path),
+                ]
             elif mpv:
-                cmd = [mpv, "--no-video", "--really-quiet", str(audio_path)]
+                cmd = [
+                    mpv,
+                    "--no-video",
+                    "--really-quiet",
+                    f"--volume={int(round(vol * 100))}",
+                    str(audio_path),
+                ]
         if cmd is None:
             if not self._player:
                 return False
-            cmd = [self._player, str(audio_path)]
+            pname = Path(self._player).name
+            if pname == "pw-play":
+                cmd = [self._player, "--volume", f"{vol:.3f}", str(audio_path)]
+            elif pname == "paplay":
+                cmd = [self._player, f"--volume={int(round(vol * 65536))}", str(audio_path)]
+            elif pname == "aplay" and abs(vol - 1.0) > 0.04 and ext == ".wav":
+                try:
+                    import numpy as np
+
+                    with wave.open(str(audio_path), "rb") as wf:
+                        params = wf.getparams()
+                        raw = wf.readframes(wf.getnframes())
+                    if params.sampwidth == 2 and raw:
+                        pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+                        scaled = np.clip(np.rint(pcm * vol), -32768, 32767).astype("<i2")
+                        vol_tag = int(round(vol * 100))
+                        scaled_p = self.cache_dir / f"vol_{vol_tag}_{audio_path.name}"
+                        scaled_p.parent.mkdir(parents=True, exist_ok=True)
+                        with wave.open(str(scaled_p), "wb") as owf:
+                            owf.setparams(params)
+                            owf.writeframes(scaled.tobytes())
+                        play_path = scaled_p
+                except Exception:
+                    play_path = audio_path
+                cmd = [self._player, str(play_path)]
+            else:
+                cmd = [self._player, str(play_path)]
 
         if steal_voice and self._active_voice_proc is not None:
             try:
@@ -1339,6 +1397,8 @@ class SoundEngine:
 
                 spoken_text = ipa_to_animalese_letters(text)
 
+        if "voice_volume" in opts and opts.get("voice_volume") is not None:
+            self.set_volume(opts.get("voice_volume"))
         if mode == "animalese":
             ok, dur_s, wav_path = self.play_animalese_sentence(
                 clean,

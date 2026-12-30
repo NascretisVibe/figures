@@ -66,6 +66,8 @@ DEFAULT_DECOR = {
     "motion_style": "smooth",
     "voice_pitch": 1.0,
     "voice_speed": 1.0,
+    "voice_volume": 0.85,
+    "passive_report_mode": "quiet_bubble",
     "gibberlink_handshake": True,
     "gibberlink_protocol": 1,
     "bytebeat_rate": 8000,

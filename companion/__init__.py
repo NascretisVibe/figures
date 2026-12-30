@@ -62,10 +62,13 @@ from .room_life import (
     simulate_offscreen_activity,
 )
 from .narrators import (
+    DynamicNarratorController,
     analyze_audio_dsp,
     capture_desktop_audio_wav,
+    load_narrator_config,
     run_audio_narrator,
     run_visual_narrator,
+    save_narrator_config,
 )
 from .voice_engines import render_purple_trombone_beatbox_wav
 from .game_night import (
@@ -393,10 +396,13 @@ __all__ = [
     "resolve_decor_asset_path",
     "resolve_voice_for_mood",
     "render_purple_trombone_beatbox_wav",
+    "DynamicNarratorController",
     "analyze_audio_dsp",
     "capture_desktop_audio_wav",
+    "load_narrator_config",
     "run_audio_narrator",
     "run_visual_narrator",
+    "save_narrator_config",
     "retrieve_scoped_context",
     "rollback_kameleon_latest",
     "save_kameleon_profile",
