@@ -1126,6 +1126,11 @@ def gemini_agent_turn(
                 }
                 if fn_name == "call_companion":
                     ev["result"] = clean_res
+                elif fn_name == "grounded_web_search":
+                    ev["result"] = {
+                        "backend": clean_res.get("backend"),
+                        "sources": list(clean_res.get("sources") or ())[:6],
+                    }
                 tool_calls_log.append(ev)
                 if callable(on_tool_event):
                     try:
@@ -1412,6 +1417,11 @@ def openai_compatible_agent_turn(
                 }
                 if fn_name == "call_companion":
                     ev["result"] = clean_res
+                elif fn_name == "grounded_web_search":
+                    ev["result"] = {
+                        "backend": clean_res.get("backend"),
+                        "sources": list(clean_res.get("sources") or ())[:6],
+                    }
                 tool_calls_log.append(ev)
                 if callable(on_tool_event):
                     try:

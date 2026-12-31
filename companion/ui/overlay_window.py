@@ -8,6 +8,21 @@ from typing import Any, List, Optional, Tuple
 from companion.screen_overlay import ScreenOverlayState
 
 
+def _try_import_layer_shell() -> Any:
+    """Return the optional ``GtkLayerShell`` gi module if supported on Wayland, else None."""
+    try:
+        import gi
+
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+
+        if hasattr(GtkLayerShell, "is_supported") and not GtkLayerShell.is_supported():
+            return None
+        return GtkLayerShell
+    except Exception:
+        return None
+
+
 def _draw_rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
     rad = max(0.0, min(r, w * 0.5, h * 0.5))
     cr.new_sub_path()
@@ -38,6 +53,8 @@ class ScreenOverlayController:
         self._is_wayland = bool(is_wayland)
         self._win: Any = None
         self._darea: Any = None
+        self._layer_shell: Any = None
+        self._using_layer_shell: bool = False
         self._timer_id: Optional[int] = None
         self._destroyed = False
         self._state.subscribe(self._on_state_changed)
@@ -69,7 +86,26 @@ class ScreenOverlayController:
         win.set_accept_focus(False)
         win.set_focus_on_map(False)
         win.set_app_paintable(True)
-        win.set_resizable(False)
+        win.set_resizable(True)
+
+        self._using_layer_shell = False
+        if self._is_wayland:
+            ls = _try_import_layer_shell()
+            if ls is not None:
+                try:
+                    ls.init_for_window(win)
+                    ls.set_namespace(win, "figures-screen-overlay")
+                    ls.set_layer(win, ls.Layer.OVERLAY)
+                    ls.set_exclusive_zone(win, -1)
+                    ls.set_keyboard_mode(win, ls.KeyboardMode.NONE)
+                    for edge in (ls.Edge.TOP, ls.Edge.BOTTOM, ls.Edge.LEFT, ls.Edge.RIGHT):
+                        ls.set_anchor(win, edge, True)
+                        ls.set_margin(win, edge, 0)
+                    self._layer_shell = ls
+                    self._using_layer_shell = True
+                except Exception:
+                    self._layer_shell = None
+                    self._using_layer_shell = False
 
         screen = win.get_screen()
         if screen is not None:
@@ -87,9 +123,9 @@ class ScreenOverlayController:
         win.connect("size-allocate", lambda w, _a: self._apply_click_through(w))
         win.connect("delete-event", lambda w, _e: (w.hide(), True)[1])
 
-        self._size_to_primary_monitor(win)
         self._win = win
         self._darea = darea
+        self._size_to_primary_monitor(win)
         return win
 
     def _size_to_primary_monitor(self, win: Any) -> None:
@@ -102,19 +138,27 @@ class ScreenOverlayController:
                 )
             if mon is not None:
                 geo = mon.get_geometry()
-                if self._is_wayland:
-                    win.resize(max(200, int(geo.width)), max(200, int(geo.height)))
+                mw = max(200, int(geo.width))
+                mh = max(200, int(geo.height))
+                if self._using_layer_shell and self._layer_shell is not None:
                     try:
-                        win.fullscreen()
+                        self._layer_shell.set_monitor(win, mon)
                     except Exception:
                         pass
+                    win.set_default_size(mw, mh)
                 else:
-                    win.move(int(geo.x), int(geo.y))
-                    win.resize(max(200, int(geo.width)), max(200, int(geo.height)))
+                    win.set_default_size(mw, mh)
+                    win.resize(mw, mh)
+                    if self._darea is not None:
+                        self._darea.set_size_request(mw, mh)
+                    if not self._is_wayland:
+                        win.move(int(geo.x), int(geo.y))
                 return
         except Exception:
             pass
-        win.resize(1280, 720)
+        win.set_default_size(1280, 720)
+        if not self._using_layer_shell:
+            win.resize(1280, 720)
 
     def _on_window_realize(self, widget: Any) -> None:
         self._apply_click_through(widget)
@@ -150,6 +194,11 @@ class ScreenOverlayController:
             self._size_to_primary_monitor(win)
             win.show_all()
             self._apply_click_through(win)
+            if self._is_wayland and not self._using_layer_shell:
+                try:
+                    win.fullscreen()
+                except Exception:
+                    pass
         if self._timer_id is None:
             self._timer_id = self._GLib.timeout_add(33, self._on_tick)
         if self._darea is not None:

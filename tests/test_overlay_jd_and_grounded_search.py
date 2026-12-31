@@ -29,9 +29,11 @@ from companion.screen_overlay import (
     MAX_OVERLAY_ANNOTATIONS,
     ScreenOverlayState,
     get_default_overlay_state,
+    render_coordinate_grid_jpeg,
     resolve_overlay_color,
 )
 from companion.server import CompanionIPCServer
+from companion.ui.mascot_menu import visible_workshop_features
 
 
 class _FakeClock:
@@ -164,6 +166,61 @@ class ScreenOverlayTests(unittest.TestCase):
         finally:
             ov.clear()
             ov.set_enabled(True)
+
+    def test_render_coordinate_grid_and_capture_screen_tool(self) -> None:
+        import base64
+        import io
+        from PIL import Image
+
+        sample = Image.new("RGB", (640, 360), (40, 50, 70))
+        for grid_flag in (True, False):
+            b64, ow, oh = render_coordinate_grid_jpeg(sample, max_edge=480, draw_grid=grid_flag)
+            self.assertEqual((ow, oh), (640, 360))
+            raw = base64.b64decode(b64)
+            with Image.open(io.BytesIO(raw)) as dec:
+                self.assertEqual(dec.format, "JPEG")
+                self.assertLessEqual(max(dec.size), 480)
+
+        with patch("companion.watcher.capture_desktop_screen_image", return_value=sample):
+            res_ok = execute_agent_tool("screen_overlay", {"action": "capture_screen"}, app_id="pepako_puppet")
+        self.assertTrue(res_ok["ok"])
+        self.assertEqual((res_ok["width"], res_ok["height"]), (640, 360))
+        self.assertEqual(res_ok["_attach_image_mime"], "image/jpeg")
+        self.assertTrue(res_ok["_attach_image_b64"])
+
+        with patch("companion.watcher.capture_desktop_screen_image", return_value=None):
+            res_fail = execute_agent_tool("screen_overlay", {"action": "capture_screen"}, app_id="pepako_puppet")
+        self.assertFalse(res_fail["ok"])
+
+    def test_visible_workshop_features_context_aware(self) -> None:
+        # Standalone clean-mode companion without bridge stays lean
+        plain = visible_workshop_features("gimp", ui_mode="clean", room_enabled=False, has_bridge=False)
+        for key in (
+            "show_jdownloader",
+            "show_peer_hub",
+            "show_kami_hub",
+            "show_studio",
+            "show_bridge_setup",
+            "show_room_design",
+        ):
+            self.assertFalse(plain[key], f"Expected {key}=False for plain clean gimp")
+
+        # Kit (firefox with bridge) shows JDownloader & Bridge Setup, hides Kami/Peer hubs
+        kit = visible_workshop_features("firefox", ui_mode="clean", room_enabled=False, has_bridge=True)
+        self.assertTrue(kit["show_jdownloader"])
+        self.assertTrue(kit["show_bridge_setup"])
+        self.assertFalse(kit["show_kami_hub"])
+        self.assertFalse(kit["show_peer_hub"])
+
+        # Kami (pepako_puppet) keeps all tester & orchestrator tools
+        kami = visible_workshop_features("pepako_puppet", ui_mode="clean", room_enabled=False, has_bridge=False)
+        for key in kami:
+            self.assertTrue(kami[key], f"Expected {key}=True for Kami")
+
+        # Workshop mode reveals all tools for any companion
+        ws = visible_workshop_features("gimp", ui_mode="workshop", room_enabled=False, has_bridge=False)
+        for key in ws:
+            self.assertTrue(ws[key], f"Expected {key}=True in workshop mode")
 
 
 class JDownloaderToolTests(unittest.TestCase):

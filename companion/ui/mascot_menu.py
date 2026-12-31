@@ -11,6 +11,7 @@ from ai_lab.pngtuber import (
     load_character_pack,
     slice_sprite_into_paper_doll,
 )
+from companion.bridge_setup import inspect_bridge_setup
 from companion.practice import get_practice_mode, get_practice_mode_label
 from companion.profiles import (
     COMPANION_MODES,
@@ -34,6 +35,33 @@ QUICK_LOOK_PRESETS = (
     ("crt_datamosh", "CRT Datamosh", "datamosh_glitch", "smooth"),
     ("verlet_scarf", "Verlet Scarf Physics", "none", "verlet_ribbon"),
 )
+
+
+def visible_workshop_features(
+    app_id: str,
+    ui_mode: str = "clean",
+    room_enabled: bool = False,
+    has_bridge: bool = False,
+) -> dict:
+    """Return visibility flags so Workshops & Rooms stays lean per companion (Kami keeps all)."""
+    clean_app = str(app_id or "").strip().lower()
+    is_kami = clean_app == "pepako_puppet"
+    is_ws = str(ui_mode or "clean").strip().lower() == "workshop"
+    return {
+        "show_room_design": bool(room_enabled or is_kami or is_ws),
+        "show_step_out": bool(room_enabled or is_kami or is_ws),
+        "show_bridge_setup": bool(has_bridge or is_kami or is_ws),
+        "show_jdownloader": bool(
+            clean_app in ("firefox", "steam", "video_player", "cachyos", "pepako_puppet") or is_ws
+        ),
+        "show_peer_hub": bool(
+            clean_app in ("github_copilot", "pepako_puppet")
+            or clean_app.startswith("antigravity")
+            or is_ws
+        ),
+        "show_kami_hub": bool(is_kami or is_ws),
+        "show_studio": bool(is_kami or is_ws),
+    }
 
 
 def build_mascot_context_menu(ctx: dict):
@@ -346,14 +374,20 @@ def build_mascot_context_menu(ctx: dict):
     m_roam.connect("activate", lambda _i: ctx["set_roam_enabled"](not state["roam_enabled"]))
     ov_st = ctx.get("overlay_state")
     ov_on = bool(ov_st.enabled) if ov_st is not None else False
+    ov_sub = Gtk.Menu()
     m_ov_toggle = Gtk.MenuItem(
-        label="On-Screen Pointer Overlay: On" if ov_on else "On-Screen Pointer Overlay: Off"
+        label="Enable On-Screen Overlay: On" if ov_on else "Enable On-Screen Overlay: Off"
     )
     m_ov_toggle.connect("activate", lambda _i: ctx["toggle_screen_overlay"]())
     m_ov_test = Gtk.MenuItem(label="Test On-Screen Pointer")
     m_ov_test.connect("activate", lambda _i: ctx["test_screen_overlay"]())
     m_ov_clear = Gtk.MenuItem(label="Clear On-Screen Overlay")
     m_ov_clear.connect("activate", lambda _i: ctx["clear_screen_overlay"]())
+    ov_sub.append(m_ov_toggle)
+    ov_sub.append(m_ov_test)
+    ov_sub.append(m_ov_clear)
+    m_ov_root = Gtk.MenuItem(label="On-Screen Pointer")
+    m_ov_root.set_submenu(ov_sub)
     m_auto_link = Gtk.MenuItem(
         label="Auto-Link Open Apps: On" if ctx["auto_link_check"].get_active() else "Auto-Link Open Apps: Off"
     )
@@ -397,7 +431,7 @@ def build_mascot_context_menu(ctx: dict):
 
     m_nap.connect("activate", _toggle_nap)
     for bi in (
-        m_top, m_roam, m_ov_toggle, m_ov_test, m_ov_clear, m_auto_link, m_bridge_ovr, m_qbar, m_nap,
+        m_top, m_roam, m_ov_root, m_auto_link, m_bridge_ovr, m_qbar, m_nap,
         Gtk.SeparatorMenuItem(), m_sz_up, m_sz_dn, m_sz_rst,
         Gtk.SeparatorMenuItem(), m_ws,
     ):
@@ -406,20 +440,31 @@ def build_mascot_context_menu(ctx: dict):
     m_beh.set_submenu(beh_sub)
     menu.append(m_beh)
 
-    # 7. Workshops & Rooms submenu
+    # 7. Workshops & Rooms submenu (context-aware & lean; Kami keeps all tester tools)
     ws_sub = Gtk.Menu()
-    m_studio = Gtk.MenuItem(label="Companion Studio & Editor...")
-    m_studio.connect("activate", lambda _i: ctx["open_studio"]())
-    m_kami = Gtk.MenuItem(label="Kami Orchestrator & Inbox...")
-    m_kami.connect("activate", lambda _i: ctx["open_kami_hub"]())
-    m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
-    m_hub.connect("activate", lambda _i: ctx["open_room_hub"]())
-    m_peer_hub = Gtk.MenuItem(label="Peer Handoff & GitHub Hub...")
-    m_peer_hub.connect("activate", lambda _i: ctx["open_peer_hub"]())
-    m_game_night = Gtk.MenuItem(label="Game Night Table (UNO & Poker)...")
-    m_game_night.connect("activate", lambda _i: ctx["open_game_night"]())
+    try:
+        has_br = bool(inspect_bridge_setup(state["app_id"]).get("has_bridge", False))
+    except Exception:
+        has_br = False
+    feats = visible_workshop_features(
+        state["app_id"],
+        ui_mode=str(state.get("ui_mode") or "clean"),
+        room_enabled=bool(room_stage.enabled),
+        has_bridge=has_br,
+    )
+
     m_commissions = Gtk.MenuItem(label="Commissions, Gifts & Corridor...")
     m_commissions.connect("activate", lambda _i: ctx["open_commissions"]())
+    m_game_night = Gtk.MenuItem(label="Game Night Table (UNO & Poker)...")
+    m_game_night.connect("activate", lambda _i: ctx["open_game_night"]())
+    ws_items = [m_commissions, m_game_night]
+    _pmode_menu = get_practice_mode(state["app_id"])
+    if _pmode_menu != "hidden":
+        m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
+        m_practice.connect("activate", lambda _i: ctx["open_practice"]())
+        ws_items.append(m_practice)
+
+    ws_items.append(Gtk.SeparatorMenuItem())
     m_room_mode = Gtk.CheckMenuItem(label="Interactive 2D Room Mode")
     m_room_mode.set_active(bool(room_stage.enabled))
 
@@ -434,55 +479,90 @@ def build_mascot_context_menu(ctx: dict):
         canvas.queue_draw()
 
     m_room_mode.connect("toggled", _on_quick_room_toggle)
-    m_design_mode = Gtk.CheckMenuItem(label="Room Design Mode (Drag & Nail)")
-    m_design_mode.set_active(bool(getattr(room_stage, "design_mode", False)))
-    def _on_design_toggle(item):
-        if item.get_active() and not room_stage.enabled:
-            room_stage.enabled = True
-            if callable(ctx.get("sync_bubble_host")):
-                ctx["sync_bubble_host"]()
-        room_stage.design_mode = bool(item.get_active())
-        ctx["save_voice_decor"]()
-        status_lbl.set_text(
-            "Room Design Mode ON — drag props in 2.5D, double-click to nail!"
-            if room_stage.design_mode
-            else "Room Design Mode OFF — Play physics active."
+    ws_items.append(m_room_mode)
+
+    if feats["show_room_design"]:
+        m_design_mode = Gtk.CheckMenuItem(label="Room Design Mode (Drag & Nail)")
+        m_design_mode.set_active(bool(getattr(room_stage, "design_mode", False)))
+
+        def _on_design_toggle(item):
+            if item.get_active() and not room_stage.enabled:
+                room_stage.enabled = True
+                if callable(ctx.get("sync_bubble_host")):
+                    ctx["sync_bubble_host"]()
+            room_stage.design_mode = bool(item.get_active())
+            ctx["save_voice_decor"]()
+            status_lbl.set_text(
+                "Room Design Mode ON — drag props in 2.5D, double-click to nail!"
+                if room_stage.design_mode
+                else "Room Design Mode OFF — Play physics active."
+            )
+            canvas.queue_draw()
+
+        m_design_mode.connect("toggled", _on_design_toggle)
+        ws_items.append(m_design_mode)
+
+    if feats["show_step_out"]:
+        m_step_out = Gtk.MenuItem(
+            label="Invite Companion Into Room" if room_stage.presence_phase in ("empty", "leaving") else "Step Out (Empty Room)"
         )
-        canvas.queue_draw()
-    m_design_mode.connect("toggled", _on_design_toggle)
-    m_step_out = Gtk.MenuItem(
-        label="Invite Companion Into Room" if room_stage.presence_phase in ("empty", "leaving") else "Step Out (Empty Room)"
-    )
-    def _on_step_out_menu(_i):
-        if not room_stage.enabled:
-            room_stage.enabled = True
-            if callable(ctx.get("sync_bubble_host")):
-                ctx["sync_bubble_host"]()
-        if room_stage.presence_phase in ("empty", "leaving"):
-            room_stage.walk_in_companion()
-            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} is walking in!")
-        else:
-            room_stage.enter_empty_room(instant=False)
-            status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} stepped out (Empty Room).")
-        canvas.queue_draw()
-    m_step_out.connect("activate", _on_step_out_menu)
+
+        def _on_step_out_menu(_i):
+            if not room_stage.enabled:
+                room_stage.enabled = True
+                if callable(ctx.get("sync_bubble_host")):
+                    ctx["sync_bubble_host"]()
+            if room_stage.presence_phase in ("empty", "leaving"):
+                room_stage.walk_in_companion()
+                status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} is walking in!")
+            else:
+                room_stage.enter_empty_room(instant=False)
+                status_lbl.set_text(f"{get_profile(state['app_id'])['mascot_name']} stepped out (Empty Room).")
+            canvas.queue_draw()
+
+        m_step_out.connect("activate", _on_step_out_menu)
+        ws_items.append(m_step_out)
+
+    rf_sub = Gtk.Menu()
     m_decor = Gtk.MenuItem(label="Room Decor & Mini-Agents...")
     m_decor.connect("activate", lambda _i: ctx["open_decor"]())
-    _pmode_menu = get_practice_mode(state["app_id"])
-    ws_items = [m_studio, m_kami, m_peer_hub, m_game_night, m_commissions, m_hub, m_room_mode, m_design_mode, m_step_out, m_decor]
-    if _pmode_menu != "hidden":
-        m_practice = Gtk.MenuItem(label=get_practice_mode_label(_pmode_menu))
-        m_practice.connect("activate", lambda _i: ctx["open_practice"]())
-        ws_items.append(m_practice)
-    m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
-    m_bridge_q.connect("activate", lambda _i: ctx["open_bridge_setup"](state["app_id"]))
-    m_jd_q = Gtk.MenuItem(label="JDownloader Queue & Drop...")
-    m_jd_q.connect("activate", lambda _i: ctx["open_jdownloader"]())
+    m_hub = Gtk.MenuItem(label="Room Hub & Bundles...")
+    m_hub.connect("activate", lambda _i: ctx["open_room_hub"]())
     m_copy_assets = Gtk.MenuItem(label="Copy Sprites to Room Assets")
     m_copy_assets.connect("activate", ctx["copy_sprites_to_room"])
     m_room = Gtk.MenuItem(label="Open Room Folder")
     m_room.connect("activate", ctx["open_room_folder"])
-    ws_items.extend([m_bridge_q, m_jd_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room])
+    for rfi in (m_decor, m_hub, Gtk.SeparatorMenuItem(), m_copy_assets, m_room):
+        rf_sub.append(rfi)
+    m_rf_root = Gtk.MenuItem(label="Room & Files")
+    m_rf_root.set_submenu(rf_sub)
+    ws_items.append(m_rf_root)
+
+    ctx_items = []
+    if feats["show_bridge_setup"]:
+        m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
+        m_bridge_q.connect("activate", lambda _i: ctx["open_bridge_setup"](state["app_id"]))
+        ctx_items.append(m_bridge_q)
+    if feats["show_jdownloader"]:
+        m_jd_q = Gtk.MenuItem(label="JDownloader Queue & Drop...")
+        m_jd_q.connect("activate", lambda _i: ctx["open_jdownloader"]())
+        ctx_items.append(m_jd_q)
+    if feats["show_peer_hub"]:
+        m_peer_hub = Gtk.MenuItem(label="Peer Handoff & GitHub Hub...")
+        m_peer_hub.connect("activate", lambda _i: ctx["open_peer_hub"]())
+        ctx_items.append(m_peer_hub)
+    if feats["show_kami_hub"]:
+        m_kami = Gtk.MenuItem(label="Kami Orchestrator & Inbox...")
+        m_kami.connect("activate", lambda _i: ctx["open_kami_hub"]())
+        ctx_items.append(m_kami)
+    if feats["show_studio"]:
+        m_studio = Gtk.MenuItem(label="Companion Studio & Editor...")
+        m_studio.connect("activate", lambda _i: ctx["open_studio"]())
+        ctx_items.append(m_studio)
+    if ctx_items:
+        ws_items.append(Gtk.SeparatorMenuItem())
+        ws_items.extend(ctx_items)
+
     for wi in ws_items:
         ws_sub.append(wi)
 

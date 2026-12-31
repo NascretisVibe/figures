@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import math
 import re
 import threading
@@ -259,6 +261,50 @@ class ScreenOverlayState:
                 for a in active
             ],
         }
+
+
+def render_coordinate_grid_jpeg(
+    pil_img: Any,
+    max_edge: int = 1280,
+    draw_grid: bool = True,
+) -> Tuple[str, int, int]:
+    """Encode ``pil_img`` to JPEG with an optional 10x10 normalized coordinate grid for vision grounding."""
+    from PIL import Image, ImageDraw
+
+    rgb = pil_img.convert("RGB")
+    orig_w, orig_h = rgb.size
+    cap = max(320, min(2048, int(max_edge or 1280)))
+    if max(orig_w, orig_h) > cap:
+        scale = cap / float(max(orig_w, orig_h))
+        nw = max(1, int(round(orig_w * scale)))
+        nh = max(1, int(round(orig_h * scale)))
+        work = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+    else:
+        work = rgb.copy()
+        nw, nh = orig_w, orig_h
+
+    if draw_grid:
+        overlay = Image.new("RGBA", (nw, nh), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
+        for i in range(1, 10):
+            frac = i / 10.0
+            gx = int(round(nw * frac))
+            gy = int(round(nh * frac))
+            line_col = (76, 201, 240, 120 if i == 5 else 72)
+            odraw.line([(gx, 0), (gx, nh)], fill=line_col, width=2 if i == 5 else 1)
+            odraw.line([(0, gy), (nw, gy)], fill=line_col, width=2 if i == 5 else 1)
+            lbl = f"{frac:.1f}"
+            # Top axis pill
+            odraw.rectangle([gx + 2, 2, gx + 28, 17], fill=(10, 14, 22, 185))
+            odraw.text((gx + 5, 4), lbl, fill=(230, 248, 255, 240))
+            # Left axis pill
+            odraw.rectangle([2, gy + 2, 28, gy + 17], fill=(10, 14, 22, 185))
+            odraw.text((5, gy + 4), lbl, fill=(230, 248, 255, 240))
+        work = Image.alpha_composite(work.convert("RGBA"), overlay).convert("RGB")
+
+    buf = io.BytesIO()
+    work.save(buf, format="JPEG", quality=82, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii"), orig_w, orig_h
 
 
 _DEFAULT_OVERLAY_STATE: Optional[ScreenOverlayState] = None

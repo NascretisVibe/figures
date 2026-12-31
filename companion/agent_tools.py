@@ -1161,15 +1161,19 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
         {
             "name": "screen_overlay",
             "description": (
-                "Draw an ephemeral click-through pointer, arrow, circle, highlight box, line, or note "
-                "directly on the user's screen using normalized [0.0..1.0] coordinates (matching screenshots)."
+                "Capture the full display with a normalized [0.0..1.0] grid (action='capture_screen') and draw "
+                "ephemeral click-through pointers, arrows, circles, highlight boxes, lines, or notes on screen."
             ),
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "description": "One of: point, arrow, circle, box, line, label, clear, status.",
+                        "description": (
+                            "One of: capture_screen, point, arrow, circle, box, line, label, clear, status. "
+                            "Call capture_screen first if you need to see the user's current full screen and read "
+                            "exact normalized [0..1] grid coordinates before pointing."
+                        ),
                     },
                     "x": {"type": "NUMBER", "description": "Normalized X coordinate [0.0..1.0]."},
                     "y": {"type": "NUMBER", "description": "Normalized Y coordinate [0.0..1.0]."},
@@ -1179,6 +1183,7 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
                     "label": {"type": "STRING", "description": "Short callout label (up to 90 chars)."},
                     "color": {"type": "STRING", "description": "Named color (cyan, amber, red, green, pink, violet, white) or #rrggbb hex."},
                     "duration_s": {"type": "NUMBER", "description": "Display duration in seconds [1..30] (default 8)."},
+                    "draw_grid": {"type": "BOOLEAN", "description": "Overlay 10x10 normalized coordinate grid on capture_screen (default true)."},
                 },
                 "required": ["action"],
             },
@@ -2493,10 +2498,38 @@ def execute_agent_tool(
 
         if tname == "screen_overlay":
             from .profiles import get_profile
-            from .screen_overlay import get_default_overlay_state
+            from .screen_overlay import get_default_overlay_state, render_coordinate_grid_jpeg
 
             ov_state = get_default_overlay_state()
             act_ov = str(a.get("action") or "status").strip().lower()
+            if act_ov == "capture_screen":
+                from .vision_opt import get_default_vision_session
+                from .watcher import capture_desktop_screen_image
+
+                pil_img = capture_desktop_screen_image()
+                if pil_img is None:
+                    return {
+                        "ok": False,
+                        "error": "Could not capture display (spectacle/import unavailable or denied).",
+                    }
+                try:
+                    get_default_vision_session()._last_frames[clean_app] = pil_img.convert("RGB")
+                except Exception:
+                    pass
+                draw_grid = bool(a.get("draw_grid", True))
+                b64, orig_w, orig_h = render_coordinate_grid_jpeg(pil_img, draw_grid=draw_grid)
+                return {
+                    "ok": True,
+                    "width": orig_w,
+                    "height": orig_h,
+                    "grid_overlay": draw_grid,
+                    "note": (
+                        "Full-screen capture attached with normalized 0.0..1.0 grid. "
+                        "Use these exact (x, y) coords with screen_overlay(action='point'|'circle'|'box')."
+                    ),
+                    "_attach_image_b64": b64,
+                    "_attach_image_mime": "image/jpeg",
+                }
             if act_ov == "clear":
                 return ov_state.clear()
             if act_ov == "status":
