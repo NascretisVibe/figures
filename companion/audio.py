@@ -38,6 +38,7 @@ from .voice_engines import (
     discover_utau_banks,
     render_animalese_js_sentence_wav,
     render_bytebeat_sentence_wav,
+    render_chimera_vocal_wav,
     render_fm_chiptune_sentence_wav,
     render_gemini_tts_sentence_wav,
     render_gibberlink_sentence_wav,
@@ -68,6 +69,7 @@ SENTENCE_VOICE_MODES = (
     "fm_chiptune",
     "klatt_vocoder",
     "purple_beatbox",
+    "chimera",
     "wavetable",
     "microchop",
     "synth",
@@ -1152,7 +1154,7 @@ class SoundEngine:
                 return hit
             return self._wav_for(clean, variant=var), "synth"
 
-        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod", "fm_chiptune", "klatt_vocoder", "purple_beatbox"):
+        if mode in ("animalese_js", "samuel", "utau", "gibberlink", "bytebeat", "tracker_mod", "fm_chiptune", "klatt_vocoder", "purple_beatbox", "chimera"):
             out_path = self.cache_dir / f"char_{mode}_{clean}_{ord(ch) % 8}.wav"
             if not out_path.is_file():
                 try:
@@ -1174,6 +1176,8 @@ class SoundEngine:
                         render_klatt_vocoder_sentence_wav(ch + "a", out_path)
                     elif mode == "purple_beatbox":
                         render_purple_trombone_beatbox_wav(ch + "t", out_path)
+                    elif mode == "chimera":
+                        render_chimera_vocal_wav(ch + "t", out_path, chimera_mode="beatbox")
                 except Exception:
                     pass
             if out_path.is_file():
@@ -1748,6 +1752,28 @@ class SoundEngine:
                 bass_depth=float(pb_cfg.get("bass_depth", 0.85) if pb_cfg.get("bass_depth") is not None else 0.85),
                 tract_wobble=float(pb_cfg.get("tract_wobble", 0.65) if pb_cfg.get("tract_wobble") is not None else 0.65),
                 groove_swing=float(pb_cfg.get("groove_swing", 0.15) if pb_cfg.get("groove_swing") is not None else 0.15),
+            )
+            if res is not None:
+                wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]
+
+        elif mode == "chimera":
+            vparams = opts.get("voice_params") if isinstance(opts.get("voice_params"), dict) else {}
+            ch_cfg = vparams.get("chimera") if isinstance(vparams.get("chimera"), dict) else {}
+            res = render_chimera_vocal_wav(
+                text,
+                out_path,
+                pitch=pitch_mult,
+                speed=speed_mult,
+                mood=mood,
+                chimera_mode=str(ch_cfg.get("chimera_mode") or "beatbox"),
+                body=str(ch_cfg.get("body") or "female"),
+                creature=str(ch_cfg.get("creature") or "auto"),
+                tempo_bpm=float(ch_cfg.get("tempo_bpm", 112.0) or 112.0),
+                vibrato=float(ch_cfg.get("vibrato", 0.35) if ch_cfg.get("vibrato") is not None else 0.35),
+                tract_scale=float(ch_cfg.get("tract_scale", 1.0) or 1.0),
+                backend=str(ch_cfg.get("backend") or "builtin"),
+                app_id=clean,
+                use_ipa=use_ipa,
             )
             if res is not None:
                 wav_path, dur_s, label = res["wav_path"], res["duration_s"], res["engine"]

@@ -2842,3 +2842,13 @@ def render_purple_trombone_beatbox_wav(
         "engine": "purple_beatbox",
         "beats": len(tokens),
     }
+
+
+from .chimera_voice import (  # noqa: E402, F401
+    CHIMERA_BACKENDS,
+    CHIMERA_BODIES,
+    CHIMERA_CREATURES,
+    CHIMERA_MODES,
+    render_chimera_vocal_wav,
+    resolve_chimera_creature,
+)

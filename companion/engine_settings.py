@@ -169,6 +169,66 @@ def _register_builtins() -> None:
     )
     register_engine_settings(
         "voice",
+        "chimera",
+        "Chimera Vocal Synth (Beatbox / Speak / Sing / Bestiary)",
+        [
+            {
+                "key": "chimera_mode",
+                "label": "Mode",
+                "kind": "choice",
+                "default": "beatbox",
+                "choices": (
+                    ("beatbox", "Beatbox (Mouth Drums & Lip Rolls)"),
+                    ("speak", "Speak (Articulatory Phonemes)"),
+                    ("sing", "Sing (Mood Melody Syllables)"),
+                    ("creature", "Bestiary (Animal Voices)"),
+                ),
+            },
+            {
+                "key": "body",
+                "label": "Vocal Body",
+                "kind": "choice",
+                "default": "female",
+                "choices": (
+                    ("female", "Female Tract"),
+                    ("male", "Male Tract"),
+                    ("child", "Child Tract"),
+                ),
+            },
+            {
+                "key": "creature",
+                "label": "Bestiary Creature",
+                "kind": "choice",
+                "default": "auto",
+                "choices": (
+                    ("auto", "Auto (Match Companion)"),
+                    ("songbird", "Songbird (Dual Syrinx)"),
+                    ("cat", "Cat (Meow & Purr)"),
+                    ("seal", "Seal (Bark)"),
+                    ("elephant", "Elephant (Trumpet)"),
+                    ("alligator", "Alligator (Sub Bellow)"),
+                    ("whale", "Sperm Whale (Click Codas)"),
+                ),
+            },
+            {"key": "tempo_bpm", "label": "Tempo (BPM)", "kind": "float", "default": 112.0, "min": 70.0, "max": 180.0, "step": 2.0},
+            {"key": "vibrato", "label": "Vibrato", "kind": "float", "default": 0.35, "min": 0.0, "max": 1.0, "step": 0.05},
+            {"key": "tract_scale", "label": "Tract Scale", "kind": "float", "default": 1.0, "min": 0.7, "max": 1.4, "step": 0.05},
+            {
+                "key": "backend",
+                "label": "Engine Backend",
+                "kind": "choice",
+                "default": "builtin",
+                "choices": (
+                    ("builtin", "Built-in Lightweight NumPy"),
+                    ("auto", "Auto (Native chimera CLI if installed)"),
+                    ("chimera_cli", "Native chimera CLI (fallback to built-in)"),
+                ),
+            },
+        ],
+        "Chimera-inspired articulatory beatbox, speech, singing & animal voices (optional native chimera CLI).",
+    )
+    register_engine_settings(
+        "voice",
         "utau",
         "OpenUTAU / CV Voicebank",
         [],

@@ -2744,6 +2744,7 @@ def run_companion_app(
             "fm_chiptune",
             "klatt_vocoder",
             "purple_beatbox",
+            "chimera",
             "wavetable",
             "microchop",
             "synth",
