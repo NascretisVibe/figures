@@ -228,6 +228,7 @@ class CompanionIPCServer:
                     "/queue-action",
                     "/action-result",
                     "/override",
+                    "/overlay",
                 ):
                     self._send_json(404, {"ok": False, "error": "not found"})
                     return
@@ -283,6 +284,32 @@ class CompanionIPCServer:
                         ev_payload.setdefault("event", "action_snapshot")
                         parent.on_event(ev_payload)
                     self._send_json(200, {"ok": True, "recorded": recorded})
+                    return
+
+                if parsed.path == "/overlay":
+                    from .screen_overlay import get_default_overlay_state
+
+                    ov_state = get_default_overlay_state()
+                    ov_act = str(payload.get("action") or "").strip().lower()
+                    if ov_act == "clear":
+                        res = ov_state.clear(payload.get("id"))
+                    elif ov_act == "status":
+                        res = ov_state.status()
+                    else:
+                        res = ov_state.add_annotation(
+                            kind=str(payload.get("kind") or ov_act or "point"),
+                            x=payload.get("x", 0.5),
+                            y=payload.get("y", 0.5),
+                            x2=payload.get("x2"),
+                            y2=payload.get("y2"),
+                            radius=payload.get("radius", 0.045),
+                            label=str(payload.get("label") or ""),
+                            color=str(payload.get("color") or "#4cc9f0"),
+                            duration_s=payload.get("duration_s", 8.0),
+                            speaker=str(payload.get("speaker") or ""),
+                            points=payload.get("points") if isinstance(payload.get("points"), list) else None,
+                        )
+                    self._send_json(200 if res.get("ok") else 400, res)
                     return
 
                 if parsed.path == "/override" and "event" not in payload:

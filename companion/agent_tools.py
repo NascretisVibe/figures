@@ -1157,6 +1157,81 @@ def get_gemini_tool_declarations(app_id: str, allow_git_push: bool = False) -> L
             },
         }
     )
+    read_tools.append(
+        {
+            "name": "screen_overlay",
+            "description": (
+                "Draw an ephemeral click-through pointer, arrow, circle, highlight box, line, or note "
+                "directly on the user's screen using normalized [0.0..1.0] coordinates (matching screenshots)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: point, arrow, circle, box, line, label, clear, status.",
+                    },
+                    "x": {"type": "NUMBER", "description": "Normalized X coordinate [0.0..1.0]."},
+                    "y": {"type": "NUMBER", "description": "Normalized Y coordinate [0.0..1.0]."},
+                    "x2": {"type": "NUMBER", "description": "Optional end X coordinate [0.0..1.0] for box/arrow/line."},
+                    "y2": {"type": "NUMBER", "description": "Optional end Y coordinate [0.0..1.0] for box/arrow/line."},
+                    "radius": {"type": "NUMBER", "description": "Circle/reticle radius [0.015..0.35] (default 0.045)."},
+                    "label": {"type": "STRING", "description": "Short callout label (up to 90 chars)."},
+                    "color": {"type": "STRING", "description": "Named color (cyan, amber, red, green, pink, violet, white) or #rrggbb hex."},
+                    "duration_s": {"type": "NUMBER", "description": "Display duration in seconds [1..30] (default 8)."},
+                },
+                "required": ["action"],
+            },
+        }
+    )
+    read_tools.append(
+        {
+            "name": "grounded_web_search",
+            "description": (
+                "Run a grounded web search (Gemini Google Search grounding when configured, falling back to "
+                "DuckDuckGo HTML and Wikipedia API) and return verifiable sources/URLs. Cite ONLY returned sources."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {"type": "STRING", "description": "Concise search query."},
+                    "mode": {"type": "STRING", "description": "One of: auto, gemini, web, wiki (default auto)."},
+                    "max_results": {"type": "INTEGER", "description": "Max results/sources [1..10] (default 6)."},
+                },
+                "required": ["query"],
+            },
+        }
+    )
+    if clean_app in ("firefox", "pepako_puppet", "cachyos", "steam", "video_player"):
+        read_tools.append(
+            {
+                "name": "jdownloader_tool",
+                "description": (
+                    "Local JDownloader 2 queue/diagnostics & FolderWatch .crawljob helper (never reads credentials): "
+                    "check status/diagnose setup, extract valid URLs from messy text, inspect queues, list/delete "
+                    "pending .crawljob files, queue links safely into Storage Room, or launch JDownloader."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {
+                            "type": "STRING",
+                            "description": "One of: status, diagnose, extract_urls, inspect_queues, queue_links, list_crawljobs, delete_crawljob, launch.",
+                        },
+                        "text": {"type": "STRING", "description": "Raw pasted text to extract URLs from (extract_urls or queue_links fallback)."},
+                        "urls": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Explicit URLs for queue_links."},
+                        "package_name": {"type": "STRING", "description": "Optional JDownloader package name."},
+                        "download_folder": {"type": "STRING", "description": "Optional download folder inside Storage Room."},
+                        "auto_start": {"type": "BOOLEAN", "description": "Auto-start download (default false)."},
+                        "auto_confirm": {"type": "BOOLEAN", "description": "Auto-confirm LinkGrabber entry (default false)."},
+                        "extract_after": {"type": "BOOLEAN", "description": "Extract archives after download (default false)."},
+                        "job_name": {"type": "STRING", "description": "Basename of .crawljob file to delete (delete_crawljob)."},
+                        "limit": {"type": "INTEGER", "description": "Max queue packages for inspect_queues (default 25)."},
+                    },
+                    "required": ["action"],
+                },
+            }
+        )
     if b_decl is not None:
         read_tools.append(b_decl)
     return read_tools + write_tools
@@ -2415,6 +2490,69 @@ def execute_agent_tool(
                 "back_decor": list(decor.get("room_back_decor") or []),
                 "fore_props": list(decor.get("room_fore_props") or []),
             }
+
+        if tname == "screen_overlay":
+            from .profiles import get_profile
+            from .screen_overlay import get_default_overlay_state
+
+            ov_state = get_default_overlay_state()
+            act_ov = str(a.get("action") or "status").strip().lower()
+            if act_ov == "clear":
+                return ov_state.clear()
+            if act_ov == "status":
+                return ov_state.status()
+            speaker_nm = str(get_profile(clean_app).get("mascot_name") or clean_app)
+            return ov_state.add_annotation(
+                kind=act_ov,
+                x=a.get("x", 0.5),
+                y=a.get("y", 0.5),
+                x2=a.get("x2"),
+                y2=a.get("y2"),
+                radius=a.get("radius", 0.045),
+                label=str(a.get("label") or ""),
+                color=str(a.get("color") or "cyan"),
+                duration_s=a.get("duration_s", 8.0),
+                speaker=speaker_nm,
+            )
+
+        if tname == "grounded_web_search":
+            from .grounded_search import grounded_web_search
+
+            return grounded_web_search(
+                query=str(a.get("query") or ""),
+                mode=str(a.get("mode") or "auto"),
+                max_results=int(a.get("max_results") or 6),
+                config=_safe_load_config(),
+            )
+
+        if tname == "jdownloader_tool":
+            from .jdownloader_tool import execute_jdownloader_action
+
+            jd_act = str(a.get("action") or "status").strip().lower()
+            if jd_act.startswith("jdownloader_"):
+                jd_act = jd_act[len("jdownloader_") :]
+            is_write_or_launch = jd_act in ("queue_links", "create_crawljob", "delete_crawljob", "launch")
+            if clean_app == "firefox" and is_write_or_launch:
+                ok_lvl, lvl_err = check_bridge_action_allowed("firefox", "assisted", rooms_dir=rooms_dir)
+                if not ok_lvl:
+                    return {"ok": False, "error": lvl_err}
+            cfg_now = _safe_load_config()
+            allowed_roots = None
+            if jd_act in ("queue_links", "create_crawljob"):
+                st_root = ensure_storage_room(config=cfg_now).resolve()
+                allowed_roots = [st_root, *get_extra_storage_dirs(config=cfg_now)]
+            jd_params = {
+                "text": str(a.get("text") or ""),
+                "urls": list(a.get("urls") or ()),
+                "package_name": str(a.get("package_name") or ""),
+                "download_folder": str(a.get("download_folder") or ""),
+                "auto_start": bool(a.get("auto_start", False)),
+                "auto_confirm": bool(a.get("auto_confirm", False)),
+                "extract_after": bool(a.get("extract_after", False)),
+                "job_name": str(a.get("job_name") or ""),
+                "max_packages": int(a.get("limit") or 25),
+            }
+            return execute_jdownloader_action(jd_act, params=jd_params, allowed_roots=allowed_roots)
 
         if tname == "zoom_vision_region":
             from .vision_opt import get_default_vision_session

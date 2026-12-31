@@ -894,6 +894,8 @@ def ask_companion(
             "apply exact edits, or run diagnostics/tests instead of asking the user to paste snippets. "
             "Batch independent read_file/search_code calls in parallel, group multiple edits to one file via edit_file(edits=[...]), and avoid re-reading files you already inspected; "
             "use search_threads/manage_threads for cross-thread recall and medium-term working context. "
+            "Use screen_overlay (normalized 0..1 coordinates matching screenshots) to point at, circle, or box UI elements on screen, "
+            "and use grounded_web_search to verify factual claims with cited sources instead of guessing. "
             "Before editing live Figures source files, run git_checkpoint(action='status' or 'commit') so changes are safely reversible."
             f"{push_note} "
             "When you edit code, verify with py_compile and unittest before answering."

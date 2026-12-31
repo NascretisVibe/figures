@@ -2599,3 +2599,297 @@ def open_theme_creator_dialog(ctx: dict) -> None:
 
     dlg.connect("response", _on_resp)
     dlg.show_all()
+
+
+def open_jdownloader_dialog(ctx: dict) -> None:
+    """Open the local JDownloader 2 Queue, Diagnostics & FolderWatch .crawljob Drop dialog."""
+    Gtk = ctx["Gtk"]
+    status_lbl = ctx["status_lbl"]
+    chat_win = ctx["chat_win"]
+
+    from pathlib import Path
+    import subprocess
+    from companion.jdownloader_tool import (
+        default_jdownloader_download_folder,
+        delete_crawljob,
+        diagnose_jdownloader_setup,
+        extract_supported_urls,
+        inspect_jdownloader_queues,
+        launch_jdownloader,
+        list_crawljobs,
+        queue_crawljob,
+    )
+    from companion.storage_room import ensure_storage_room, get_extra_storage_dirs
+
+    dlg = Gtk.Dialog(title="JDownloader 2 — Queue, Diagnostics & Drop", transient_for=chat_win, flags=0)
+    dlg.set_default_size(640, 540)
+    dlg.get_style_context().add_class("figures-themed-dialog")
+    dlg.add_button("Close", Gtk.ResponseType.CLOSE)
+
+    content = dlg.get_content_area()
+    content.set_spacing(8)
+    content.set_border_width(10)
+
+    # 1. Status & Diagnostics header
+    diag_frame = Gtk.Frame(label="Status & Diagnostics")
+    diag_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    diag_box.set_border_width(8)
+    top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    dir_entry = Gtk.Entry()
+    dir_entry.set_placeholder_text("Optional custom JDownloader dir (auto-detects ~/.jd & Flatpak jd2)")
+    dir_entry.set_hexpand(True)
+    refresh_btn = Gtk.Button(label="Refresh")
+    launch_btn = Gtk.Button(label="Launch JDownloader")
+    top_row.pack_start(Gtk.Label(label="JD Dir:"), False, False, 0)
+    top_row.pack_start(dir_entry, True, True, 0)
+    top_row.pack_start(refresh_btn, False, False, 0)
+    top_row.pack_start(launch_btn, False, False, 0)
+
+    diag_summary_lbl = Gtk.Label(xalign=0.0)
+    diag_summary_lbl.set_line_wrap(True)
+    diag_tips_lbl = Gtk.Label(xalign=0.0)
+    diag_tips_lbl.set_line_wrap(True)
+    diag_box.pack_start(top_row, False, False, 0)
+    diag_box.pack_start(diag_summary_lbl, False, False, 0)
+    diag_box.pack_start(diag_tips_lbl, False, False, 0)
+    diag_frame.add(diag_box)
+    content.pack_start(diag_frame, False, False, 0)
+
+    # 2. Paste & Queue Links
+    drop_frame = Gtk.Frame(label="Paste & Queue Links (.crawljob or Clipboard)")
+    drop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    drop_box.set_border_width(8)
+
+    url_scroll = Gtk.ScrolledWindow()
+    url_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    url_scroll.set_min_content_height(88)
+    url_view = Gtk.TextView()
+    url_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    url_buf = url_view.get_buffer()
+    url_scroll.add(url_view)
+    drop_box.pack_start(url_scroll, False, False, 0)
+
+    preview_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    preview_btn = Gtk.Button(label="Extract & Preview URLs")
+    preview_lbl = Gtk.Label(label="Paste raw links or messy text above.", xalign=0.0)
+    preview_lbl.set_line_wrap(True)
+    preview_row.pack_start(preview_btn, False, False, 0)
+    preview_row.pack_start(preview_lbl, True, True, 0)
+    drop_box.pack_start(preview_row, False, False, 0)
+
+    meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    pkg_entry = Gtk.Entry()
+    pkg_entry.set_text("Figures Drop")
+    pkg_entry.set_width_chars(16)
+    dest_entry = Gtk.Entry()
+    dest_entry.set_text(str(default_jdownloader_download_folder()))
+    dest_entry.set_hexpand(True)
+    browse_btn = Gtk.Button(label="Browse...")
+    meta_row.pack_start(Gtk.Label(label="Package:"), False, False, 0)
+    meta_row.pack_start(pkg_entry, False, False, 0)
+    meta_row.pack_start(Gtk.Label(label="Folder:"), False, False, 0)
+    meta_row.pack_start(dest_entry, True, True, 0)
+    meta_row.pack_start(browse_btn, False, False, 0)
+    drop_box.pack_start(meta_row, False, False, 0)
+
+    flags_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    autostart_cb = Gtk.CheckButton(label="Auto-Start")
+    autoconfirm_cb = Gtk.CheckButton(label="Auto-Confirm")
+    extract_cb = Gtk.CheckButton(label="Extract Archives")
+    flags_row.pack_start(autostart_cb, False, False, 0)
+    flags_row.pack_start(autoconfirm_cb, False, False, 0)
+    flags_row.pack_start(extract_cb, False, False, 0)
+    drop_box.pack_start(flags_row, False, False, 0)
+
+    action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    queue_btn = Gtk.Button(label="Queue .crawljob")
+    queue_btn.get_style_context().add_class("suggested-action")
+    copy_btn = Gtk.Button(label="Copy Clean Links (Clipboard)")
+    action_lbl = Gtk.Label(xalign=0.0)
+    action_lbl.set_line_wrap(True)
+    action_row.pack_start(queue_btn, False, False, 0)
+    action_row.pack_start(copy_btn, False, False, 0)
+    action_row.pack_start(action_lbl, True, True, 0)
+    drop_box.pack_start(action_row, False, False, 0)
+    drop_frame.add(drop_box)
+    content.pack_start(drop_frame, False, False, 0)
+
+    # 3. Queues & Pending Jobs Notebook
+    nb = Gtk.Notebook()
+    queue_scroll = Gtk.ScrolledWindow()
+    queue_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    queue_view = Gtk.TextView()
+    queue_view.set_editable(False)
+    queue_view.set_monospace(True)
+    queue_buf = queue_view.get_buffer()
+    queue_scroll.add(queue_view)
+    nb.append_page(queue_scroll, Gtk.Label(label="Download List & LinkGrabber"))
+
+    jobs_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    jobs_box.set_border_width(8)
+    jobs_combo = Gtk.ComboBoxText()
+    jobs_info_lbl = Gtk.Label(xalign=0.0)
+    jobs_info_lbl.set_line_wrap(True)
+    jobs_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    del_job_btn = Gtk.Button(label="Delete Selected Job")
+    open_fw_btn = Gtk.Button(label="Open folderwatch/")
+    jobs_btn_row.pack_start(del_job_btn, False, False, 0)
+    jobs_btn_row.pack_start(open_fw_btn, False, False, 0)
+    jobs_box.pack_start(jobs_combo, False, False, 0)
+    jobs_box.pack_start(jobs_info_lbl, False, False, 0)
+    jobs_box.pack_start(jobs_btn_row, False, False, 0)
+    nb.append_page(jobs_box, Gtk.Label(label="FolderWatch Jobs"))
+    content.pack_start(nb, True, True, 0)
+
+    def _cur_dir_opt():
+        val = dir_entry.get_text().strip()
+        return val or None
+
+    def _get_raw_paste() -> str:
+        s_it, e_it = url_buf.get_bounds()
+        return url_buf.get_text(s_it, e_it, False)
+
+    def _refresh_all(*_a):
+        eff = _cur_dir_opt()
+        diag = diagnose_jdownloader_setup(jd_dir=eff)
+        jd_dir_txt = diag.get("jd_dir") or "(not found)"
+        fw_txt = "installed" if diag.get("folderwatch_jar") else "missing"
+        run_txt = "running" if diag.get("running") else "stopped"
+        diag_summary_lbl.set_text(
+            f"Dir: {jd_dir_txt} | Status: {run_txt} | Launcher: {diag.get('launch_method')} | FolderWatch: {fw_txt}"
+        )
+        tips = diag.get("fix_tips") or []
+        diag_tips_lbl.set_text(" • ".join(tips[:2]) if tips else "Ready for automatic .crawljob FolderWatch drops.")
+
+        q_res = inspect_jdownloader_queues(jd_dir=eff, max_packages=25)
+        if not q_res.get("ok"):
+            queue_buf.set_text(str(q_res.get("error") or "Unable to inspect queues."))
+        else:
+            lines = []
+            for label_sec, sec in (("DOWNLOAD LIST", q_res.get("downloads") or {}), ("LINKGRABBER", q_res.get("linkgrabber") or {})):
+                lines.append(f"=== {label_sec} ({sec.get('total_packages', 0)} pkg / {sec.get('total_links', 0)} links) ===")
+                pkgs = sec.get("packages") or []
+                if not pkgs:
+                    lines.append("  (empty)")
+                for pkg in pkgs:
+                    en = "on" if pkg.get("enabled", True) else "off"
+                    lines.append(f"  [{en}] {pkg.get('name')} ({pkg.get('link_count', 0)} link(s)) -> {pkg.get('download_folder') or '-'}")
+                    for ln in (pkg.get("sample_links") or ())[:3]:
+                        lines.append(f"       - {ln.get('name') or '(link)'} [{ln.get('host') or '?'}]")
+                lines.append("")
+            queue_buf.set_text("\n".join(lines).strip())
+
+        j_res = list_crawljobs(jd_dir=eff)
+        jobs_combo.remove_all()
+        if j_res.get("ok"):
+            jobs = j_res.get("jobs") or []
+            for jb in jobs:
+                jobs_combo.append(jb["name"], f"{jb['name']} ({jb['size']} B)")
+            if jobs:
+                jobs_combo.set_active(0)
+            jobs_info_lbl.set_text(f"{len(jobs)} pending file(s) in {j_res.get('folderwatch_dir')}")
+        else:
+            jobs_info_lbl.set_text(str(j_res.get("error") or "folderwatch/ unavailable."))
+
+    def _on_preview(_b):
+        res = extract_supported_urls(_get_raw_paste())
+        msg = f"Valid URLs: {res['count']} | Rejected: {len(res['rejected'])}"
+        if res["warnings"]:
+            msg += f" — {res['warnings'][0]}"
+        preview_lbl.set_text(msg)
+
+    def _on_browse(_b):
+        fc = Gtk.FileChooserDialog(
+            title="Choose Download Folder",
+            parent=dlg,
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        fc.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        fc.add_button("Select", Gtk.ResponseType.OK)
+        if fc.run() == Gtk.ResponseType.OK:
+            chosen = fc.get_filename()
+            if chosen:
+                dest_entry.set_text(chosen)
+        fc.destroy()
+
+    def _on_queue(_b):
+        ext = extract_supported_urls(_get_raw_paste())
+        preview_lbl.set_text(f"Valid URLs: {ext['count']} | Rejected: {len(ext['rejected'])}")
+        if not ext["urls"]:
+            action_lbl.set_text("No supported URLs to queue.")
+            return
+        cfg_now = ctx.get("cfg") or {}
+        st_root = ensure_storage_room(config=cfg_now).resolve()
+        allowed_roots = [st_root, *get_extra_storage_dirs(config=cfg_now)]
+        res = queue_crawljob(
+            urls=ext["urls"],
+            package_name=pkg_entry.get_text().strip() or "Figures Drop",
+            download_folder=dest_entry.get_text().strip(),
+            auto_start=autostart_cb.get_active(),
+            auto_confirm=autoconfirm_cb.get_active(),
+            extract_after=extract_cb.get_active(),
+            jd_dir=_cur_dir_opt(),
+            allowed_roots=allowed_roots,
+        )
+        if res.get("ok"):
+            action_lbl.set_text(f"Queued {res['url_count']} link(s) -> {Path(res['crawljob_path']).name}")
+            status_lbl.set_text(res.get("note") or "Queued .crawljob.")
+            _refresh_all()
+        else:
+            action_lbl.set_text(str(res.get("error") or "Queue failed."))
+
+    def _on_copy_clean(_b):
+        ext = extract_supported_urls(_get_raw_paste())
+        if not ext["urls"]:
+            action_lbl.set_text("Nothing valid to copy.")
+            return
+        try:
+            from gi.repository import Gdk
+
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text("\n".join(ext["urls"]), -1)
+            action_lbl.set_text(f"Copied {len(ext['urls'])} clean link(s) to clipboard (JD2 Clipboard Observer).")
+        except Exception as exc:
+            action_lbl.set_text(f"Clipboard copy failed: {exc}")
+
+    def _on_launch(_b):
+        res = launch_jdownloader(jd_dir=_cur_dir_opt())
+        if res.get("ok"):
+            action_lbl.set_text(f"Launched JDownloader ({res.get('method')}).")
+            status_lbl.set_text(f"Launched JDownloader via {res.get('method')}.")
+        else:
+            action_lbl.set_text(str(res.get("error") or "Launch failed."))
+
+    def _on_del_job(_b):
+        jname = str(jobs_combo.get_active_id() or "").strip()
+        if not jname:
+            return
+        res = delete_crawljob(jname, jd_dir=_cur_dir_opt())
+        if res.get("ok"):
+            status_lbl.set_text(f"Deleted crawljob: {jname}")
+            _refresh_all()
+        else:
+            jobs_info_lbl.set_text(str(res.get("error") or "Delete failed."))
+
+    def _on_open_fw(_b):
+        j_res = list_crawljobs(jd_dir=_cur_dir_opt())
+        fw_path = str(j_res.get("folderwatch_dir") or "")
+        if fw_path:
+            Path(fw_path).mkdir(parents=True, exist_ok=True)
+            try:
+                subprocess.Popen(["xdg-open", fw_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+
+    refresh_btn.connect("clicked", _refresh_all)
+    launch_btn.connect("clicked", _on_launch)
+    preview_btn.connect("clicked", _on_preview)
+    browse_btn.connect("clicked", _on_browse)
+    queue_btn.connect("clicked", _on_queue)
+    copy_btn.connect("clicked", _on_copy_clean)
+    del_job_btn.connect("clicked", _on_del_job)
+    open_fw_btn.connect("clicked", _on_open_fw)
+    dlg.connect("response", lambda d, _r: d.destroy())
+
+    _refresh_all()
+    dlg.show_all()

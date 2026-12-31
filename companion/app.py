@@ -103,6 +103,7 @@ from .ui import (  # noqa: E402
     open_decor_dialog,
     open_fx_motion_opts_dialog,
     open_game_night_dialog,
+    open_jdownloader_dialog,
     open_kami_hub_dialog,
     open_kdenlive_effects_dialog,
     open_peer_hub_dialog,
@@ -123,6 +124,8 @@ from .decor import (  # noqa: E402
     get_unlocked_room_items,
 )
 from .room_stage import InteractiveRoomStage, pick_visit_candidate  # noqa: E402
+from .screen_overlay import get_default_overlay_state  # noqa: E402
+from .ui.overlay_window import ScreenOverlayController  # noqa: E402
 from .forge import BRIDGE_KINDS, forge_companion_pack, install_forged_bridge  # noqa: E402
 from .pack_manager import (  # noqa: E402
     build_pack_server_index,
@@ -439,6 +442,7 @@ def run_companion_app(
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkPixbuf", "2.0")
+    import cairo
     from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
     try:
@@ -3045,9 +3049,7 @@ def run_companion_app(
         elif prop_id == "mini_browser":
             _open_bridge_setup_dialog("firefox")
         elif prop_id == "jd_tray":
-            status_lbl.set_text("JDownloader tray clicked — ask Kit to inspect queues or launch JDownloader.")
-            if mascot_win.get_visible():
-                _speak_in_bubble("Need me to check the JDownloader tray or send a .crawljob?", mood="thinking")
+            _open_jdownloader_dialog()
         elif prop_id in ("easel", "palette_tray"):
             _open_practice_dialog()
         elif prop_id == "cutting_mat":
@@ -3213,6 +3215,33 @@ def run_companion_app(
             return bool(disp is not None and "wayland" in type(disp).__name__.lower())
         except Exception:
             return False
+
+    overlay_state = get_default_overlay_state()
+    overlay_controller = ScreenOverlayController(
+        Gtk,
+        Gdk,
+        GLib,
+        cairo,
+        overlay_state,
+        is_wayland=_is_wayland_display(),
+    )
+
+    def _toggle_screen_overlay():
+        en = overlay_state.set_enabled(not overlay_state.enabled)
+        status_lbl.set_text(
+            "On-Screen Pointer Overlay enabled."
+            if en
+            else "On-Screen Pointer Overlay disabled & cleared."
+        )
+
+    def _test_screen_overlay():
+        speaker_nm = get_profile(state["app_id"]).get("mascot_name", "Figures")
+        overlay_controller.demo_ping(speaker=speaker_nm)
+        status_lbl.set_text("Showing 4.5s click-through pointer demo on screen.")
+
+    def _clear_screen_overlay():
+        res = overlay_controller.clear()
+        status_lbl.set_text(f"Cleared {res.get('cleared', 0)} on-screen overlay mark(s).")
 
     def _set_roam_enabled(enabled, persist=True):
         en = bool(enabled)
@@ -3766,8 +3795,14 @@ def run_companion_app(
             "open_audacity_finder": _open_audacity_finder_dialog,
             "open_asset_finder": _open_asset_finder_dialog,
             "open_game_night": _open_game_night_dialog,
+            "open_jdownloader": _open_jdownloader_dialog,
             "open_commissions": _open_commissions_dialog,
             "open_theme_creator": _open_theme_creator_dialog,
+            "overlay_state": overlay_state,
+            "overlay_controller": overlay_controller,
+            "toggle_screen_overlay": _toggle_screen_overlay,
+            "test_screen_overlay": _test_screen_overlay,
+            "clear_screen_overlay": _clear_screen_overlay,
             "sync_bubble_host": _sync_bubble_host,
             "refresh_theme_combo": _refresh_theme_combo,
             "apply_theme": _apply_theme,
@@ -3826,6 +3861,9 @@ def run_companion_app(
 
     def _open_game_night_dialog():
         open_game_night_dialog(_make_ui_ctx())
+
+    def _open_jdownloader_dialog(*_a):
+        open_jdownloader_dialog(_make_ui_ctx())
 
     def _open_commissions_dialog(*_a):
         open_commissions_dialog(_make_ui_ctx())
@@ -4426,6 +4464,25 @@ def run_companion_app(
                         t_sum += f", +{len(t_calls) - 10} more"
                     _append_chat("Tools Used", t_sum)
                     append_chat_turn(cur_app, "Tools Used", t_sum, thread_id=cur_thread)
+                    src_lines = []
+                    seen_src_urls = set()
+                    for tc in t_calls:
+                        if tc.get("name") == "grounded_web_search" and isinstance(tc.get("result"), dict):
+                            for src in (tc["result"].get("sources") or ()):
+                                if isinstance(src, dict):
+                                    su = str(src.get("url") or "").strip()
+                                    if su and su not in seen_src_urls:
+                                        seen_src_urls.add(su)
+                                        st = str(src.get("title") or su).strip()[:80]
+                                        src_lines.append(f"{st} ({su})")
+                                        if len(src_lines) >= 4:
+                                            break
+                        if len(src_lines) >= 4:
+                            break
+                    if src_lines:
+                        src_msg = " · ".join(src_lines)
+                        _append_chat("Sources", src_msg)
+                        append_chat_turn(cur_app, "Sources", src_msg, thread_id=cur_thread)
                 tag = f"{prof['mascot_name']} · {meta['model']}"
                 if meta.get("used_vision"):
                     tag += f" + {len(media_list)} media" if media_list else " + vision"
@@ -7057,6 +7114,10 @@ def run_companion_app(
 
     def _quit(*_args):
         _stop_all_bridge_watchers()
+        try:
+            overlay_controller.destroy()
+        except Exception:
+            pass
         try:
             sound_engine.scope_monitor.stop_desktop_tap()
             room_jukebox.stop()

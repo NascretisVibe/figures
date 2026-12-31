@@ -344,6 +344,16 @@ def build_mascot_context_menu(ctx: dict):
     )
     m_roam = Gtk.MenuItem(label="Roam Around: On" if state["roam_enabled"] else "Roam Around: Off")
     m_roam.connect("activate", lambda _i: ctx["set_roam_enabled"](not state["roam_enabled"]))
+    ov_st = ctx.get("overlay_state")
+    ov_on = bool(ov_st.enabled) if ov_st is not None else False
+    m_ov_toggle = Gtk.MenuItem(
+        label="On-Screen Pointer Overlay: On" if ov_on else "On-Screen Pointer Overlay: Off"
+    )
+    m_ov_toggle.connect("activate", lambda _i: ctx["toggle_screen_overlay"]())
+    m_ov_test = Gtk.MenuItem(label="Test On-Screen Pointer")
+    m_ov_test.connect("activate", lambda _i: ctx["test_screen_overlay"]())
+    m_ov_clear = Gtk.MenuItem(label="Clear On-Screen Overlay")
+    m_ov_clear.connect("activate", lambda _i: ctx["clear_screen_overlay"]())
     m_auto_link = Gtk.MenuItem(
         label="Auto-Link Open Apps: On" if ctx["auto_link_check"].get_active() else "Auto-Link Open Apps: Off"
     )
@@ -387,7 +397,7 @@ def build_mascot_context_menu(ctx: dict):
 
     m_nap.connect("activate", _toggle_nap)
     for bi in (
-        m_top, m_roam, m_auto_link, m_bridge_ovr, m_qbar, m_nap,
+        m_top, m_roam, m_ov_toggle, m_ov_test, m_ov_clear, m_auto_link, m_bridge_ovr, m_qbar, m_nap,
         Gtk.SeparatorMenuItem(), m_sz_up, m_sz_dn, m_sz_rst,
         Gtk.SeparatorMenuItem(), m_ws,
     ):
@@ -466,11 +476,13 @@ def build_mascot_context_menu(ctx: dict):
         ws_items.append(m_practice)
     m_bridge_q = Gtk.MenuItem(label="Bridge Setup...")
     m_bridge_q.connect("activate", lambda _i: ctx["open_bridge_setup"](state["app_id"]))
+    m_jd_q = Gtk.MenuItem(label="JDownloader Queue & Drop...")
+    m_jd_q.connect("activate", lambda _i: ctx["open_jdownloader"]())
     m_copy_assets = Gtk.MenuItem(label="Copy Sprites to Room Assets")
     m_copy_assets.connect("activate", ctx["copy_sprites_to_room"])
     m_room = Gtk.MenuItem(label="Open Room Folder")
     m_room.connect("activate", ctx["open_room_folder"])
-    ws_items.extend([m_bridge_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room])
+    ws_items.extend([m_bridge_q, m_jd_q, Gtk.SeparatorMenuItem(), m_copy_assets, m_room])
     for wi in ws_items:
         ws_sub.append(wi)
 
